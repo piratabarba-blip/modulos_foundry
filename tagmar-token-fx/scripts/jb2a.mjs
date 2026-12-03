@@ -4,8 +4,50 @@ import {TIME_UNITS, startTimedAnimation} from './timers.mjs';
 import {styleAreaAnimation,validVisualArea} from './area-animation.mjs';
 import {sharedDuration, SPELL_UNITS} from './cast-rules.mjs';
 
+import {previousRangedProfiles, profiles, spells, themedSpellFile} from './visual-library.mjs';
+import {spellFingerprint,spellRuleName,reducedCostEntry} from './catalogue-spell-text.mjs';
+
+function inheritedSpellAnimation(item,saved) {
+  if (item.type !== 'Magia') return null;
+  const name = item.name?.normalize('NFC').trim().toLocaleLowerCase('pt-BR');
+  if (!Object.hasOwn(spells, name)) return null;
+  const entry = spells[name];
+  const index = typeof entry === 'number' ? entry : entry[spellFingerprint(item.system?.efeito?.trim() || item.system?.descricao)];
+  const profile = profiles[index];
+  if (!profile) return null;
+  const [oldFile, oldMode, oldTimeMode] = profile;
+  if(saved && !(item.getFlag(MODULE_ID,'compendiumPreset') && saved.enabled===true && saved.automatic===true
+      && Object.keys(saved).length===5 && saved.file===oldFile && saved.mode===oldMode && saved.timeMode===oldTimeMode))return null;
+  if(name==='chuva de flechas')return {enabled:true,automatic:true,file:'jb2a.hunters_mark.pulse.01.green',mode:'self',timeMode:'animation'};
+  const baseName=spellRuleName(name);
+  const baseEntry=spells[baseName];
+  const baseProfile=baseName!==name?profiles[typeof baseEntry==='number'?baseEntry:reducedCostEntry(name,baseEntry)]:null;
+  const chosen=baseProfile??profile;
+  const [,mode,timeMode,tint]=chosen;
+  const file=themedSpellFile(baseName,chosen);
+  const neutralFlash=file==='jb2a.glint.yellow.few.0'&&file!==chosen[0];
+  return {enabled: true, automatic: true, file, mode, timeMode, tint, tintEnabled: Boolean(tint),
+    ...(neutralFlash?{neutralFlash:true,scale:0.65,opacity:65}:{})};
+}
+
 export function animationConfiguration(item) {
-  const saved = item.getFlag(MODULE_ID, 'jb2aFx');
+  let saved = item.getFlag(MODULE_ID, 'jb2aFx');
+  // Reconhece somente o preset de fábrica anterior, sem substituir personalizações.
+  if (item.type === 'Magia' && item.name.trim().toLocaleLowerCase('pt-BR') === 'escudo místico'
+      && saved?.file === 'jb2a.magic_signs.circle.02.abjuration.complete.blue' && saved.enabled && saved.automatic
+      && saved.mode === 'targets' && saved.timeMode === 'animation' && Object.keys(saved).length === 5
+      && item.getFlag(MODULE_ID, 'compendiumPreset')) saved = null;
+  if (item.type === 'Magia' && item.name.trim().toLocaleLowerCase('pt-BR') === 'dardos de gelo'
+      && saved?.file === 'jb2a.aura_themed.01.orbit.loop.cold.01.blue' && saved.enabled && saved.automatic
+      && saved.mode === 'targets' && saved.timeMode === 'calendar' && Object.keys(saved).length === 5
+      && item.getFlag(MODULE_ID, 'compendiumPreset')) saved = null;
+  if (item.type === 'Magia' && saved?.enabled && saved.automatic && Object.keys(saved).length === 5
+      && item.getFlag(MODULE_ID, 'compendiumPreset')) {
+    const old = profiles[previousRangedProfiles.get(item.name.normalize('NFC').trim().toLocaleLowerCase('pt-BR'))];
+    if (old && saved.file === old[0] && saved.mode === old[1] && saved.timeMode === old[2]) saved = null;
+  }
+  const inherited=inheritedSpellAnimation(item,saved);
+  saved = inherited ?? saved;
   const shared = item.getFlag(MODULE_ID,'cast')?.durationShared===true ? sharedDuration(item) : null;
   const number = (value, fallback, min, max) => {
     const n = Number(value);
@@ -14,6 +56,7 @@ export function animationConfiguration(item) {
   return {
     enabled: saved?.enabled === true,
     automatic: saved?.automatic === true,
+    neutralFlash: inherited?.neutralFlash === true,
     file: typeof saved?.file === 'string' && saved.file.startsWith('jb2a.') ? saved.file.trim() : '',
     mode: ['projectile', 'self', 'targets', 'area'].includes(saved?.mode) ? saved.mode : 'projectile',
     scale: number(saved?.scale ?? 1, 1, 0.1, 50),
@@ -111,7 +154,7 @@ export function animationChoices(sequencer) {
     .filter(path => typeof path === 'string' && path.startsWith('jb2a.')))].sort();
 }
 
-export async function playAnimation(item, config, {game, canvas, sequencer, SequenceClass, user = game.user, test = false, strict = false, area = null, sourceToken = null}) {
+export async function playAnimation(item, config, {game, canvas, sequencer, SequenceClass, user = game.user, test = false, strict = false, area = null, sourceToken = null, targets: resolvedTargets, missed = false}) {
   const skip = message => {
     if (test || strict) throw new Error(message);
     return 0;
@@ -129,13 +172,14 @@ export async function playAnimation(item, config, {game, canvas, sequencer, Sequ
   try { if(!source) [source] = destinationTokens(item, 'self', canvas, user); }
   catch (error) { return skip(error.message); }
   const sceneId = canvas.scene.id;
+    if(config.neutralFlash&&config.file==='jb2a.glint.yellow.few.0')config={...config,mode:'self'};
   if(config.mode==='area') {
     if(!validVisualArea(area))return skip('Configure e posicione a área da magia para exibir a animação nela.');
     config={...config,area};
   }
   let targets = [source];
   if (config.mode !== 'self' && config.mode !== 'area') {
-    const ids = new Set(Array.from(user.targets ?? [], token => token.id));
+    const ids = new Set(Array.from(resolvedTargets ?? user.targets ?? [], token => token.id));
     targets = (canvas.tokens?.placeables ?? []).filter(token => ids.has(token.id));
     if (config.mode === 'projectile') {
       targets = targets.filter(token => token.id !== source.id && token.center && source.center
@@ -151,6 +195,7 @@ export async function playAnimation(item, config, {game, canvas, sequencer, Sequ
   for (const target of targets) {
     const effect = sequence.effect().file(config.file).name(`${prefixFor(item)}jb2a`);
     styleAnimation(effect, config, source, target);
+    if (missed && config.mode === 'projectile') effect.missed();
   }
   if (canvas.scene?.id !== sceneId) return 0;
   await sequence.play();

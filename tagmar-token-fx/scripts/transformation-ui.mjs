@@ -8,13 +8,15 @@ export function transformationFields(c){
     <label class="tagmar-fx-auto"><input name="cast_transform" type="checkbox" ${c.transform?'checked':''}>Transformar quem receber o efeito</label>
     <div data-form-settings ${c.transform?'':'hidden'}>
       <label>Transformar quem?<select data-cast-destination>${[['self','Próprio personagem'],['targets','Alvos marcados'],['area','Área']].map(([value,label])=>`<option value="${value}" ${(['self','targets'].includes(c.shape)?c.shape:'area')===value?'selected':''}>${label}</option>`).join('')}</select></label>
-      <label>Procurar criatura no mundo<input type="search" data-form-search placeholder="Digite o nome da criatura…" autocomplete="off"></label>
+      <div data-fixed-form><label>Procurar criatura no mundo<input type="search" data-form-search placeholder="Digite o nome da criatura…" autocomplete="off"></label>
       <select data-form-list size="5" aria-label="Criaturas para transformação" style="width:100%;height:auto;max-height:160px;overflow-y:auto"></select>
       <p class="hint" data-form-selected>Criatura escolhida: ${escape(c.formName||'nenhuma')}</p>
       <input type="hidden" name="cast_formUuid" value="${escape(c.formUuid)}">
       <input type="hidden" name="cast_formName" value="${escape(c.formName)}">
       <div data-form-drop style="border:1px dashed currentColor;padding:8px;margin:6px 0">Ou arraste aqui uma criatura / PNJ do mundo ou de um compêndio.</div>
-      <div data-summon-settings ${c.summon?'':'hidden'}>
+      </div><div data-summon-settings ${c.summon?'':'hidden'}>
+        <label><input type="checkbox" name="cast_preparedSummon" ${c.preparedSummon?'checked':''}> Escolher entre as criaturas preparadas do evocador</label>
+        <label data-prepared-count>Quantidade ao escolher na ficha<input type="number" name="cast_preparedCount" min="1" max="${MAX_SUMMONS}" step="1" value="${c.preparedCount??1}"></label>
         <button type="button" data-add-summon>+ Adicionar criatura escolhida</button>
         <input type="hidden" name="cast_summons" value="${escape(JSON.stringify(summonEntries(c)))}">
         <div data-summon-rows></div>
@@ -27,6 +29,16 @@ export function transformationFields(c){
   </details>`;
 }
 export function bindTransformationPicker(root){
+  const prepared=root.querySelector('[name="cast_preparedSummon"]');
+  const syncPrepared=()=>{
+    const choosing=prepared.checked&&root.querySelector('[name="cast_useType"]').value==='summon';
+    root.querySelector('[data-prepared-count]').hidden=!choosing;
+    for(const selector of ['[data-fixed-form]','[data-add-summon]','[data-summon-rows]','[data-summon-settings] .hint'])
+      root.querySelector(selector).hidden=choosing;
+  };
+  prepared.addEventListener('change',syncPrepared);
+  root.querySelector('[name="cast_useType"]').addEventListener('change',syncPrepared);
+  syncPrepared();
   const list=root.querySelector('[data-form-list]'),search=root.querySelector('[data-form-search]');
   const actors=Array.from(game.actors?.contents??game.actors??[]).filter(a=>a.type==='NPC'&&(game.user.isGM||a.testUserPermission(game.user,'OBSERVER')));
   const chosen=root.querySelector('[name="cast_formUuid"]');

@@ -1,11 +1,12 @@
 import {MODULE_ID} from './core.mjs';
+import {metalProtectionEquipped} from './armor-repair.mjs';
 import {bonusLabel} from './bonus-rules.mjs';
 import {calendarNow} from './timers.mjs';
 const docs=value=>Array.from(value?.contents??value??[]);
 const basic=['INT','AUR','CAR','FOR','FIS','AGI','PER'];
 const native=key=>[...basic,'ABS','DEF','KMA','VB','RFIS','RMAG'].includes(key);
 const read=(obj,path)=>path.split('.').reduce((v,k)=>v?.[k],obj);
-const active=(e,t,now)=>!e.disabled&&!t.expired&&!t.endedByRM&&!(now!==null&&now>=t.endsAt)&&
+const active=(e,t,now)=>!e.disabled&&!t.expired&&!t.endedByRM&&!(Number.isFinite(now)&&Number.isFinite(t.endsAt)&&now>=t.endsAt)&&
   !t.recurringRM?.immune&&!t.recurringRM?.savedThisTurn&&!t.recurringRM?.outside;
 
 export async function recalculateNativeBonuses(actor,utils){
@@ -66,12 +67,25 @@ async function npcBonuses(actor,desired){
 export async function syncNativeBonuses(actor,utilities=null){
   if(!['Personagem','NPC'].includes(actor.type))return;
   const now=calendarNow(game),desired=[];
+  const strongest=new Map(),tattoos=new Map();
+  for(const effect of docs(actor.effects)){
+    const state=effect.getFlag(MODULE_ID,'spellTimer');
+    if(!state||!active(effect,state,state.clock==='world'?game.time.worldTime:now))continue;
+    for(const row of state.bonuses??[]){
+      if(!native(row.attribute)||!(Number(row.value)>0))continue;
+      if(!state.traditionTattoo){strongest.set(row.attribute,Math.max(strongest.get(row.attribute)??0,Number(row.value)));continue;}
+      const selected=tattoos.get(row.attribute);
+      if(!selected||selected.value<Number(row.value))tattoos.set(row.attribute,{id:effect.id,value:Number(row.value)});
+    }
+  }
   for(const effect of docs(actor.effects)){
     const timer=effect.getFlag(MODULE_ID,'spellTimer');
     for(const [index,row] of (timer?.bonuses??[]).entries()){
       if(!native(row.attribute)||!Number.isFinite(Number(row.value))||Number(row.value)===0)continue;
       desired.push({name:`${effect.name} · ${bonusLabel(row.attribute)}`,type:'Efeito',img:effect.img,
-        system:{atributo:row.attribute,tipo:'+',valor:Number(row.value),ativo:active(effect,timer,now)},
+        system:{atributo:row.attribute,tipo:'+',valor:Number(row.value),ativo:active(effect,timer,timer.clock==='world'?game.time.worldTime:now)&&
+          (!timer.traditionTattoo||tattoos.get(row.attribute)?.id===effect.id&&(strongest.get(row.attribute)??0)<Number(row.value))&&
+          (!timer.metalDefenseItem||metalProtectionEquipped(actor,timer.metalDefenseItem))},
         flags:{[MODULE_ID]:{spellBonus:{effectId:effect.id,index}}}});
     }
   }
@@ -91,6 +105,6 @@ export async function syncNativeBonuses(actor,utilities=null){
   // Refaz também quando os itens já existem: uma execução interrompida pode
   // ter criado os efeitos sem concluir o cálculo dos atributos.
   if(actor.type==='NPC')await npcBonuses(actor,desired);
-  const utils=utilities??await import('/systems/tagmar_rpg/modules/sheets/actorUtils.js');
+  const utils=utilities??await import(`/systems/${game.system.id}/modules/sheets/actorUtils.js`);
   await recalculateNativeBonuses(actor,utils);
 }

@@ -1,0 +1,48 @@
+import {MODULE_ID} from './core.mjs';
+import {calendarNow} from './timers.mjs';
+
+const normalize=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toLocaleLowerCase('pt-BR');
+
+function findSceneSubject(scene,subject){
+  const name=normalize(subject);
+  return scene.tokens.filter(token=>token.actor&&normalize(token.name)===name);
+}
+
+export function prepareBlindness(profile,record,scene,viewer){
+  if(profile.kind==='person'){
+    const people=findSceneSubject(scene,record?.subject);
+    if(people.length!==1||people[0].hidden&&!viewer.isGM)throw Error('Informe o nome exato e único da pessoa na cena.');
+    return {...profile,subjectUuid:people[0].actor.uuid};
+  }
+  if(profile.kind==='object'){
+    const [holderName,weaponName,...extra]=String(record?.subject??'').split('/').map(value=>value.trim());
+    if(!weaponName||extra.length)return profile;
+    const holders=findSceneSubject(scene,holderName);
+    const weapons=holders[0]?.actor.items.filter(item=>item.type==='Combate'&&normalize(item.name)===normalize(weaponName))??[];
+    if(holders.length!==1||weapons.length!==1||holders[0].hidden&&!viewer.isGM)
+      throw Error('Para vincular uma arma, use Nome do portador / Nome da arma, com ambos únicos na cena.');
+    return {...profile,subjectUuid:weapons[0].uuid};
+  }
+  return profile;
+}
+
+function profiles(actor){
+  return Array.from(actor?.effects??[]).flatMap(effect=>{
+    const state=effect.getFlag(MODULE_ID,'spellTimer');
+    if(!state?.blindness||effect.disabled||effect.isSuppressed||state.expired)return [];
+    const now=state.clock==='world'?game.time.worldTime:calendarNow(game);
+    return !Number.isFinite(now)||now<state.endsAt?[state.blindness]:[];
+  });
+}
+
+export function blindnessAttackColumn(item,target){
+  const actor=item.actor;
+  const penalties=profiles(actor).map(rule=>rule.kind==='person'?(rule.subjectUuid===target.uuid?10:0):rule.penalty??0);
+  const base=Math.max(0,...penalties);
+  const blindFighting=actor?.items.find(technique=>technique.type==='Tecnica_Combate'&&
+    ['luta as cegas','combate as cegas'].includes(normalize(technique.name))&&Number(technique.system.nivel)>0);
+  const training=blindFighting?Math.max(0,Number(blindFighting.system.total)||0):0;
+  const bonus=profiles(target).some(rule=>rule.kind==='object'&&rule.subjectUuid===item.uuid)?10:0;
+  return bonus-Math.max(0,base-training);
+}
+

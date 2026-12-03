@@ -1,3 +1,4 @@
+import {damageTypes} from './elemental-protection.mjs';
 import {BONUS_CHOICES,bonusEntries,hasBonuses} from './bonus-rules.mjs';
 import {castConfiguration,hasAdjustments} from './cast-rules.mjs';
 import {transformationFields} from './transformation-ui.mjs';
@@ -12,6 +13,7 @@ export function inferredUse(item,c) {
 }
 export function castFields(item) {
   const c=castConfiguration(item);
+  const preset=item.getFlag('tagmar-token-fx','compendiumPreset');
   c.useType=inferredUse(item,c);
   const input=(key,label,min,max,step='any')=>`<label>${label}<input name="cast_${key}" type="number" min="${min}" max="${max}" step="${step}" value="${c[key]}"></label>`;
   const check=(key,label)=>`<label class="tagmar-fx-auto"><input name="cast_${key}" type="checkbox" ${c[key]?'checked':''}>${label}</label>`;
@@ -44,6 +46,7 @@ export function castFields(item) {
     <p class="hint" data-area-hint>Área: clique para fixar o centro/origem; cone e linha exigem outro clique para a direção. Esc cancela. Usa o centro dos tokens; confira paredes, altura e alcance.</p>
     </details>
     <details class="tagmar-fx-section" data-cast-section="resolution"><summary>Resolução e dano</summary>
+    ${select('damageElement','Tipo de dano',[['','Automático'],...Object.entries(damageTypes)])}
     <div class="tagmar-fx-duration-grid">
       ${select('resolution','Resolução por alvo',[['rm','Resistência à Magia (RM)'],['rf','Resistência Física (RF)'],['attack','Ataque na tabela'],['none','Sem teste / só duração']])}
       ${input('fa','Força de ataque da resistência',1,1000,1)}
@@ -53,6 +56,7 @@ export function castFields(item) {
       ${select('resistedDamage','Dano se passar na resistência',[[0,'Nenhum'],[50,'Metade'],[100,'Integral']])}
     </div>
     <div data-bonus-settings><input type="hidden" name="cast_bonuses" value="${esc(JSON.stringify(c.bonuses))}">
+      <datalist id="tagmar-skills-${esc(item.id)}">${Array.from(item.actor?.items??[]).filter(skill=>skill.type==='Habilidade').map(skill=>`<option value="${esc(skill.name)}"></option>`).join('')}</datalist>
       <div data-bonus-list></div>
       <button type="button" data-add-bonus><i class="fas fa-plus"></i> Adicionar bônus</button>
       <p class="hint">Escolha os ajustes e valores. EH/EF somam à quantidade atual; dano consome o saldo temporário primeiro. Ao terminar, retira só o excesso acima do máximo normal. Outros ajustes seguem os Efeitos da ficha. A mesma magia não acumula por turno.</p>
@@ -74,6 +78,9 @@ export function castFields(item) {
     </details>
     ${transformationFields(c)}
     <details class="tagmar-fx-section" data-cast-section="duration"><summary>Duração / aviso na ficha</summary>
+    ${preset?.rule?`<p class="hint">Duração na regra: ${esc(preset.rule)}</p>`:preset?`<p class="hint">Prazo não identificado na ficha da magia. Consulte a descrição antes de definir um contador.</p>`:String()}
+    ${preset?`${check('compendiumTimer','Registrar o prazo na ficha do evocador com o Grande Calendário')}<p class="hint">O aviso acompanha a duração. Para aplicar a magia aos alvos, configure a resolução acima.</p>`:String()}
+    ${input('armorPoints','Absorção temporária (pontos)',0,1000000,'1')}${select('armorFilter','Absorve dano de',[['all','Todos os tipos'],...Object.entries(damageTypes)])}
     <label>Nome do efeito temporário<input name="cast_effectName" type="text" maxlength="100" value="${esc(c.effectName)}" placeholder="Ex.: Proteção mágica"></label>
     <div class="tagmar-fx-duration-grid">${input('duration','Duração do efeito',0.01,31536000)}${select('unit','Unidade',[['rounds','Rodadas (15 segundos)'],['seconds','Segundos'],['minutes','Minutos'],['hours','Horas'],['days','Dias'],['weeks','Semanas (7 dias)']])}</div>
     <p class="hint">Prazo da magia e da animação pelo calendário, inclusive portais. Com ajustes de habilidades/combate, RM por turno, invisibilidade, EH/EF temporárias ou outros bônus, o nome vazio usa o nome do item. O aviso aparece em Efeitos → Tempo de magias e técnicas. Dez rodadas = 150 segundos do jogo.</p>
@@ -218,18 +225,32 @@ export function updateCastFields(root) {
 
 export function bindBonusEditor(root){
   const field=root.querySelector('[name="cast_bonuses"]'),list=root.querySelector('[data-bonus-list]');
+  const suggestions=root.querySelector('[data-bonus-settings] datalist');
+  function suggestSkills(event){
+    if(!event.target.matches('[data-bonus-name]'))return;
+    const names=new Set(Array.from(suggestions.options,option=>option.value));
+    const collect=items=>{for(const item of items)if(item.type==='Habilidade')names.add(item.name);};
+    collect(game.items);
+    for(const pack of game.packs)if(pack.documentName==='Item'&&pack.visible)collect(pack.index);
+    suggestions.innerHTML=[...names].sort((a,b)=>a.localeCompare(b,'pt-BR')).map(name=>`<option value="${esc(name)}"></option>`).join('');
+    list.removeEventListener('focusin',suggestSkills);
+  }
+  list.addEventListener('focusin',suggestSkills);
   const rows=()=>{try{return JSON.parse(field.value||'[]');}catch{return [];}};
   const save=values=>{field.value=JSON.stringify(values);field.dispatchEvent(new Event('change',{bubbles:true}));};
   function render(){
-    list.innerHTML=rows().map((r,i)=>`<div class="tagmar-bonus-row" data-bonus-row="${i}"><label>Aplicar em<select data-bonus-attribute>${BONUS_CHOICES.map(([key,label])=>`<option value="${key}" ${r.attribute===key?'selected':''}>${label}</option>`).join('')}</select></label><label>Valor<input type="number" data-bonus-value value="${Number(r.value)||0}" min="${['EH','EF'].includes(r.attribute)?0:-1000000}" max="1000000" step="any"></label><button type="button" data-remove-bonus title="Remover este bônus" aria-label="Remover este bônus"><i class="fas fa-trash"></i></button></div>`).join('');
+    list.innerHTML=rows().map((r,i)=>`<div class="tagmar-bonus-row" data-bonus-row="${i}"><label>Aplicar em<select data-bonus-attribute>${BONUS_CHOICES.map(([key,label])=>`<option value="${key}" ${r.attribute===key?'selected':''}>${label}</option>`).join('')}</select>${['SKILL_NAME','SKILL_TRAIN'].includes(r.attribute)?`<input type="text" data-bonus-name list="${esc(root.querySelector('[data-bonus-settings] datalist').id)}" aria-label="Nome da habilidade" placeholder="Nome da habilidade" maxlength="150" value="${esc(r.name??'')}">`:''}</label><label>Valor<input type="number" data-bonus-value ${r.attribute==='SKILL_TRAIN'?'readonly':''} value="${Number(r.value)||0}" min="${['EH','EF'].includes(r.attribute)?0:-1000000}" max="1000000" step="any"></label><button type="button" data-remove-bonus title="Remover este bônus" aria-label="Remover este bônus"><i class="fas fa-trash"></i></button></div>`).join('');
     list.querySelectorAll('[data-bonus-row]').forEach(row=>{
       const index=Number(row.dataset.bonusRow);
       row.querySelector('[data-remove-bonus]').addEventListener('click',()=>{const values=rows();values.splice(index,1);save(values);render();});
       row.addEventListener('change',event=>{
-        if(!event.target.matches('[data-bonus-attribute],[data-bonus-value]'))return;
+        if(!event.target.matches('[data-bonus-attribute],[data-bonus-value],[data-bonus-name]'))return;
         const values=rows(),attribute=row.querySelector('[data-bonus-attribute]').value;
         const value=Number(row.querySelector('[data-bonus-value]').value);
-        values[index]={attribute,value:['EH','EF'].includes(attribute)?Math.max(0,value):value};save(values);render();
+        const name=['SKILL_NAME','SKILL_TRAIN'].includes(attribute)?{name:row.querySelector('[data-bonus-name]')?.value.trim()??''}:{};
+        values[index]={attribute,...name,value:attribute==='SKILL_TRAIN'?1:['EH','EF'].includes(attribute)?Math.max(0,value):value};
+        save(values);
+        if(event.target.matches('[data-bonus-attribute]'))render();
       });
     });
   }

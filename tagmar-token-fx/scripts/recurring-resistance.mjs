@@ -1,5 +1,8 @@
+import {spellResistance} from './spell-resistance.mjs';
+import {center} from './resistance-areas.mjs';
 import {syncTemporaryEH} from './temporary-eh.mjs';
 import {MODULE_ID} from './core.mjs';
+import {fieldDamage,fieldExposureStamp,pulseElementalAura} from './persistent-fields.mjs';
 import {calendarNow} from './timers.mjs';
 import {transformationState,returnTransformation} from './transformation.mjs';
 import {penaltyChanges} from './resistance-penalties.mjs';
@@ -8,6 +11,7 @@ import {invisibilityChange} from './invisibility.mjs';
 
 export const primaryGM = () => game.users.filter(u=>u.active&&u.isGM).sort((a,b)=>a.id.localeCompare(b.id))[0];
 const docs = collection => Array.from(collection?.contents??collection??[]);
+const roundSeconds=15;
 const timerOf = effect => effect.getFlag(MODULE_ID,'spellTimer');
 const escape = value => foundry.utils.escapeHTML(String(value));
 
@@ -17,6 +21,9 @@ export function resistanceSchedule(c,token,requestId,whisper) {
   const combat=game.combat;
   return {recurringRM:{fa:c.fa,sceneId:token.document.parent?.id??canvas.scene.id,
     tokenId:token.id,castId:requestId,whisper:[...(whisper??[])],turns:{},
+    ...(c.repeatEveryRounds>1?{everyRounds:c.repeatEveryRounds}:{}),
+    entryOnly:c.entryOnlyRM===true,periodicDamageMode:c.periodicDamageMode,
+    ...(c.followDarkField?{darkField:true,auraElemental:!!c.auraElemental,started:c.darkFieldStart,exposure:fieldExposureStamp(token.document.parent,c.darkFieldStart)}:{}),
     repeatDamage:c.repeatDamage===true,damage:c.damage??0,successMode:c.rmSuccess??'end',
     combatPenalty:c.combatPenalty??0,skillPenalty:c.skillPenalty??0,
     combatModifier:adjustmentFor(c,'combat'),skillModifier:adjustmentFor(c,'skill'),
@@ -56,30 +63,54 @@ export async function repeatResistance(combat,previous,current) {
   const combatant=combat.combatants.get(current.combatantId);
   const actor=combatant?.actor,token=combatant?.token;
   if(!actor||!token||combatant.defeated)return;
-  const now=calendarNow(game);
-  if(now===null){ui.notifications.warn('RM por turno: ative o calendário para conferir a duração da magia.');return;}
+  const calendar=calendarNow(game);
   for(const effect of docs(actor.effects)){
     const timer=timerOf(effect),rule=timer?.recurringRM;
-    if(!rule||effect.disabled||timer.expired||rule.sceneId!==token.parent?.id||rule.tokenId!==token.id)continue;
+    if(!rule||(rule.entryOnly&&!rule.periodicDamageMode)||effect.disabled||timer.expired||rule.sceneId!==token.parent?.id||rule.tokenId!==token.id)continue;
+    const now=timer.clock==='world'?game.time.worldTime:calendar;
+    if(now===null){ui.notifications.warn('RM por turno: ative o calendário para conferir a duração da magia.');continue;}
     if(now>=timer.endsAt){
       await effect.update({disabled:true,[`flags.${MODULE_ID}.spellTimer.expired`]:true});
       await syncTemporaryEH(actor);
       await stopResistedVisual(effect);continue;
     }
-    if(rule.immune||rule.outside)continue;
+    if(rule.immune||rule.outside||rule.darkField&&rule.exposure===fieldExposureStamp(token.parent,rule.started))continue;
     const anchor=rule.anchor;
     if(anchor?.combatId===combat.id&&(current.round<anchor.round||
       (current.round===anchor.round&&current.turn<=anchor.turn)))continue;
-    if(current.round<=(rule.turns?.[combat.id]?.round??-1))continue;
-    if(!Number.isFinite(Number(actor.system.rm))||typeof actor._rollResistencia!=='function'){
+    const previousSave=rule.turns?.[combat.id]?.round;
+    if(current.round<=(previousSave??-1)||((rule.periodicDamageMode||Number.isFinite(rule.timedStart))&&anchor?.combatId===combat.id&&current.round<=anchor.round))continue;
+    if(rule.everyRounds>1){
+      if(anchor?.combatId!==combat.id)continue;
+      if(current.round-(previousSave??anchor.round)<rule.everyRounds)continue;
+    }
+    if(!rule.auraElemental&&!rule.periodicDamageMode&&(!Number.isFinite(Number(actor.system.rm))||typeof actor._rollResistencia!=='function')){
       ui.notifications.warn(`RM por turno: confira a resistência de ${actor.name}.`);continue;
     }
     // Grava antes do dado para não duplicar em reconexão, hooks repetidos ou troca de mestre.
     const turns={...rule.turns,[combat.id]:{round:current.round,turn:current.turn}};
-    await effect.update({[`flags.${MODULE_ID}.spellTimer.recurringRM.turns`]:turns});
+    const track={[`flags.${MODULE_ID}.spellTimer.recurringRM.turns`]:turns};
+    if(Number.isFinite(rule.timedStart))track[`flags.${MODULE_ID}.spellTimer.recurringRM.timedElapsed`]=Math.max(rule.timedElapsed,Math.floor((now-rule.timedStart)/roundSeconds));
+    if(rule.darkField)track[`flags.${MODULE_ID}.spellTimer.recurringRM.exposure`]=fieldExposureStamp(token.parent,rule.started);
+    await effect.update(track);
     const whisper=token.hidden?game.users.filter(u=>u.isGM).map(u=>u.id):rule.whisper;
     try {
-      const result=await actor._rollResistencia(rule.fa,'Magía',{whisper});
+      if(rule.auraElemental){
+        const scene=token.parent;
+        const area=scene.getFlag(MODULE_ID,'resistanceAreas')?.find(entry=>entry.id===rule.areaId);
+        const source=area?scene.tokens.get(area.sourceId):null;
+        if(source){
+          const result=await pulseElementalAura(area,scene,token,center(source),center(token));
+          if(result.damage>0||result.absorbed>0)await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor,token}),whisper,
+            content:'<p>Aura Elemental · dano '+result.damage+(result.absorbed?', proteção absorveu '+result.absorbed:'')+'.</p>'});
+        }
+        continue;
+      }
+      if(rule.periodicDamageMode){
+        await fieldDamage(actor,rule.damage,rule.periodicDamageMode);
+        continue;
+      }
+      const result=await spellResistance(actor,rule.fa,'Magía',{whisper});
       if(typeof result?.success!=='boolean')throw Error('O sistema não retornou o resultado da RM.');
       // Um efeito removido/renovado durante o teste não pertence mais a esta execução.
       if(!docs(actor.effects).includes(effect)||timerOf(effect)?.recurringRM?.castId!==rule.castId)continue;
@@ -94,7 +125,8 @@ export async function repeatResistance(combat,previous,current) {
           [`flags.${MODULE_ID}.spellTimer.recurringRM.savedThisTurn`]:result.success});
         if(!result.success&&rule.repeatDamage&&rule.damage>0){
           if(typeof actor._aplicarDano!=='function')throw Error('Ficha sem aplicação de dano.');
-          await actor._aplicarDano({valor:rule.damage,isCura:false,curaTipo:null,isCritico:false},token.object??token);
+          if(rule.darkField)await fieldDamage(actor,rule.damage,'direct-ef');
+          else await actor._aplicarDano({valor:rule.damage,isCura:false,curaTipo:null,isCritico:false},token.object??token);
         }
       }
       await syncTemporaryEH(actor);
@@ -105,6 +137,30 @@ export async function repeatResistance(combat,previous,current) {
     }catch(error){
       console.error('Tagmar FX | RM por turno',error);
       ui.notifications.error(`RM por turno de ${actor.name}: ${error.message} Confira o chat e resolva manualmente este turno; o teste não será repetido automaticamente.`);
+    }
+  }
+}
+
+export async function repeatTimedMentalResistance(actor,effect,now) {
+  const timer=timerOf(effect),rule=timer?.recurringRM;
+  if(!rule||effect.disabled||effect.isSuppressed||timer.expired||!Number.isFinite(now)||!Number.isFinite(rule.timedStart))return;
+  const scene=game.scenes.get(rule.sceneId),token=scene?.tokens.get(rule.tokenId);
+  if(token?.actor?.uuid!==actor.uuid)return;
+  const combat=Array.from(game.combats).find(c=>c.started&&c.scene?.id===scene.id&&c.combatants.some(entry=>entry.tokenId===token.id));
+  const elapsed=Math.floor((now-rule.timedStart)/roundSeconds);
+  if(combat)return;
+  const last=Math.min(elapsed,Math.ceil((timer.endsAt-rule.timedStart)/roundSeconds)-1);
+  const whisper=token.hidden?game.users.filter(user=>user.isGM).map(user=>user.id):rule.whisper;
+  for(let step=rule.timedElapsed+1;step<=last;step++){
+    if(!actor.effects.has(effect.id)||effect.disabled||timerOf(effect)?.recurringRM?.castId!==rule.castId)return;
+    await effect.update({[`flags.${MODULE_ID}.spellTimer.recurringRM.timedElapsed`]:step});
+    const result=await spellResistance(actor,rule.fa,'Magía',{whisper});
+    if(typeof result?.success!=='boolean')throw Error('O sistema não retornou o resultado da RM.');
+    if(result.success){
+      if(!actor.effects.has(effect.id)||timerOf(effect)?.recurringRM?.castId!==rule.castId)return;
+      await effect.update({disabled:true,[`flags.${MODULE_ID}.spellTimer.endedByRM`]:true});
+      await stopResistedVisual(effect);
+      return;
     }
   }
 }

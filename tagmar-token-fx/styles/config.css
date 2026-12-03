@@ -60,7 +60,43 @@
 .tagmar-spell-times tbody tr:nth-child(odd) { background:rgba(150,130,155,.12); }
 .tagmar-spell-times .inactive { opacity:.6; }
 .tagmar-spell-times img { object-fit:contain; border:0; vertical-align:middle; }
-.tagmar-spell-times button { width:26px; min-height:24px; padding:0; border:0; background:none; }
+.tagmar-spell-times button {
+  display:inline-block;
+  box-sizing:border-box;
+  width:max-content;
+  max-width:13rem;
+  min-height:26px;
+  height:auto;
+  margin:2px;
+  padding:3px 8px;
+  line-height:1.25;
+  white-space:normal;
+  vertical-align:middle;
+}
+.tagmar-spell-times button:is([data-remove-spell-time],[data-end-visual-time],[data-dismiss-summon],[data-cancel-summon]) {
+  width:26px;
+  padding:0;
+}
+.tagmar-spell-times .tagmar-transformation-status {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  margin-top:8px;
+}
+.tagmar-transformation-status button[data-return-form] { flex:none; margin:0; }
+.tagmar-transformation-status p { min-width:0; margin:0; overflow-wrap:anywhere; }
+.tagmar-spell-times [data-protection-pool] {
+  display:inline-grid;
+  grid-template-columns: 4rem max-content;
+  align-items:center;
+  gap:3px;
+  vertical-align:middle;
+  margin-inline-end:3px;
+}
+.tagmar-spell-times [data-protection-pool] input { width:100%; min-width:0; }
+.tagmar-spell-times [data-change-pool] { margin:0; }
+.tagmar-spell-times [data-change-pool="restore"] { grid-column:2; }
+.tagmar-spell-times [data-protection-pool] + button { vertical-align:middle; }
 .tagmar-fx-effects-tab { border:1px double black; text-align:center; }
 .tagmar-fx-area-hint { position:fixed; top:70px; left:50%; transform:translateX(-50%); z-index:10000; padding:10px 18px; background:#211929; color:#ffe4ac; border:1px solid #d7ac4b; border-radius:5px; pointer-events:none; }
 /* Mesmo papel do cartão normal, preservando os destinatários privados. */
@@ -86,3 +122,54 @@
 
 .tagmar-bonus-row { display:grid; grid-template-columns:minmax(0,1fr) 90px 28px; align-items:end; gap:8px; margin-bottom:6px; }
 .tagmar-bonus-row button { min-height:30px; padding:0; }
+
+/* A descrição do nível cresce na vertical dentro da janela de evocação. */
+.application.dialog:has(select:is([name="reviewedLevel"], [name="friendshipLevel"], [name="fireballLevel"], [name="fieldLevel"], [name="timerLevel"])) {
+  --tagmar-dialog-width: min(440px, calc(100vw - 24px));
+  min-width: var(--tagmar-dialog-width);
+  max-width: var(--tagmar-dialog-width);
+  max-height: calc(100dvh - 24px);
+
+  & .dialog-form,
+  & .dialog-content {
+    min-width: 0;
+    min-height: 0;
+  }
+  & .dialog-content {
+    overflow-y: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  & .dialog-content :is(p, label, output) {
+    white-space: normal;
+  }
+  & .dialog-content :is(select, .form-fields) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  & .form-footer {
+    flex-shrink: 0;
+  }
+}
+
+.tagmar-cast-card { border:1px solid #705773; border-radius:6px; overflow:hidden; background:#f4edf1; color:#2e2030; }
+.tagmar-cast-card > header { display:flex; align-items:center; gap:.55rem; padding:.4rem .55rem; background:#322238; color:#fff4dc; }
+.tagmar-cast-card > header img { width:2rem; height:2rem; object-fit:cover; border-radius:4px; }
+.tagmar-cast-card > header small { margin-inline-start:auto; white-space:nowrap; }
+.tagmar-cast-card > div { padding:.35rem .6rem; }
+.tagmar-cast-card > div > :first-child { margin-block-start:0; }
+.tagmar-cast-card > div > :last-child { margin-block-end:0; }
+
+.tagmar-prepared-list { min-width: 0; margin: 0; }
+.tagmar-prepared-scroll { max-height: min(22rem, 43vh); overflow-y: auto; }
+.tagmar-prepared-list .tagmar-prepared-row {
+  display: grid; grid-template-columns: 1.25rem 2rem minmax(0, 1fr);
+  align-items: center; gap: .6rem; padding: .35rem .5rem; margin: 0;
+  cursor: pointer; border: 1px solid transparent; border-radius: 4px;
+}
+.tagmar-prepared-row + .tagmar-prepared-row { border-top-color: #ffffff22; }
+.tagmar-prepared-row img { width: 2rem; height: 2rem; object-fit: contain; border: 0; }
+.tagmar-prepared-row span { overflow-wrap: anywhere; }
+.tagmar-prepared-list .tagmar-prepared-row:hover { background: #80768a30; }
+.tagmar-prepared-list .tagmar-prepared-row:has(input:checked),
+.tagmar-prepared-list .tagmar-prepared-row:focus-within { border-color: #a79ab3; background: #81708f40; }

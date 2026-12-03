@@ -1,7 +1,7 @@
 {
   "id": "tagmar-token-fx",
-  "title": "Tagmar Efeitos Mágicos — XXX",
-  "description": "Efeitos visuais e resolução opcional de magias para Tagmar XXX: RM por turno, bônus e penalidades, áreas, transformação, invocação, invisibilidade e duração pelo calendário. Animações JB2A opcionais usam Sequencer.",
+  "title": "Tagmar Efeitos Mágicos",
+  "description": "Efeitos visuais e resolução opcional de magias para Tagmar XXX e Tagmar 3ER Oficial: RM por turno, bônus e penalidades, áreas, transformação, invocação, invisibilidade e duração pelo calendário. Animações JB2A opcionais usam Sequencer.",
   "authors": [
     {
       "name": "Marcos Walker",
@@ -13,10 +13,8 @@
       "url": "https://github.com/piratabarba-blip"
     }
   ],
-  "version": "1.5.1",
+  "version": "1.5.2",
   "url": "https://github.com/piratabarba-blip/modulos_foundry/tree/v14/tagmar-token-fx",
-  "manifest": "https://raw.githubusercontent.com/piratabarba-blip/modulos_foundry/v14/tagmar-token-fx/module.json",
-  "download": "https://github.com/piratabarba-blip/modulos_foundry/releases/download/tagmar-token-fx-v1.5.1/tagmar-token-fx.zip",
   "esmodules": [
     "scripts/main.js"
   ],
@@ -42,6 +40,13 @@
         "compatibility": {
           "minimum": "2.7.0-v14.1-rc.71"
         }
+      },
+      {
+        "id": "tagmar3er-oficial",
+        "type": "system",
+        "compatibility": {
+          "minimum": "2.7.0-v14.1-official.60"
+        }
       }
     ]
   },
@@ -49,5 +54,20 @@
     "minimum": "14",
     "verified": "14.370",
     "maximum": "14"
-  }
+  },
+  "packs": [
+    {
+      "name": "enviados",
+      "label": "Enviados dos Deuses",
+      "path": "packs/enviados",
+      "type": "Actor",
+      "system": "tagmar3er-oficial",
+      "ownership": {
+        "PLAYER": "OBSERVER",
+        "TRUSTED": "OBSERVER"
+      }
+    }
+  ],
+  "manifest": "https://raw.githubusercontent.com/piratabarba-blip/modulos_foundry/v14/tagmar-token-fx/module.json",
+  "download": "https://github.com/piratabarba-blip/modulos_foundry/releases/download/tagmar-token-fx-v1.5.2/tagmar-token-fx.zip"
 }

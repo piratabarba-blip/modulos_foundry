@@ -2,7 +2,7 @@
 import {adjustmentFor} from './cast-rules.mjs';
 export function penaltyChanges(config,active=true) {
   if(!active)return [];
-  return [['system.tagmarFxCombatAdjustment',adjustmentFor(config,'combat')],['system.tagmarFxSkillAdjustment',adjustmentFor(config,'skill')]]
+  return [['system.tagmarFxCombatAdjustment',adjustmentFor(config,'combat')],['system.tagmarFxSkillAdjustment',adjustmentFor(config,'skill')],['system.moral',Number(config.moraleBonus)||0]]
     .filter(([,value])=>value!==0)
     .map(([key,value])=>({key,mode:2,value:String(value),priority:20}));
 }

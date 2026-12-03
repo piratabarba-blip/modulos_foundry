@@ -1,3 +1,31 @@
+# Tagmar Efeitos Mágicos 1.5.2
+
+Compatível com Tagmar XXX e Tagmar 3ER Oficial no Foundry VTT 14. Para receber as automações desta versão, atualize também o sistema da mesa.
+
+## Prévia 1.5.2 — FX nos ataques
+
+Na aba Combate, espadas ganham um corte, arcos disparam flechas e magias de
+ataque usam um projétil e um impacto temáticos. Marque um alvo para a trajetória
+do disparo e o impacto. Branco e falha crítica deixam o ataque passar ao lado.
+A rolagem nativa, a munição e o fluxo de dano continuam a cargo do sistema.
+
+
+## Prévia 1.5.2 — magias dos compêndios
+
+Esta prévia inclui suporte ao Tagmar XXX e ao Tagmar 3ER Oficial no Foundry V14.
+Os pacotes de compêndios adicionam configurações FX por magia. As fichas podem
+ser usadas com o módulo desativado. Ative Sequencer e JB2A para animações e
+Tagmar Calendário para contadores no tempo do jogo.
+
+O aviso de duração aparece na ficha do evocador. Ele registra o prazo e não
+aplica dano, bônus, resistência nem condição ao alvo. Magias instantâneas,
+permanentes, variáveis ou condicionais mantêm a regra na configuração e podem
+ser ajustadas na mesa. Um visual genérico é usado quando falta uma associação
+temática segura.
+
+Os itens já importados antes da atualização retêm sua configuração. As
+pré-configurações acompanham as novas importações do compêndio.
+
 ## Bônus temporários nas magias
 
 ## Áreas persistentes e organização do FX
@@ -132,3 +160,4 @@ Em **Resolução e dano → Resultado**, escolha **Dano** ou **Bônus temporári
 Defina o prazo em **Duração / aviso na ficha**, salve e use o item. O botão **Testar** continua sendo apenas uma prévia visual. A aba **Efeitos** mostra o nome, o tempo restante e os saldos de EH/EF. Ao encerrar, com máximo 20 e atual 26, fica 20; com atual 16, continua 16. Remover o aviso encerra os bônus ligados àquela magia, preservando efeitos independentes.
 
 Repetir a RM não acumula ajustes nem reabastece EH/EF. Um novo uso da mesma magia renova o prazo e substitui a reserva restante; outras magias permanecem independentes. Esta prévia inclui pequenos ajustes no sistema XXX para preservar as reservas ao recalcular a ficha. Não altera o sistema Oficial nem os compêndios.
+

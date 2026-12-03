@@ -1,5 +1,9 @@
+import {spellResistance} from './spell-resistance.mjs';
+import {validLivingTarget} from './attack-aftermath.mjs';
+import {spellWard} from './protecao.mjs';
 import {syncTemporaryEH} from './temporary-eh.mjs';
 import {MODULE_ID} from './core.mjs';
+import {fieldDamage,fieldCombat,fieldExposureStamp,pulseElementalAura} from './persistent-fields.mjs';
 import {insideArea,acceptsTarget,secondsFor} from './cast-rules.mjs';
 import {calendarNow} from './timers.mjs';
 import {primaryGM} from './recurring-resistance.mjs';
@@ -7,7 +11,8 @@ const docs=c=>Array.from(c?.contents??c??[]);
 export const isRecurringArea=c=>c.repeatRM&&c.resolution==='rm'&&!c.transform&&['circle','cone','ray'].includes(c.shape);
 const timer=e=>e.getFlag(MODULE_ID,'spellTimer');
 const areaList=scene=>scene.getFlag(MODULE_ID,'resistanceAreas')??[];
-function center(token){
+const nowForArea=area=>area.clock==='world'?game.time.worldTime:calendarNow(game);
+export function center(token){
   // No V14, x/y preparados e object.center acompanham a animação do movimento.
   // _source já contém o destino confirmado quando updateToken é disparado.
   const position=token._source??token;
@@ -21,15 +26,17 @@ function center(token){
 }
 
 export async function saveResistanceArea(scene,item,c,request,message,targets){
-  const now=calendarNow(game);
-  const areas=areaList(scene).filter(a=>a.endsAt>now&&a.itemUuid!==item.uuid);
+  const calendar=calendarNow(game);
+  const clock=c.reviewedLevel&&calendar===null?'world':'tagmar';
+  const now=nowForArea({clock});
+  const areas=areaList(scene).filter(a=>a.itemUuid!==item.uuid&&(nowForArea(a)===null||a.endsAt>nowForArea(a)));
   const replaced=new Set(areaList(scene).filter(a=>a.itemUuid===item.uuid).map(a=>a.id));
   for(const token of docs(scene.tokens))for(const e of docs(token.actor?.effects)){
     if(replaced.has(timer(e)?.recurringRM?.areaId))await e.update({disabled:true,changes:[]});
   }
   areas.push({id:message.id,itemUuid:item.uuid,name:item.name,img:item.img,config:structuredClone(c),
     sourceId:request.sourceId,sourceDisposition:scene.tokens.get(request.sourceId)?.disposition,
-    origin:request.origin,direction:request.direction,endsAt:now+secondsFor(c),
+    origin:request.origin,direction:request.direction,clock,endsAt:now+secondsFor(c),
     whisper:[...message.whisper],inside:targets.map(t=>t.id)});
   await scene.setFlag(MODULE_ID,'resistanceAreas',areas);
 }
@@ -38,20 +45,28 @@ export async function saveResistanceArea(scene,item,c,request,message,targets){
 // O teste usa o centro do token e a geometria salva, mesmo sem a cena aberta.
 export async function reconcileResistanceAreas(scene,applyMarker){
   if(primaryGM()?.id!==game.user.id)return;
-  const now=calendarNow(game);if(now===null)return;
   const original=areaList(scene);if(!original.length)return;
   const areas=structuredClone(original);
   for(const area of areas){
+    const now=nowForArea(area);
+    if(now===null)continue;
     const c=area.config,source={id:area.sourceId,disposition:area.sourceDisposition};
     const scale=scene.grid.size/scene.grid.distance;
-    const eligible=docs(scene.tokens).filter(t=>t.actor&&(c.includeCaster||t.id!==source.id)&&
-      acceptsTarget(source,t,c.targetFilter)&&insideArea(center(t),area.origin,area.direction,c,scale));
+    const sourceDoc=c.followDarkField?scene.tokens.get(area.sourceId):null;
+    const origin=c.followDarkField?(sourceDoc?center(sourceDoc):null):area.origin;
+    if(c.followDarkField&&(!origin||!sourceDoc.actor?.effects.some(e=>!e.disabled&&timer(e)?.darkFieldOrigin===area.id)))area.endsAt=now;
+    const eligible=origin?docs(scene.tokens).filter(t=>t.actor&&(c.includeCaster||t.id!==source.id)&&
+      (!c.followDarkField||['Personagem','NPC'].includes(t.actor.type)&&(c.auraElemental||validLivingTarget(t.actor)))&&
+      acceptsTarget(source,t,c.targetFilter)&&insideArea(center(t),origin,area.direction,c,scale)):[];
     const ids=now<area.endsAt?eligible.map(t=>t.id):[];
     for(const id of area.inside.filter(id=>!ids.includes(id))){
       const actor=scene.tokens.get(id)?.actor??docs(game.actors).find(a=>docs(a.effects).some(e=>timer(e)?.recurringRM?.areaId===area.id&&timer(e)?.recurringRM?.tokenId===id));
       const replacement=eligible.find(t=>ids.includes(t.id)&&t.actor.uuid===actor?.uuid);
       for(const e of docs(actor?.effects).filter(e=>timer(e)?.recurringRM?.areaId===area.id)){
         if(replacement){await e.update({[`flags.${MODULE_ID}.spellTimer.recurringRM.tokenId`]:replacement.id});continue;}
+        if(c.followDarkField&&now<area.endsAt){
+          await e.update({[`flags.${MODULE_ID}.spellTimer.recurringRM.outside`]:true});continue;
+        }
         if(c.persistAfterExit&&now<area.endsAt){
           await e.update({[`flags.${MODULE_ID}.spellTimer.recurringRM.leftArea`]:true});continue;
         }
@@ -59,7 +74,8 @@ export async function reconcileResistanceAreas(scene,applyMarker){
         await syncTemporaryEH(actor);
       }
     }
-    const entrants=eligible.filter(t=>ids.includes(t.id)&&!area.inside.includes(t.id));
+    const worldExposure=c.followDarkField&&!fieldCombat(scene);
+    const entrants=eligible.filter(t=>ids.includes(t.id)&&(worldExposure||!area.inside.includes(t.id)));
     // Persistir antes do dado: erro/interrupção não repete dano silenciosamente.
     const changed=ids.length!==area.inside.length||ids.some(id=>!area.inside.includes(id));
     area.inside=ids;
@@ -68,6 +84,16 @@ export async function reconcileResistanceAreas(scene,applyMarker){
     for(const token of entrants){
       if(seen.has(token.actor.uuid))continue;seen.add(token.actor.uuid);
       const actor=token.actor;
+      if(spellWard(actor,{type:'Magia',name:area.name},c))continue;
+      if(c.followDarkField){
+        const existing=actor.effects.find(e=>!e.disabled&&timer(e)?.recurringRM?.areaId===area.id);
+        const rule=existing&&timer(existing).recurringRM;
+        if(rule?.exposure===fieldExposureStamp(scene,c.darkFieldStart)){
+          if(rule.outside)await existing.update({[`flags.${MODULE_ID}.spellTimer.recurringRM.outside`]:false,[`flags.${MODULE_ID}.spellTimer.recurringRM.tokenId`]:token.id});
+          continue;
+        }
+        if(existing)await existing.update({disabled:true,changes:[]});
+      }
       if(c.persistAfterExit){
         const existing=docs(actor.effects).filter(e=>timer(e)?.recurringRM?.areaId===area.id);
         if(existing.length){
@@ -78,18 +104,21 @@ export async function reconcileResistanceAreas(scene,applyMarker){
       if(docs(actor.effects).some(e=>!e.disabled&&timer(e)?.recurringRM?.areaId===area.id&&!timer(e)?.recurringRM?.outside))continue;
       try{
         const whisper=token.hidden?game.users.filter(u=>u.isGM).map(u=>u.id):area.whisper;
-        const result=await actor._rollResistencia(c.fa,'Magía',{whisper});
+        const result=c.areaNoRM?{success:false}:await spellResistance(actor,c.fa,'Magía',{whisper});
         if(typeof result?.success!=='boolean')throw Error('A RM não retornou resultado.');
         const item={uuid:area.itemUuid,name:area.name,img:area.img};
-        if(!result.success&&c.damage>0)await actor._aplicarDano({valor:c.damage,isCura:false,curaTipo:null,isCritico:false},token.object??{document:token,center:center(token)});
-        await applyMarker(actor,item,c,{id:token.id,document:token},area.id,whisper,{areaId:area.id,endsAt:area.endsAt,success:result.success});
+        const aura=c.auraElemental?await pulseElementalAura(area,scene,token,origin,center(token)):null;
+        if(!aura&&!result.success&&c.damage>0&&c.followDarkField)await fieldDamage(actor,c.damage,'direct-ef');
+        else if(!aura&&!result.success&&c.damage>0&&c.periodicDamageMode)await fieldDamage(actor,c.damage,c.periodicDamageMode);
+        else if(!aura&&!result.success&&c.damage>0)await actor._aplicarDano({valor:c.damage,isCura:false,curaTipo:null,isCritico:false},token.object??{document:token,center:center(token)});
+        if(!result.success||!c.entryOnlyRM)await applyMarker(actor,item,c,{id:token.id,document:token},area.id,whisper,{areaId:area.id,endsAt:area.endsAt,clock:area.clock??"tagmar",success:result.success});
         const esc=foundry.utils.escapeHTML;
         await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor,token}),whisper,
-          content:`<p><strong>${esc(area.name)}</strong> — ${esc(token.name??actor.name)} entrou na área: ${result.success?'passou na RM.':`falhou na RM; dano ${c.damage}, penalidades temporárias aplicadas.`}</p>`});
+          content:`<p><strong>${esc(area.name)}</strong> — ${esc(token.name??actor.name)} entrou na área: ${aura?'dano elemental '+aura.damage+(aura.absorbed?' ('+aura.absorbed+' absorvido).':'.'):c.areaNoRM?'entrou no campo de drenagem.':result.success?'passou na RM.':c.entryOnlyRM?'falhou na RM; efeito registrado na ficha.':`falhou na RM; dano ${c.damage}, penalidades temporárias aplicadas.`}</p>`});
       }catch(error){console.error('Tagmar FX | entrada na área',error);ui.notifications.error(`Confira manualmente a entrada de ${actor.name}: ${error.message}`);}
     }
   }
-  const remaining=areas.filter(a=>a.endsAt>now);
+  const remaining=areas.filter(a=>nowForArea(a)===null||a.endsAt>nowForArea(a));
   if(remaining.length!==areas.length)await scene.setFlag(MODULE_ID,'resistanceAreas',remaining);
 }
 
@@ -100,6 +129,10 @@ export function registerResistanceAreas(enqueue,applyMarker){
   });
   Hooks.on('createToken',token=>reconcile(token.parent));
   Hooks.on('deleteToken',token=>reconcile(token.parent));
+  for(const hook of ['deleteActiveEffect','updateActiveEffect'])Hooks.on(hook,effect=>{
+    const id=timer(effect)?.darkFieldOrigin;
+    if(id)for(const scene of game.scenes)if(areaList(scene).some(area=>area.id===id))reconcile(scene);
+  });
   Hooks.on('combatTurnChange',(combat)=>reconcile(combat.scene??game.scenes.get(combat.sceneId)));
   const all=()=>{for(const scene of game.scenes)if(areaList(scene).length)reconcile(scene);};
   Hooks.on('canvasReady',all);Hooks.on('updateWorldTime',all);

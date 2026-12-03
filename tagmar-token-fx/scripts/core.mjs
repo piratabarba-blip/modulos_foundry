@@ -1,7 +1,7 @@
 // Tagmar Efeitos Mágicos — Marcos Walker; adaptação de teste autorizada por Pirata.
 // Integração visual: não altera dados de combate, duração, cargas ou magias.
 export const MODULE_ID = 'tagmar-token-fx';
-export const SYSTEM_ID = 'tagmar_rpg';
+export const SYSTEM_IDS = new Set(['tagmar_rpg', 'tagmar3er-oficial']);
 export const ITEM_TYPES = new Set(['Magia', 'Tecnica_Combate', 'Combate']);
 const LIBRARIES = ['tmfx-main', 'tmfx-template'];
 
@@ -115,4 +115,21 @@ export async function applyEffects(item, config, {api, canvas, user}) {
     await api.addUpdateFilters(token, structuredClone(params));
   }
   return tokens.length;
+}
+
+export function markedActorTokens(user=game.user){
+  return Array.from(user.targets).filter(token=>token?.actor);
+}
+
+export function edgeDistance(scene,source,target,{point=false,elevation=false}={}){
+  const {size,distance}=scene.grid;
+  if(!source||!target||!(size>0&&distance>0))return Infinity;
+  const gap=(axis,dimension)=>{
+    const start=source[axis],end=start+source[dimension]*size;
+    const other=target[axis],otherEnd=point?other:other+target[dimension]*size;
+    return Math.max(0,other-end,start-otherEnd)*distance/size;
+  };
+  const dz=elevation?(source.elevation??0)-(target.elevation??0):0;
+  const meters=Math.hypot(gap('x','width'),gap('y','height'),dz);
+  return Number.isFinite(meters)?meters:Infinity;
 }

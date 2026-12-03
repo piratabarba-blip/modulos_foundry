@@ -6,10 +6,21 @@ export const TIME_UNITS = {seconds: 1, minutes: 60, hours: 3600, days: DAY};
 export function calendarNow(game) {
   const calendar = game.modules.get('tagmar-calendario');
   if (!calendar?.active || typeof calendar.api?.getDate !== 'function') return null;
+  if (typeof calendar.api.getAbsoluteSeconds === 'function') {
+    const now = calendar.api.getAbsoluteSeconds();
+    return Number.isFinite(now) ? now : null;
+  }
   const date = calendar.api.getDate();
   const time = Number(game.time?.worldTime);
   if (![date?.year, date?.dayOfYear, time].every(Number.isFinite)) return null;
   return (date.year * 361 + date.dayOfYear) * DAY + ((time % DAY) + DAY) % DAY;
+}
+
+export function calendarMonthsSeconds(months){
+  const calendar=game.modules.get('tagmar-calendario');
+  const day=calendar?.active?calendar.api?.getDate?.()?.dayOfYear:null;
+  const days=30*months+(Number.isInteger(day)&&day<360&&day+30*months>=360?1:0);
+  return days*DAY;
 }
 
 export async function startTimedAnimation(item, config, {game, canvas, source, targets}) {
@@ -37,6 +48,14 @@ export function validTimer(timer) {
 // temporário; Sequencer não grava efeitos persistentes nem precisa dar permissão sobre o inimigo.
 export function createTimerController({getGame, getCanvas, getSequencer, getSequence, normalize, style, onError = console.error}) {
   const items = new Map(), shown = new Map();
+  // O domo acompanha exatamente o mesmo ActiveEffect usado pela absorção da ficha.
+  const shields = new Map();
+  function rememberShield(effect, removed = false) {
+    const state = effect?.getFlag?.(MODULE_ID, 'spellTimer');
+    if (!state?.shieldVisual || removed || effect.disabled || state.expired) return shields.delete(effect.uuid);
+    shields.set(effect.uuid, effect);
+    return true;
+  }
   let queue = Promise.resolve();
   const remember = item => {
     if (!item?.uuid) return;
@@ -45,6 +64,9 @@ export function createTimerController({getGame, getCanvas, getSequencer, getSequ
   };
   function rescan() {
     items.clear();
+    shields.clear();
+    for (const token of getCanvas()?.scene?.tokens ?? [])
+      for (const effect of token.actor?.effects ?? []) rememberShield(effect);
     const game = getGame();
     for (const actor of game.actors?.contents ?? []) for (const item of actor.items ?? []) remember(item);
     for (const scene of game.scenes?.contents ?? []) for (const token of scene.tokens ?? []) {
@@ -80,11 +102,32 @@ export function createTimerController({getGame, getCanvas, getSequencer, getSequ
       const name = `${prefixFor(item)}timer:${timer.id}`;
       wanted.set(name, {timer, config, targets, fingerprint: targets.map(t => t.id).sort().join(',')});
     }
+    if (canvas?.ready && game.modules.get('sequencer')?.active && typeof Sequence === 'function'
+      && game.settings.get(MODULE_ID, 'jb2aEnabled') !== false && !game.settings.get('core', 'photosensitiveMode')) {
+      for (const effect of shields.values()) {
+        const state = effect.getFlag(MODULE_ID, 'spellTimer');
+        const visual = state?.shieldVisual;
+        const time = state?.clock === 'world' ? game.time.worldTime : now;
+        if (!visual || effect.disabled || state.expired || time === null || time >= state.endsAt) continue;
+        const target = canvas.tokens?.get(visual.tokenUuid.split('.').at(-1));
+        if (!target || target.document.uuid !== visual.tokenUuid || (!game.user.isGM && target.document.hidden)) continue;
+        const file = visual.config.file;
+        if (!sequencer?.Database?.publicFlattenedSimpleEntries?.includes(file)) continue;
+        const unit = String(canvas.scene.grid.units ?? '').trim().toLowerCase();
+        const metersPerUnit = ['ft','ft.','feet','pés','pes'].includes(unit) ? 0.3048 : 1;
+        const radius = visual.radius / (canvas.scene.grid.distance * metersPerUnit);
+        if (!Number.isFinite(radius) || radius <= 0) continue;
+        const name = MODULE_ID + ':timer:shield:' + target.document.uuid + ':' + effect.id;
+        wanted.set(name, {timer:{sceneId:canvas.scene.id}, config:{...visual.config,radius},
+          targets:[target], fingerprint:file + ':' + radius});
+      }
+    }
     if (!sequencer?.EffectManager) { shown.clear(); return; }
     for (const [name, previous] of shown) {
       const next = wanted.get(name);
       if (!next || (previous.fingerprint !== null && next.fingerprint !== previous.fingerprint)) {
-        await sequencer.EffectManager.endEffects({name, sceneId: previous.sceneId}, false);
+        if(game.scenes?.has(previous.sceneId)!==false)
+          await sequencer.EffectManager.endEffects({name, sceneId: previous.sceneId}, false);
         shown.delete(name);
       }
     }
@@ -99,7 +142,7 @@ export function createTimerController({getGame, getCanvas, getSequencer, getSequ
         const effect = sequence.effect().file(config.file).name(name);
         const styled=style(effect, config, target, target, true);
         if(config.mode!=='area')styled.attachTo(target);
-        styled.persist().temporary();
+        styled.belowTokens().persist().temporary();
       }
       // A réplica é local e nunca cria flags de persistência do Sequencer.
       shown.set(name, {sceneId: timer.sceneId, fingerprint});
@@ -110,7 +153,7 @@ export function createTimerController({getGame, getCanvas, getSequencer, getSequ
     }
   }
   const sync = () => { queue = queue.then(synchronize).catch(onError); return queue; };
-  return {sync, refresh() { rescan(); return sync(); }, update(item) { remember(item); return sync(); },
+  return {sync, shield(effect,removed=false) { if(rememberShield(effect,removed))return sync(); }, refresh() { rescan(); return sync(); }, update(item) { remember(item); return sync(); },
     remove(item) { items.delete(item.uuid); return sync(); }, resetScene() { shown.clear(); return this.refresh(); },
     effectCreated(effect) {
       const {name, sceneId} = effect?.data ?? {};

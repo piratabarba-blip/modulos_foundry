@@ -1,16 +1,20 @@
+import './recuperar-mago.mjs';
+import './pjm-medidas.mjs';
+import './regua-combate.mjs';
+import {preparationSeconds} from './ritual-time.mjs';
 import {registerTemporaryEH} from './temporary-eh.mjs';
 import {registerTokenActorLifecycle} from './token-actor-lifecycle.mjs';
 import {bindFieldHelp} from './field-help.mjs';
 import {castConfiguration,expandedSummons} from './cast-rules.mjs';
 // Integração original: Marcos Walker. Adaptação XXX/V14 autorizada por Pirata.
 import {
-  MODULE_ID, SYSTEM_ID, ITEM_TYPES, configuration, availablePresets,
-  normalizePresets, prefixFor, clearEffects, applyEffects
+  MODULE_ID, SYSTEM_IDS, ITEM_TYPES, configuration, availablePresets,
+  normalizePresets, prefixFor, clearEffects, applyEffects, destinationTokens
 } from './core.mjs';
 import {animationConfiguration, animationStatus, animationChoices, animationScript, styleAnimation, playAnimation, clearAnimations} from './jb2a.mjs';
-import {createTimerController} from './timers.mjs';
+import {calendarNow,createTimerController} from './timers.mjs';
 import {castFields,readCast,updateCastFields,applyUseType,toggleRM,bindCastDestination,bindBonusEditor} from './cast-ui.mjs';
-import {registerCasts} from './casts.mjs';
+import {recordCompendiumDuration,registerCasts} from './casts.mjs';
 import {registerSpellTimes} from './spell-times.mjs';
 import {animationCatalog,resolveAnimation} from './animation-labels.mjs';
 import {bindAnimationPicker} from './animation-picker.mjs';
@@ -20,8 +24,16 @@ import {registerChatTargets} from './chat-targets.mjs';
 import {createEffectLightController} from './effect-lights.mjs';
 import {bindTransformationPicker} from './transformation-ui.mjs';
 import {approveSummon} from './summoning.mjs';
+import {isMysticShield} from './escudo-mistico.mjs';
+import {attackProfile,defaultAttackVisual,playAttackVisual} from './combat-visuals.mjs';
+import {fireballTiers,fireballRule} from './fireball-rule.mjs';
+import {reviewedTiers} from './reviewed-spells.mjs';
+import {fieldTiers} from './field-spell-rules.mjs';
+const hasSpellRule=(item,includeDisabled=false)=>Boolean(fireballTiers(item,includeDisabled)??reviewedTiers(item,includeDisabled)??fieldTiers(item,includeDisabled));
 
-const supported = () => game.system.id === SYSTEM_ID;
+import {renderPreparedSummons} from './prepared-summons.mjs';
+Hooks.on('renderActorSheet',renderPreparedSummons);
+const supported = () => SYSTEM_IDS.has(game.system.id);
 const editable = item => supported() && item?.isOwner && ITEM_TYPES.has(item.type);
 const escape = value => String(value).replace(/[&<>"']/g, c => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -44,6 +56,9 @@ Hooks.on('ready', () => {
     onError: error => console.error(`${MODULE_ID} | temporizador`, error)});
   void timerController.refresh();
 });
+for (const hook of ['createActiveEffect','updateActiveEffect','deleteActiveEffect']) {
+  Hooks.on(hook, effect => timerController?.shield(effect, hook === 'deleteActiveEffect'));
+}
 Hooks.on('updateWorldTime', () => timerController?.sync());
 Hooks.on('canvasReady', () => timerController?.resetScene());
 Hooks.on('sequencerEffectManagerReady', () => timerController?.sync());
@@ -117,13 +132,49 @@ async function removeFor(items) {
   ui.notifications.info('Limpeza concluída para este item/personagem na cena atual. Efeitos de outras fontes foram preservados.');
 }
 
+const attackDefault = item => item.getFlag(MODULE_ID,'jb2aFx')||fireballTiers(item) ? null : attackProfile(item);
+
+function visualNotice(item, attacks, catalog, animation) {
+  if(fieldTiers(item))return '<p class="hint">Escolha o nível e se o efeito fica no mapa ou acompanha um token.</p>';
+  if(reviewedTiers(item))return '<p class="hint">Ao evocar, escolha o nível. Configurações de alvo, resistência e duração seguem o efeito selecionado.</p>';
+  const fireball=fireballRule(item);
+  if(fireball&&!fireball.unlearned)return '<p class="hint"><strong>Bola de Fogo em área.</strong> Escolha o centro da explosão a até 50 m. Raio de '+fireball.distance+' m e dano máximo '+fireball.damage+' para o efeito '+fireball.fireballLevel+'. Cada criatura na área recebe uma rolagem de ataque separada.</p>';
+  if(fireball?.unlearned)return '<p class="hint"><strong>Bola de Fogo em área.</strong> Compre pelo menos o nível 1 para usar.</p>';
+  const label=file=>escape(catalog.find(row=>row.path===file)?.value??file);
+  if(attacks)return `<div data-fx-attack-default>
+    <label class="tagmar-fx-auto"><input type="checkbox" name="fxAttackDefault" ${defaultAttackVisual(item)?'checked':''}>Usar o visual padrão do ataque</label>
+    <p class="hint">Ataque: ${label(attacks.action)}. Impacto no acerto: ${label(attacks.impact)}.</p>
+    <p class="hint">Coloque o token do personagem na cena e marque um alvo. Em Animação — JB2A você pode substituir o visual padrão.</p></div>`;
+  if(!item.getFlag(MODULE_ID,'compendiumPreset')||!animation.enabled||!animation.automatic)return '';
+  const timer=castConfiguration(item).compendiumTimer?' O prazo aparece em Efeitos com o Grande Calendário ativo.':'';
+  const target=animation.mode==='self'?'':' e marque um alvo';
+  return `<p class="hint" data-fx-compendium-status><strong>Visual automático do compêndio ativo.</strong> Coloque o token do evocador na cena${target}.${timer}</p>`;
+}
+
+function sheetAnimationSource(item, context, targets, requiresTarget) {
+  const {game,canvas,sequencer,SequenceClass}=context;
+  if(animationStatus(game,sequencer,SequenceClass)||game.settings.get(MODULE_ID,'jb2aEnabled')===false
+    ||game.settings.get('core','photosensitiveMode'))return null;
+  let source;
+  try {[source]=destinationTokens(item,'self',canvas,game.user);}
+  catch(error){ui.notifications.warn('FX de '+item.name+': '+error.message);return null;}
+  if(requiresTarget&&!targets.length){
+    ui.notifications.warn('FX de '+item.name+': marque um alvo na cena para ver a animação.');
+    return null;
+  }
+  return source;
+}
+
 export function dialogContent(item, config, choices, animation = animationConfiguration(item), paths = [], unavailable = '') {
   const selected = new Set(config.presets.map(p => JSON.stringify(p)));
   const catalog=animationCatalog(paths);
   const animationName=catalog.find(row=>row.path===animation.file)?.value??animation.file;
   return `<div class="tagmar-fx-config">
-    <p><strong>${escape(item.name)}</strong> — efeitos visuais XXX.</p>
-    <p>Configure os visuais e, se desejar, a resolução automática. Sem automação, o visual dispara ao usar/rolar, independentemente de acertar.</p>
+    <p><strong>${escape(item.name)}</strong></p>
+    ${visualNotice(item,attackDefault(item),catalog,animation)}
+    ${hasSpellRule(item,true) ? `<label class="tagmar-fx-auto"><input type="checkbox" name="fxUseSpellRule" ${hasSpellRule(item)?'checked':String()}>Usar a regra do compêndio</label>` : ''}
+    <p class="hint">Ative a resolução automática para aplicar as regras configuradas, como resistência, dano ou condições.</p>
+    ${isMysticShield(item)?`<label class="tagmar-fx-auto"><input type="checkbox" name="fxInterceptArea" ${item.getFlag(MODULE_ID,'interceptArea')!==false?'checked':''}>Interceptar dano em área no domo</label>`:''}
     ${castFields(item)}
     <details class="tagmar-fx-animation" ${castConfiguration(item).invisible?'open':''}><summary>Animação — JB2A</summary>
       <div data-invisibility-settings>
@@ -210,6 +261,8 @@ export async function configureItem(item) {
   const config = configuration(item);
   const choices = normalizePresets([...(api ? availablePresets(api) : []), ...config.presets]);
   const animation = animationConfiguration(item);
+  const attack=attackDefault(item);
+  const hasCompendiumRule=hasSpellRule(item,true);
   const paths = animationChoices(globalThis.Sequencer);
   const catalog=animationCatalog(paths);
   const unavailable = animationStatus(game, globalThis.Sequencer, globalThis.Sequence);
@@ -237,7 +290,7 @@ export async function configureItem(item) {
       ui.notifications.warn('Escolha uma animação da lista JB2A antes de salvar.');
       return null;
     }
-    return {action, animation, cast: readCast(form), config: {
+    return {action, animation, interceptArea: form.querySelector('[name="fxInterceptArea"]')?.checked, cast: readCast(form), useSpellRule: form.querySelector('[name="fxUseSpellRule"]')?.checked, useAttackDefault: form.querySelector('[name="fxAttackDefault"]')?.checked, config: {
       automatic: form.querySelector('[name="fxAutomatic"]').checked,
       destination: form.querySelector('[name="fxDestination"]').value,
       presets: [...form.querySelectorAll('[name="fxPreset"]:checked')].map(input => choices[Number(input.value)])
@@ -245,7 +298,7 @@ export async function configureItem(item) {
   };
   let cleanupHelp=()=>{};
   const result = await foundry.applications.api.DialogV2.wait({
-    window: {title: 'Efeitos visuais — XXX'},
+    window: {title: 'Tagmar Efeitos Mágicos'},
     position: {width: 560}, classes: ['tagmar-fx-dialog'],
     content: dialogContent(item, config, choices, animation, paths, unavailable),
     buttons: [
@@ -345,7 +398,7 @@ export async function configureItem(item) {
       cleanupHelp();cleanupHelp=bindFieldHelp(root);
       fileInput.addEventListener('input', () => fileInput.setCustomValidity(''));
       root.querySelector('[data-action="save"]')?.addEventListener('click', event => {
-        if(readCast(root).summon){
+        if(readCast(root).summon&&!readCast(root).preparedSummon){
           try{expandedSummons(readCast(root));}catch(error){event.preventDefault();event.stopImmediatePropagation();ui.notifications.warn(error.message);return;}
         }
         if(readCast(root).shape!=='point'&&readCast(root).transform&&!readCast(root).formUuid){
@@ -368,8 +421,14 @@ export async function configureItem(item) {
   }).finally(()=>cleanupHelp());
   if (!result || !editable(item)) return;
   if (result.action === 'save') {
-    if(result.cast.summon)for(const uuid of new Set(expandedSummons(result.cast).map(e=>e.formUuid)))await approveSummon(uuid);
-    await item.update({[`flags.${MODULE_ID}.visualFx`]: result.config, [`flags.${MODULE_ID}.jb2aFx`]: result.animation, [`flags.${MODULE_ID}.cast`]: result.cast});
+    if(result.cast.summon&&!result.cast.preparedSummon)for(const uuid of new Set(expandedSummons(result.cast).map(e=>e.formUuid)))await approveSummon(uuid);
+    const changes={[`flags.${MODULE_ID}.visualFx`]:result.config,[`flags.${MODULE_ID}.cast`]:result.cast};
+    if((!attack&&!fireballTiers(item))||item.getFlag(MODULE_ID,'jb2aFx')||result.animation.enabled||result.animation.file)changes[`flags.${MODULE_ID}.jb2aFx`]=result.animation;
+    if(typeof result.interceptArea==='boolean')changes[`flags.${MODULE_ID}.interceptArea`]=result.interceptArea;
+    if(attack)changes[`flags.${MODULE_ID}.attackVisualEnabled`]=result.useAttackDefault;
+    if(hasCompendiumRule)changes[`flags.${MODULE_ID}.customSpellRule`]=!result.useSpellRule;
+    if(hasCompendiumRule&&result.useSpellRule)delete changes[`flags.${MODULE_ID}.cast`];
+    await item.update(changes);
     ui.notifications.info('Configuração de FX e magia salva somente neste item.');
   } else if (result.action === 'test') {
     const actions = [];
@@ -384,14 +443,29 @@ export async function configureItem(item) {
       }
       return playAnimation(item, result.animation, {...animationContext(), test: true,area});
     }));
+    if(attack&&result.useAttackDefault&&!result.animation.enabled){
+      actions.push(safely(()=>{
+        const context=animationContext();
+        const targets=[...game.user.targets].filter(token=>context.canvas?.tokens?.placeables?.includes(token));
+        const target=targets.length===1?targets[0]:null;
+        const source=sheetAnimationSource(item,context,target?[target]:[],attack.projectile);
+        if(source)return playAttackVisual(item,{color:'amarelo',target,source,previewDefault:true},context);
+      }));
+    }
     if (!actions.length) ui.notifications.warn('Escolha uma animação JB2A ou um filtro Token Magic para testar.');
     await Promise.all(actions);
   } else if (result.action === 'remove') await removeFor([item]);
 }
 
+import {catalogueTimerOptions,recordCatalogueTimer} from './catalogue-timers.mjs';
+
 Hooks.on('getItemSheetHeaderButtons', (sheet, buttons) => {
   const item = sheet.item ?? sheet.object;
   if (!editable(item) || !sheet.isEditable) return;
+  if (!hasSpellRule(item) && catalogueTimerOptions(item).length) {
+    buttons.unshift({label: 'Prazo', class: 'tagmar-token-fx-timer', icon: 'fas fa-hourglass-half',
+      onclick: () => safely(() => recordCatalogueTimer(item))});
+  }
   buttons.unshift({label: 'FX', class: 'tagmar-token-fx-config', icon: 'fas fa-wand-magic-sparkles',
     onclick: () => safely(() => configureItem(item))});
 });
@@ -409,13 +483,47 @@ Hooks.on('getActorSheetHeaderButtons', (sheet, buttons) => {
     })});
 });
 
-Hooks.on('tagmar_itemRoll', (item, user) => {
-  if (!editable(item) || user?.id !== game.user.id || castConfiguration(item).shape==='point') return;
+async function itemRollVisuals(item,user,level,resumed){
+  if (!editable(item) || user?.id !== game.user.id) return;
+  const cast = castConfiguration(item);
+  if(cast.shape==='point')return;
   const config = configuration(item);
   const animation = animationConfiguration(item);
-  const actorUser = {isGM: game.user.isGM, targets: new Set(game.user.targets)};
+  const preset = item.getFlag(MODULE_ID,'compendiumPreset');
+  if(animation.timeMode==='calendar'&&((preset&&calendarNow(game)===null)||(!preset&&!item.getFlag(MODULE_ID,'jb2aFx'))))animation.timeMode='animation';
+  const actorUser = {isGM: game.user.isGM, targets: resumed?new Set(resumed.targets.map(id=>canvas.tokens?.get(id)).filter(Boolean)):new Set(game.user.targets)};
   const actions = [];
+  if (!resumed&&preset&&item.type==='Magia'&&cast.compendiumTimer) actions.push(safely(() => writeEffects(() => recordCompendiumDuration(item,cast,level))));
+  if(!resumed&&preset&&cast.compendiumTimer&&preparationSeconds(item,level,cast))return Promise.all(actions);
   if (config.automatic && config.presets.length) actions.push(safely(() => writeEffects(() => applyEffects(item, config, {api: tokenMagic(), canvas, user: actorUser}))));
-  if (animation.enabled && animation.automatic) actions.push(safely(() => playAnimation(item, animation, {...animationContext(), user: actorUser})));
+  const nativeAttack=item.type==='Combate'&&!item.flags?.tagmarSync?.healTarget&&!item.flags?.tagmarSync?.healingMode;
+  if(!nativeAttack&&animation.enabled&&animation.automatic)actions.push(safely(()=>{
+    const context=animationContext();
+    const targets=[...actorUser.targets].filter(token=>context.canvas?.tokens?.placeables?.includes(token));
+    const source=resumed?canvas.tokens?.get(resumed.source):sheetAnimationSource(item,context,targets,['projectile','targets'].includes(animation.mode));
+    if(source)return playAnimation(item,animation,{...context,user:actorUser,sourceToken:source});
+  }));
   return Promise.all(actions);
+}
+Hooks.on('tagmar_itemRoll',itemRollVisuals);
+Hooks.on('tagmar_ritualVisual',(item,visual)=>{if(canvas.scene?.id===visual.scene)return itemRollVisuals(item,game.user,undefined,visual);});
+
+Hooks.on('tagmar_attackResolved', (item, outcome, user) => {
+  if(!editable(item)||user?.id!==game.user.id)return;
+  const animation=animationConfiguration(item);
+  const saved=item.getFlag(MODULE_ID,'jb2aFx');
+  const profile=saved ? null : defaultAttackVisual(item);
+  if(!profile&&!(animation.enabled&&animation.automatic))return;
+  const context=animationContext();
+  if(outcome.sceneId&&context.canvas?.scene?.id!==outcome.sceneId)return;
+  const target=context.canvas?.tokens?.placeables?.find(token=>token.id===outcome.targetId);
+  return safely(()=>{
+    const needsTarget=profile?.projectile||['projectile','targets'].includes(saved?animation.mode:'self');
+    const source=sheetAnimationSource(item,context,target?[target]:[],needsTarget);
+    if(source)return playAttackVisual(item,{color:outcome.color,target,source},context);
+  });
 });
+
+
+
+
