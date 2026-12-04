@@ -312,10 +312,9 @@ export async function configureItem(item) {
   };
   let cleanupHelp=()=>{};
   const fxWidth=560;
-  const fxLeft=Math.max(12,Math.round(((globalThis.innerWidth||fxWidth)-fxWidth)/2));
   const result = await foundry.applications.api.DialogV2.wait({
     window: {title: 'Tagmar Efeitos Mágicos'},
-    position: {width: fxWidth,left:fxLeft,top:48}, classes: ['tagmar-fx-dialog'],
+    position: {width: fxWidth}, classes: ['tagmar-fx-dialog'],
     content: dialogContent(item, config, choices, animation, paths, unavailable),
     buttons: [
       {action: 'save', label: 'Salvar', icon: 'fas fa-save', default: true, callback: (_event, button) => read(button, 'save')},
@@ -325,6 +324,11 @@ export async function configureItem(item) {
     ],
     render: (_event, dialog) => {
       const root = dialog.element;
+      const bounds=root.getBoundingClientRect();
+      dialog.setPosition({
+        left:Math.max(12,Math.round(((globalThis.innerWidth||bounds.width)-bounds.width)/2)),
+        top:Math.max(12,Math.round(((globalThis.innerHeight||bounds.height)-bounds.height)/2))
+      });
       root.querySelector('[name="cast_useType"]').addEventListener('change',()=>{if(item.type==='Magia')root.querySelector('.tagmar-fx-advanced').open=true;applyUseType(root);});
       bindCastDestination(root);
       bindBonusEditor(root);
