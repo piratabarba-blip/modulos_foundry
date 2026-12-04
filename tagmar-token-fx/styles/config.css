@@ -14,8 +14,14 @@
 .tagmar-fx-dialog .form-footer { flex-wrap: wrap; }
 .tagmar-fx-config fieldset { margin: 0; padding: 10px; border: 1px solid var(--color-border-light-primary, #777); border-radius: 4px; }
 .tagmar-fx-animation[open], .tagmar-fx-tokenmagic[open], .tagmar-fx-section[open] { display: grid; gap: 8px; }
-.tagmar-fx-animation, .tagmar-fx-section { border:1px solid #756778; border-radius:4px; padding:8px; }
-.tagmar-fx-animation > summary, .tagmar-fx-section > summary { cursor:pointer; font-weight:bold; }
+.tagmar-fx-advanced[open] { display:grid; gap:8px; }
+.tagmar-fx-quick { display:grid; gap:9px; padding:10px; border:1px solid #9a789f; border-radius:6px; background:rgba(112,75,128,.14); }
+.tagmar-fx-quick h3 { margin:0; font-size:1.1em; }
+.tagmar-fx-quick > label:not(.tagmar-fx-auto) { display:grid; gap:4px; }
+.tagmar-fx-quick .tagmar-animation-picker { display:grid; gap:4px; }
+.tagmar-fx-quick .tagmar-fx-auto { font-weight:bold; }
+.tagmar-fx-advanced, .tagmar-fx-animation, .tagmar-fx-section { border:1px solid #756778; border-radius:4px; padding:8px; }
+.tagmar-fx-advanced > summary, .tagmar-fx-animation > summary, .tagmar-fx-section > summary { cursor:pointer; font-weight:bold; }
 .tagmar-fx-animation label:not(.tagmar-fx-auto), .tagmar-fx-tokenmagic > label:not(.tagmar-fx-auto) { display: grid; gap: 4px; }
 .tagmar-fx-animation-grid { display: grid; grid-template-columns: minmax(0, 1fr) 80px 86px; gap: 8px; }
 .tagmar-fx-animation-grid input { width: 100%; }

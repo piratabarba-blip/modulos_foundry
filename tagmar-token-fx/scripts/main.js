@@ -169,12 +169,30 @@ export function dialogContent(item, config, choices, animation = animationConfig
   const selected = new Set(config.presets.map(p => JSON.stringify(p)));
   const catalog=animationCatalog(paths);
   const animationName=catalog.find(row=>row.path===animation.file)?.value??animation.file;
+  const isSpell=item.type==='Magia';
+  const picker=`<div class="tagmar-animation-picker" data-animation-picker>
+        <span>Efeito visual</span>
+        <div class="tagmar-animation-search"><input type="search" name="jbFile" role="combobox" aria-label="Efeito visual" aria-autocomplete="list" aria-expanded="false" value="${escape(animationName)}" placeholder="Procure flecha, escudo, fogo, azul…" autocomplete="off"><button type="button" data-animation-toggle title="Abrir ou fechar lista de animações" aria-label="Abrir ou fechar lista de animações">▾</button></div>
+        <div class="tagmar-animation-list" role="listbox" aria-label="Efeitos visuais disponíveis" hidden></div>
+        <p class="hint" data-animation-count aria-live="polite" hidden></p>
+      </div>`;
   return `<div class="tagmar-fx-config">
     <p><strong>${escape(item.name)}</strong></p>
     ${visualNotice(item,attackDefault(item),catalog,animation)}
-    ${hasSpellRule(item,true) ? `<label class="tagmar-fx-auto"><input type="checkbox" name="fxUseSpellRule" ${hasSpellRule(item)?'checked':String()}>Usar a regra do compêndio</label>` : ''}
-    <p class="hint">Ative a resolução automática para aplicar as regras configuradas, como resistência, dano ou condições.</p>
-    ${isMysticShield(item)?`<label class="tagmar-fx-auto"><input type="checkbox" name="fxInterceptArea" ${item.getFlag(MODULE_ID,'interceptArea')!==false?'checked':''}>Interceptar dano em área no domo</label>`:''}
+    ${isSpell?`<section class="tagmar-fx-quick"><h3>Personalizar o efeito visual</h3>
+      <label class="tagmar-fx-auto"><input type="checkbox" name="jbEnabled" ${animation.enabled?'checked':''}>Ativar ao evocar esta magia</label>
+      ${picker}
+      <label>Quando termina o visual<select name="jbTimeMode">
+        <option value="animation" ${animation.timeMode!=='calendar'?'selected':''}>Efeito breve (segundos)</option>
+        <option value="calendar" ${animation.timeMode==='calendar'?'selected':''}>Acompanha a duração da magia</option>
+      </select></label>
+      <p class="hint">Essa escolha muda apenas a animação. Em efeitos de área, a marcação guia o posicionamento; depois da confirmação, o visual escolhido aparece sobre a área. Karma, resistência, dano e demais regras continuam iguais.</p>
+    </section><details class="tagmar-fx-advanced"><summary>Configuração avançada da magia e do FX</summary>`:''}
+    ${!isSpell&&hasSpellRule(item,true) ? `<label class="tagmar-fx-auto"><input type="checkbox" name="fxUseSpellRule" ${hasSpellRule(item)?'checked':String()}>Usar a regra do compêndio</label>` : ''}
+    ${!isSpell?'<p class="hint">Ative a resolução automática para aplicar as regras configuradas, como resistência, dano ou condições.</p>':''}
+    ${!isSpell&&isMysticShield(item)?`<label class="tagmar-fx-auto"><input type="checkbox" name="fxInterceptArea" ${item.getFlag(MODULE_ID,'interceptArea')!==false?'checked':''}>Interceptar dano em área no domo</label>`:''}
+    ${isSpell&&hasSpellRule(item,true)?`<label class="tagmar-fx-auto"><input type="checkbox" name="fxUseSpellRule" ${hasSpellRule(item)?'checked':''}>Usar a regra do compêndio</label>`:''}
+    ${isSpell&&isMysticShield(item)?`<label class="tagmar-fx-auto"><input type="checkbox" name="fxInterceptArea" ${item.getFlag(MODULE_ID,'interceptArea')!==false?'checked':''}>Interceptar dano em área no domo</label>`:''}
     ${castFields(item)}
     <details class="tagmar-fx-animation" ${castConfiguration(item).invisible?'open':''}><summary>Animação — JB2A</summary>
       <div data-invisibility-settings>
@@ -183,14 +201,9 @@ export function dialogContent(item, config, choices, animation = animationConfig
         <p class="hint" data-invisibility-hint>Aplica a condição Invisível do Foundry durante a magia. Com Visão dos tokens ativada na cena, a visão normal dos outros tokens não o detecta. Mestre, dono e sentidos especiais seguem as regras nativas. Remover o efeito ou terminar a duração encerra esta invisibilidade.</p>
       </div>
       ${unavailable ? `<p class="hint">${escape(unavailable)} As opções salvas são preservadas.</p>` : '<p class="hint">Biblioteca instalada disponível. Escolha o efeito e como ele aparece.</p>'}
-      <label class="tagmar-fx-auto"><input type="checkbox" name="jbEnabled" ${animation.enabled ? 'checked' : ''}>Usar animação neste item</label>
+      ${!isSpell?`<label class="tagmar-fx-auto"><input type="checkbox" name="jbEnabled" ${animation.enabled ? 'checked' : ''}>Usar animação neste item</label>
       <label class="tagmar-fx-auto"><input type="checkbox" name="jbAutomatic" ${animation.automatic ? 'checked' : ''}>Executar também ao usar/rolar este item</label>
-      <div class="tagmar-animation-picker" data-animation-picker>
-        <span>Animação</span>
-        <div class="tagmar-animation-search"><input type="search" name="jbFile" role="combobox" aria-label="Animação" aria-autocomplete="list" aria-expanded="false" value="${escape(animationName)}" placeholder="Procure flecha, escudo, fogo, azul…" autocomplete="off"><button type="button" data-animation-toggle title="Abrir ou fechar lista de animações" aria-label="Abrir ou fechar lista de animações">▾</button></div>
-        <div class="tagmar-animation-list" role="listbox" aria-label="Animações disponíveis" hidden></div>
-        <p class="hint" data-animation-count aria-live="polite" hidden></p>
-      </div>
+      ${picker}`:''}
       <p class="hint">Nomes descritivos em português, baseados nos efeitos da biblioteca instalada. Você também pode colar o código JB2A original.</p>
       <div class="tagmar-fx-animation-grid">
         <label>Exibir como<select name="jbMode">
@@ -219,10 +232,10 @@ export function dialogContent(item, config, choices, animation = animationConfig
         <label>Cor da luz<input name="jbLightColor" type="color" value="${animation.lightColor}"></label>
         <p class="hint">Raios na unidade da cena (normalmente metros). A luz respeita paredes, acompanha o efeito no token ou fica na área e apaga com ele. Em projéteis, ilumina o destino durante a animação; não acompanha a ponta da flecha. Não substitui a luz própria do token. Zero nos dois raios não emite luz.</p>
       </div>
-      <label>Tempo do efeito<select name="jbTimeMode">
+      ${!isSpell?`<label>Tempo do efeito<select name="jbTimeMode">
         <option value="animation" ${animation.timeMode !== 'calendar' ? 'selected' : ''}>Animação breve (segundos reais)</option>
         <option value="calendar" ${animation.timeMode === 'calendar' ? 'selected' : ''}>Até terminar a duração no calendário</option>
-      </select></label>
+      </select></label>`:''}
       <p class="hint" data-jb-projectile-time hidden>Tempo bloqueado para projéteis: o disparo usa a duração do arquivo. Para manter um efeito pelo calendário, escolha No próprio token, Nos alvos marcados ou Na área posicionada em Exibir como.</p>
       <p class="hint" data-jb-game-duration></p>
       <button type="button" data-jb-edit-duration>Alterar duração da magia</button>
@@ -251,6 +264,7 @@ export function dialogContent(item, config, choices, animation = animationConfig
        <span>${escape(preset.name)} <small>(${preset.library === 'tmfx-main' ? 'Token Magic' : 'legado'})</small></span></label>`
     ).join('') : '<p>Nenhum efeito disponível. Confira a instalação do Token Magic.</p>'}</div>
     </details>
+    ${isSpell?'</details>':''}
     <p class="hint">Testar mostra apenas visuais: não transforma, não invoca e não salva a configuração. Para executar, salve e use o item na ficha. Remover limpa os visuais deste item.</p>
   </div>`;
 }
@@ -268,7 +282,7 @@ export async function configureItem(item) {
   const unavailable = animationStatus(game, globalThis.Sequencer, globalThis.Sequence);
   const readAnimation = form => animationConfiguration({getFlag: (_scope,key) => key==='cast' ? readCast(form) : ({
       enabled: form.querySelector('[name="jbEnabled"]').checked,
-      automatic: form.querySelector('[name="jbAutomatic"]').checked,
+      automatic: item.type==='Magia' ? form.querySelector('[name="jbEnabled"]').checked : form.querySelector('[name="jbAutomatic"]').checked,
       file: resolveAnimation(form.querySelector('[name="jbFile"]').value,catalog),
       mode: readCast(form).shape==='point'?'area':form.querySelector('[name="jbMode"]').value,
       scale: form.querySelector('[name="jbScale"]').value,
@@ -297,9 +311,11 @@ export async function configureItem(item) {
     }};
   };
   let cleanupHelp=()=>{};
+  const fxWidth=560;
+  const fxLeft=Math.max(12,Math.round(((globalThis.innerWidth||fxWidth)-fxWidth)/2));
   const result = await foundry.applications.api.DialogV2.wait({
     window: {title: 'Tagmar Efeitos Mágicos'},
-    position: {width: 560}, classes: ['tagmar-fx-dialog'],
+    position: {width: fxWidth,left:fxLeft,top:48}, classes: ['tagmar-fx-dialog'],
     content: dialogContent(item, config, choices, animation, paths, unavailable),
     buttons: [
       {action: 'save', label: 'Salvar', icon: 'fas fa-save', default: true, callback: (_event, button) => read(button, 'save')},
@@ -309,7 +325,7 @@ export async function configureItem(item) {
     ],
     render: (_event, dialog) => {
       const root = dialog.element;
-      root.querySelector('[name="cast_useType"]').addEventListener('change',()=>applyUseType(root));
+      root.querySelector('[name="cast_useType"]').addEventListener('change',()=>{if(item.type==='Magia')root.querySelector('.tagmar-fx-advanced').open=true;applyUseType(root);});
       bindCastDestination(root);
       bindBonusEditor(root);
       root.querySelector('[data-use-rm]').addEventListener('input',()=>toggleRM(root));
@@ -381,6 +397,8 @@ export async function configureItem(item) {
       };
       root.querySelector('.tagmar-fx-animation').addEventListener('input', preview);
       root.querySelector('.tagmar-fx-animation').addEventListener('change', preview);
+      root.querySelector('.tagmar-fx-quick')?.addEventListener('input',preview);
+      root.querySelector('.tagmar-fx-quick')?.addEventListener('change',preview);
       root.querySelector('[data-jb-edit-duration]').addEventListener('click',()=>{
         const section=root.querySelector('[data-cast-section="duration"]');
         section.open=true;section.scrollIntoView({block:'nearest'});

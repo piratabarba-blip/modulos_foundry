@@ -1,4 +1,12 @@
-# Tagmar Efeitos Mágicos 1.5.2
+# Tagmar Efeitos Mágicos 1.5.3
+
+## Prévia 1.5.3 — personalização visual por magia
+
+O FX de cada magia agora oferece um painel simples para escolher a animação e
+definir se ela será breve ou acompanhará a duração da magia. As opções antigas
+de configuração ficam recolhidas em “Configuração avançada da magia e do FX”.
+Ativar o visual também o vincula ao uso da magia. A escolha não altera a
+automação das regras, como Karma, RM, dano ou condições.
 
 Compatível com Tagmar XXX e Tagmar 3ER Oficial no Foundry VTT 14. Para receber as automações desta versão, atualize também o sistema da mesa.
 
