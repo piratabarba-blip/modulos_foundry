@@ -1,6 +1,6 @@
 import {MODULE_ID,SYSTEM_IDS} from './core.mjs';
 import {resolveSummonForm,approveSummon,approvedSummons,summonState} from './summoning.mjs';
-import {reviewedRule,reviewedTiers} from './reviewed-spells.mjs';
+import {reviewedRule} from './reviewed-spells.mjs';
 import {validateAnimalGroup} from './animal-bonds.mjs';
 
 const key='preparedSummons';
@@ -35,8 +35,7 @@ export async function addPreparedSummon(actor,reference){
     await actor.setFlag(MODULE_ID,key,[...saved(actor),{uuid:form.uuid,name:form.name}]);
 }
 
-export async function managePreparedSummons(actor,allowCast=true){
-  const ganis=allowCast && actor.items.find(item=>item.type==='Magia' && /^ajuda de ganis(?: \(cr\))?$/i.test(item.name) && reviewedTiers(item)?.length);
+export async function managePreparedSummons(actor){
   while(actor.isOwner){
     const entries=[...saved(actor)].sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
     const rows=entries.map(r=>{
@@ -55,11 +54,9 @@ export async function managePreparedSummons(actor,allowCast=true){
       render:(_event,app)=>{
         const field=app.element.querySelector('[name="creature"]');
         const remove=app.element.querySelector('[data-action="remove"]');
-        const use=app.element.querySelector('[data-action="ganis"]');
-        if(use)use.disabled=true;
         if(remove){
           remove.disabled=true;
-          app.element.querySelector('.tagmar-prepared-list').addEventListener('change',()=>{remove.disabled=false;if(use)use.disabled=false;});
+          app.element.querySelector('.tagmar-prepared-list').addEventListener('change',()=>{remove.disabled=false;});
         }
         field.addEventListener('dragover',e=>e.preventDefault());
         field.addEventListener('drop',e=>{e.preventDefault();e.stopPropagation();
@@ -71,16 +68,10 @@ export async function managePreparedSummons(actor,allowCast=true){
         });
       },
       buttons:[{action:'add',label:'Adicionar',callback:(_e,b)=>({add:b.form.elements.creature.value})},
-        ...(ganis&&rows?[{action:'ganis',label:'Usar com Ajuda de Ganis',callback:(_e,b)=>({use:b.form.querySelector('[name="preparedCreature"]:checked')?.value})}]:[]),
         ...(rows?[{action:'remove',label:'Retirar da lista',callback:(_e,b)=>({remove:b.form.querySelector('[name="preparedCreature"]:checked')?.value})}]:[]),
         {action:'done',label:'Concluir',callback:()=>false}]});
     if(!result)return;
     try{
-      if(result.use){
-        const {handleItemUse}=await import('./casts.mjs');
-        await handleItemUse(ganis,{preparedCreature:result.use});
-        return;
-      }
       if(Object.hasOwn(result,'add'))await addPreparedSummon(actor,result.add);
       else if(result.remove)await actor.setFlag(MODULE_ID,key,saved(actor).filter(r=>r.uuid!==result.remove));
     }catch(error){ui.notifications.warn(error.message);}
@@ -97,14 +88,15 @@ export function renderPreparedSummons(sheet,html){
   button.style.cssText='width:auto;max-width:100%;margin-bottom:4px';
   button.addEventListener('click',()=>managePreparedSummons(actor).catch(e=>ui.notifications.error(e.message)));
   const pointsRow=tab.querySelector('[name="system.pontos_mag"]')?.closest('.row');
-  const slot=pointsRow && [...pointsRow.children].find(cell=>!cell.children.length && !cell.textContent.trim() && !cell.classList.contains('hiddenT'));
+  // O último bloco vazio da linha fica imediatamente à direita dos Pontos para Magias
+  // nas fichas de Personagem e NPC, tanto no XXX quanto no 3ER Oficial.
+  const slot=pointsRow?.lastElementChild;
   if(actor.type==='NPC'){
     button.style.whiteSpace='nowrap';
     button.style.width='max-content';
     button.style.maxWidth='none';
-    if(slot)slot.classList.replace('col-md-2','col-auto');
   }
-  if(slot)slot.append(button);
+  if(slot){slot.style.display='flex';slot.style.alignItems='center';slot.append(button);}
   else tab.prepend(button);
 }
 
@@ -192,7 +184,7 @@ export async function choosePreparedSummons(actor,c,preferred){
         callback:(_e,b)=>Array.from(b.form.querySelectorAll('[name="form"]'),field=>field.value)}]:[]),
         {action:'manage',label:'Preparar criaturas',callback:()=>'manage'},{action:'cancel',label:'Cancelar',callback:()=>false}]});
     if(!result)return null;
-    if(result==='manage'){await managePreparedSummons(actor,false);continue;}
+    if(result==='manage'){await managePreparedSummons(actor);continue;}
     return preparedEntries(actor,c,result,game.user);
   }
 }

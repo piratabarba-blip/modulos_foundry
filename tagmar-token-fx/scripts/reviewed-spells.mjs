@@ -291,6 +291,9 @@ export async function chooseReviewedTier(item,selectedLevel,selectedKarma,prefer
   const ancestors=options.some(level=>reviewedRule(item,level).ancestralTraining)?await ancestralCatalogue():[];
   const manaCatalogue=options.some(level=>Object.values(reviewedRule(item,level).variants??{}).some(mode=>mode.manaBlade?.kind==='create'))?await manaWeaponCatalogue(item.actor):[];
   const souls=options.some(level=>reviewedRule(item,level).soulRite?.mode==='gem')?soulGemChoices(item.actor):[];
+  const preparedForms=[...(item.actor?.getFlag(MODULE_ID,'preparedSummons')??[])]
+    .filter(entry=>typeof entry?.uuid==='string'&&entry.uuid&&typeof entry?.name==='string')
+    .sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
   const explanations=options.map((level,index)=>{
     const rule=reviewedRule(item,level);
     const mode=rule.allowManualObject?'<label><input type="checkbox" data-manual-object> '+escape(rule.manualLabel??'Usar em objeto (resolver na mesa)')+'</label>':'';
@@ -309,6 +312,7 @@ export async function chooseReviewedTier(item,selectedLevel,selectedKarma,prefer
     const anchor=anchors.length?'<label>Árvore da dríade<select data-power-anchor><option value="">Mesmo ponto ou fora do mapa</option>'+
       anchors.map(token=>'<option value="'+escape(token.id)+'">'+escape(token.name)+'</option>').join('')+'</select></label>':'';
     const subjectRule=[rule,...Object.values(rule.variants??{})].find(entry=>entry.recordSubject);
+    const shapeForm=Boolean(subjectRule&&[rule,...Object.values(rule.variants??{})].some(entry=>entry.body));
     const textArea=subjectRule?.recordChars>500;
     const subjectFields=subjectRule?.recordFields?.map(field=>{
       const hidden=field.gmOnly&&!game.user.isGM?' hidden':'';
@@ -331,7 +335,7 @@ export async function chooseReviewedTier(item,selectedLevel,selectedKarma,prefer
         (rule.pyromancy.create?'<option value="criar">Criar fogo</option>':'')+'</select></label>'+
         '<label>Combustível no local<select data-pyro-fuel-choice><option value="">Escolha</option>'+
         '<option value="com combustível">Com combustível</option><option value="sem combustível">Sem combustível</option></select></label>'
-      : subjectRule?subjectFields?'<fieldset class="tagmar-record-fields" data-record-subject-row><legend>'+escape(subjectRule.recordSubject)+'</legend>'+subjectFields+'</fieldset>':'<label data-record-subject-row>'+escape(subjectRule.recordSubject)+(rule.recordOptional?' (opcional)':'')+(subjectSelect??(textArea?'<textarea rows="4" maxlength="'+subjectRule.recordChars+'" data-record-subject></textarea>':'<input type="text" maxlength="'+(subjectRule.recordChars??(rule.recordWords?500:100))+'" data-record-subject>'))+'</label>':'';
+      : subjectRule?subjectFields?'<fieldset class="tagmar-record-fields" data-record-subject-row><legend>'+escape(subjectRule.recordSubject)+'</legend>'+subjectFields+'</fieldset>':'<div data-record-subject-row><label>'+escape(subjectRule.recordSubject)+(rule.recordOptional?' (opcional)':'')+(subjectSelect??(textArea?'<textarea rows="4" maxlength="'+subjectRule.recordChars+'" data-record-subject></textarea>':'<input type="text" maxlength="'+(subjectRule.recordChars??(rule.recordWords?500:100))+'" data-record-subject>'))+'</label>'+(shapeForm?'<label>Selecionar criatura preparada (opcional)<select data-prepared-form><option value="">Escolha uma criatura preparada</option>'+preparedForms.map(entry=>'<option value="'+escape(entry.uuid)+'">'+escape(entry.name)+'</option>').join('')+'</select></label><small>Ou informe o nome ou UUID manualmente acima. O nível da magia ainda valida a forma.</small>':'')+'</div>':'';
     const triggerRule=[rule,...Object.values(rule.variants??{})].find(entry=>entry.recordTrigger);
     const trigger=triggerRule?'<label data-record-trigger-row>'+escape(triggerRule.recordTriggerLabel??'Condição de disparo (até 15 palavras)')+'<input type="text" maxlength="'+(triggerRule.recordTriggerChars??200)+'" data-record-trigger></label>':'';
     const sacrifice=rule.sacrificeLimits?Object.entries(rule.sacrificeLimits).map(([key,max])=>'<label>'+key.toUpperCase()+' a sacrificar<input type="number" min="1" max="'+max+'" step="1" value="1" data-sacrifice-'+key+'></label>').join(''):'';
@@ -400,7 +404,7 @@ export async function chooseReviewedTier(item,selectedLevel,selectedKarma,prefer
         const subject=rule.martyrdom ? [row.querySelector('[data-record-subject]').value,...(game.user.isGM?[row.querySelector('[data-martyr-allies]').value,row.querySelector('[data-martyr-enemies]').value]:[])].join('|').replace(/\|+$/,'') :rule.pyromancy
           ? [row.querySelector('[data-pyro-origin]').value,row.querySelector('[data-pyro-fuel-choice]').value].join(' | ')
           :rule.lycanthropy?['stress','situation','affection'].map(key=>row.querySelector('[data-record-field="'+key+'"]')?.value.trim()??'').join('|').replace(/\|+$/,'')
-          : row.querySelector('[data-record-subject]')?.value;
+          : row.querySelector('[data-prepared-form]')?.value||row.querySelector('[data-record-subject]')?.value;
         const record=reviewedRecord(rule,subject,row.querySelector('[data-record-trigger]')?.value);
         const fairyRays=rule.fairyRays?readFairyRays(row):undefined;
         if(fairyRays)groupFairyRays(rule.fairyRays,fairyRays,new Map(markedActorTokens().map(token=>[token.id,token.actor?.uuid])));

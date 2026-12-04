@@ -13,7 +13,7 @@
       "url": "https://github.com/piratabarba-blip"
     }
   ],
-  "version": "1.5.6",
+  "version": "1.5.7",
   "url": "https://github.com/piratabarba-blip/modulos_foundry/tree/v14/tagmar-token-fx",
   "esmodules": [
     "scripts/main.js"
@@ -69,5 +69,5 @@
     }
   ],
   "manifest": "https://raw.githubusercontent.com/piratabarba-blip/modulos_foundry/v14/tagmar-token-fx/module.json",
-  "download": "https://github.com/piratabarba-blip/modulos_foundry/releases/download/tagmar-token-fx-v1.5.6/tagmar-token-fx.zip"
+  "download": "https://github.com/piratabarba-blip/modulos_foundry/releases/download/tagmar-token-fx-v1.5.7/tagmar-token-fx.zip"
 }
