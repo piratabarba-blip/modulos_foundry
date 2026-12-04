@@ -324,11 +324,15 @@ export async function configureItem(item) {
     ],
     render: (_event, dialog) => {
       const root = dialog.element;
-      const bounds=root.getBoundingClientRect();
-      dialog.setPosition({
-        left:Math.max(12,Math.round(((globalThis.innerWidth||bounds.width)-bounds.width)/2)),
-        top:Math.max(12,Math.round(((globalThis.innerHeight||bounds.height)-bounds.height)/2))
-      });
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        const width=root.offsetWidth||fxWidth;
+        const height=root.offsetHeight;
+        const viewport=document.documentElement;
+        dialog.setPosition({
+          left:Math.max(12,Math.round((viewport.clientWidth-width)/2)),
+          top:Math.max(12,Math.round((viewport.clientHeight-height)/2))
+        });
+      }));
       root.querySelector('[name="cast_useType"]').addEventListener('change',()=>{if(item.type==='Magia')root.querySelector('.tagmar-fx-advanced').open=true;applyUseType(root);});
       bindCastDestination(root);
       bindBonusEditor(root);
