@@ -371,7 +371,8 @@ export async function configureItem(item) {
         mode.disabled=point;if(point)mode.value='area';
         mode.querySelector('[value="area"]').textContent=point?'No ponto escolhido':'Na área posicionada';
         root.querySelector('.tagmar-fx-tokenmagic').hidden=point||game.settings.get(MODULE_ID,'showTokenMagic')!==true;
-        root.querySelector('[name="jbAutomatic"]').closest('label').hidden=point;
+        const automatic=root.querySelector('[name="jbAutomatic"]');
+        if(automatic?.closest('label'))automatic.closest('label').hidden=point;
         root.querySelector('[data-jb-radius-hint]').hidden=point;
         const config = readAnimation(root);
         const projectile = config.mode === 'projectile';

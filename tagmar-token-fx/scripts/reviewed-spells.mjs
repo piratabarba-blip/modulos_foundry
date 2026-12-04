@@ -125,8 +125,12 @@ function spellDefinition(item){
   if(item.getFlag(MODULE_ID,'cast')?.enabled===true)return null;
   const fingerprint=spellFingerprint(item.system.efeito?.trim()||item.system.descricao);
   const edition=creatureEditions[name+'|'+fingerprint];
+  // Bruma Nociva tem uma única entrada catalogada; tolera revisão editorial do texto
+  // para que a evocação continue automatizada nas fichas atuais e antigas.
+  const uniqueBrumaEdition=name==='bruma nociva'&&Object.keys(candidates??{}).length===1
+    ?Object.values(candidates)[0]:undefined;
   const result=candidates?.[fingerprint] ?? candidates?.[equivalentCatalogueText[fingerprint]]
-    ?? (edition && catalogueSpellData[edition[0]]?.[edition[1]]) ?? reducedCostEntry(item.name,candidates);
+    ?? (edition && catalogueSpellData[edition[0]]?.[edition[1]]) ?? uniqueBrumaEdition ?? reducedCostEntry(item.name,candidates);
   const sync=item.actor?.flags?.tagmarSync;
   const envoy=sync?.categoryCode==='CDV'&&/^enviado(?:\s|$)/iu.test(sync.normalizedName??item.actor?.name??'');
   return result?.celestialGift&&envoy?{...result,freeActivation:true,freeChoosesLevel:true}:result??null;
