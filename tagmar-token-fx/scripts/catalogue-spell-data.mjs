@@ -59388,8 +59388,17 @@ export const catalogueSpellData={
       "unit": "hours",
       "duration": 1,
       "recordChars": 400,
-      "recordSubject": "Calma ou ameaça. Para a mestragem: situação | vínculos afetivos (nomes separados por vírgula).",
-      "confirm": "Confirme a situação que pode gatilhar o frenesi e mantenha o token voltado para a direção correta.",
+      "recordSubject": "Situação e contexto da Licantropia Lupina",
+      "recordFields": [
+        {"key":"stress","label":"Estado inicial","type":"select","required":true,"choices":["Calma","Ameaça"]},
+        {"key":"situation","label":"Situação que pode provocar frenesi","type":"text","optional":true,"gmOnly":true,"help":"Contexto narrativo para a mestragem (opcional)."},
+        {"key":"affection","label":"Vínculos afetivos","type":"text","optional":true,"gmOnly":true,"help":"Nomes dos personagens na cena, separados por vírgula (opcional)."}
+      ],
+      "attention": [
+        {"title":"Antes de evocar","text":"Escolha se o personagem está calmo ou sob ameaça. Mantenha o token voltado para a direção correta."},
+        {"title":"Durante a transformação","text":"A mestragem pode registrar a situação que desperta o frenesi e os vínculos afetivos reconhecidos."}
+      ],
+      "confirm": "Confirme que o token está voltado na direção correta antes da evocação.",
       "levels": {
         "1": {
           "lycanthropy": {

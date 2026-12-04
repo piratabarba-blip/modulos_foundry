@@ -1,4 +1,11 @@
-# Tagmar Efeitos Mágicos 1.5.3
+# Tagmar Efeitos Mágicos 1.5.4
+
+## 1.5.4 — escolhas orientadas para Licantropia Lupina
+
+A evocação de Licantropia Lupina agora usa um seletor para o estado inicial
+(Calma ou Ameaça). A situação que pode provocar o frenesi e os vínculos afetivos
+ficam em campos separados, disponíveis para a mestragem. As instruções da magia
+também aparecem divididas por etapa. A regra de frenesi não muda.
 
 ## Prévia 1.5.3 — personalização visual por magia
 

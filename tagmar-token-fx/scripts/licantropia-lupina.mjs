@@ -133,17 +133,17 @@ async function activate(actor,marker,data,scene,source,applyMarker){
 export async function invokeLycanthropy({item,c,source,scene,record,message,karma,pay,applyMarker,sender}){
   const actor=item.actor;
   if(!karma||get(actor)||!alive(actor))throw Error('A ficha precisa estar viva e sem transformação lupina ativa.');
-  const [stress,affection='',...ignored]=String(record?.subject??'').split('|').map(value=>value.trim());
+  const [stress,situation='',affection='',...ignored]=String(record?.subject??'').split('|').map(value=>value.trim());
   const triggered=fold(stress)==='ameaca';
-  if(ignored.length||!['ameaca','calma'].includes(fold(stress))||affection&&!sender.isGM)
-    throw Error('Informe ameaça ou calma. A mestragem pode declarar vínculos afetivos após |.');
+  if(ignored.length||!['ameaca','calma'].includes(fold(stress))||(situation||affection)&&!sender.isGM)
+    throw Error('Escolha calma ou ameaça. Situação e vínculos afetivos adicionais são registrados pela mestragem.');
   const relationships=affection.split(',').map(name=>name.trim()).filter(Boolean).map(name=>{
     const matches=scene.tokens.filter(token=>token.actor&&fold(token.name)===fold(name));
     if(matches.length!==1)throw Error('Informe nomes únicos na cena para os vínculos.');
     return matches[0].actor.uuid;
   });
   const clock=calendarNow(game)===null?'world':'tagmar',id=message.id,level=c.reviewedLevel;
-  const data={id,item:item.id,scene:scene.id,source:source.id,clock,level,rule:c.lycanthropy,phase:'pending',
+  const data={id,item:item.id,scene:scene.id,source:source.id,clock,level,rule:c.lycanthropy,situation,phase:'pending',
     starts:(calendarNow(game)??game.time.worldTime)+15,force:karma.force,whisper:message.whisper,stress:triggered||level>=7,
     affection:relationships};
   await applyMarker(actor,item,{reviewedLevel:level,markerKey:id+'-preparo',lycanthropyStamp:id,
@@ -154,6 +154,7 @@ export async function invokeLycanthropy({item,c,source,scene,record,message,karm
   try{await pay(actor,karma,{[path+key]:data});}
   catch(error){await marker.delete();throw error;}
   await message.update({[status]:'done',content:'<p>Licantropia Lupina '+level+' nasce em uma rodada. Duração de uma hora.</p>'+
+    '<p>Estado inicial: '+esc(stress)+'.'+(situation?' Situação: '+esc(situation)+'.':'')+(affection?' Vínculos afetivos registrados: '+esc(affection)+'.':'')+'</p>'+
     '<button type=button data-lycan-stress>Registrar pressão ou hostilidade</button>'});
 }
 

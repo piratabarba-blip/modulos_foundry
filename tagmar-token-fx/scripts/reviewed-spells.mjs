@@ -310,6 +310,14 @@ export async function chooseReviewedTier(item,selectedLevel,selectedKarma,prefer
       anchors.map(token=>'<option value="'+escape(token.id)+'">'+escape(token.name)+'</option>').join('')+'</select></label>':'';
     const subjectRule=[rule,...Object.values(rule.variants??{})].find(entry=>entry.recordSubject);
     const textArea=subjectRule?.recordChars>500;
+    const subjectFields=subjectRule?.recordFields?.map(field=>{
+      const hidden=field.gmOnly&&!game.user.isGM?' hidden':'';
+      const optional=field.optional?' (opcional)':'';
+      const control=field.type==='select'
+        ? '<select data-record-field="'+escape(field.key)+'"'+(field.required?' required':'')+'><option value="">Escolha</option>'+field.choices.map(value=>'<option value="'+escape(value)+'">'+escape(value)+'</option>').join('')+'</select>'
+        : '<input type="text" maxlength="'+(field.maxLength??160)+'" data-record-field="'+escape(field.key)+'">';
+      return '<label data-record-field-row="'+escape(field.key)+'"'+hidden+'>'+escape(field.label)+optional+control+(field.help?'<small>'+escape(field.help)+'</small>':'')+'</label>';
+    }).join('');
     const subjectSelect=subjectRule?.recordChoices?'<select data-record-subject><option value="">Escolha</option>'+
       subjectRule.recordChoices.map(value=>'<option value="'+escape(value)+'">'+escape(value)+'</option>').join('')+'</select>':null;
     const subject=rule.soulRite?.mode==='gem'
@@ -323,7 +331,7 @@ export async function chooseReviewedTier(item,selectedLevel,selectedKarma,prefer
         (rule.pyromancy.create?'<option value="criar">Criar fogo</option>':'')+'</select></label>'+
         '<label>Combustível no local<select data-pyro-fuel-choice><option value="">Escolha</option>'+
         '<option value="com combustível">Com combustível</option><option value="sem combustível">Sem combustível</option></select></label>'
-      : subjectRule?'<label data-record-subject-row>'+escape(subjectRule.recordSubject)+(rule.recordOptional?' (opcional)':'')+(subjectSelect??(textArea?'<textarea rows="4" maxlength="'+subjectRule.recordChars+'" data-record-subject></textarea>':'<input type="text" maxlength="'+(subjectRule.recordChars??(rule.recordWords?500:100))+'" data-record-subject>'))+'</label>':'';
+      : subjectRule?subjectFields?'<fieldset class="tagmar-record-fields" data-record-subject-row><legend>'+escape(subjectRule.recordSubject)+'</legend>'+subjectFields+'</fieldset>':'<label data-record-subject-row>'+escape(subjectRule.recordSubject)+(rule.recordOptional?' (opcional)':'')+(subjectSelect??(textArea?'<textarea rows="4" maxlength="'+subjectRule.recordChars+'" data-record-subject></textarea>':'<input type="text" maxlength="'+(subjectRule.recordChars??(rule.recordWords?500:100))+'" data-record-subject>'))+'</label>':'';
     const triggerRule=[rule,...Object.values(rule.variants??{})].find(entry=>entry.recordTrigger);
     const trigger=triggerRule?'<label data-record-trigger-row>'+escape(triggerRule.recordTriggerLabel??'Condição de disparo (até 15 palavras)')+'<input type="text" maxlength="'+(triggerRule.recordTriggerChars??200)+'" data-record-trigger></label>':'';
     const sacrifice=rule.sacrificeLimits?Object.entries(rule.sacrificeLimits).map(([key,max])=>'<label>'+key.toUpperCase()+' a sacrificar<input type="number" min="1" max="'+max+'" step="1" value="1" data-sacrifice-'+key+'></label>').join(''):'';
@@ -350,7 +358,8 @@ export async function chooseReviewedTier(item,selectedLevel,selectedKarma,prefer
     const mental=extraTargetFields(rule,markedActorTokens());
     const confirmation=naturalPairConfirmation(item,level,rule.confirm??Object.values(rule.variants??{}).find(mode=>mode.confirm)?.confirm);
     const check=confirmation?'<label data-confirm-label><input type="checkbox" data-tier-confirm> '+escape(confirmation)+'</label>':'';
-    return `<div data-tier="${level}" ${index===options.length-1?'':'hidden'}><p data-tier-note>${escape(rule.effectNote)}</p>${mode}<p data-preparation hidden></p>${check}<p data-live-attack-targets aria-live="polite" hidden></p>${rule.mysticShield?`<label>Raio do escudo (metros, até ${level} m)<input data-shield-radius type="number" step="any" min="0" max="${level}" value="${level}" required></label>`:''}${telekinesisFields(rule,markedActorTokens(),escape)}${split}${beams}${rays}${rootChoiceFields(rule)}${legionFields(rule.legion,markedActorTokens(),escape)}${completion}${variants}${activeEffect}${anchor}${illusion}${illusionTarget}${combined}${demon}${necrocontrolFields(rule,markedActorTokens(),escape)}${mental}${dreams}${providential}${assimilated}${subject}${honorRelicField(rule,markedActorTokens())}${bladeEnchantmentField(item,rule,escape)}${weaponEnchantmentField(item,rule,markedActorTokens(),source)}${manaTemplatesField(rule,manaCatalogue)}${canDeclareDarkMagic(item,rule)?'<label><input type="checkbox" data-dark-magic> Esta é uma magia de trevas</label>':''}${ganisWeaponField(item,rule,escape)}${meleeSpellWeaponField(item,rule,escape)}${armor}${deathAge}${climate}${metalFields(item,rule,escape)}${metalShapeFields(rule)}${mimicryFields(rule)}${magmaFields(item,rule,escape)}${sensoryFields(rule.sensoryLimit)}${wound}${amount}${potion}${trigger}${sacrifice}</div>`;
+    const attention=rule.attention?.length?'<section class="tagmar-cast-attention"><h4>O que observar</h4>'+rule.attention.map(step=>'<p><strong>'+escape(step.title)+':</strong> '+escape(step.text)+'</p>').join('')+'</section>':'';
+    return `<div data-tier="${level}" ${index===options.length-1?'':'hidden'}><p data-tier-note>${escape(rule.effectNote)}</p>${mode}<p data-preparation hidden></p>${check}${attention}<p data-live-attack-targets aria-live="polite" hidden></p>${rule.mysticShield?`<label>Raio do escudo (metros, até ${level} m)<input data-shield-radius type="number" step="any" min="0" max="${level}" value="${level}" required></label>`:''}${telekinesisFields(rule,markedActorTokens(),escape)}${split}${beams}${rays}${rootChoiceFields(rule)}${legionFields(rule.legion,markedActorTokens(),escape)}${completion}${variants}${activeEffect}${anchor}${illusion}${illusionTarget}${combined}${demon}${necrocontrolFields(rule,markedActorTokens(),escape)}${mental}${dreams}${providential}${assimilated}${subject}${honorRelicField(rule,markedActorTokens())}${bladeEnchantmentField(item,rule,escape)}${weaponEnchantmentField(item,rule,markedActorTokens(),source)}${manaTemplatesField(rule,manaCatalogue)}${canDeclareDarkMagic(item,rule)?'<label><input type="checkbox" data-dark-magic> Esta é uma magia de trevas</label>':''}${ganisWeaponField(item,rule,escape)}${meleeSpellWeaponField(item,rule,escape)}${armor}${deathAge}${climate}${metalFields(item,rule,escape)}${metalShapeFields(rule)}${mimicryFields(rule)}${magmaFields(item,rule,escape)}${sensoryFields(rule.sensoryLimit)}${wound}${amount}${potion}${trigger}${sacrifice}</div>`;
   }).join('');
   const selectName=spellDefinition(item)===reviewedSpells.get('Amizade')?'friendshipLevel':'reviewedLevel';
   const karmaFields=askKarma?'<div class="form-group"><label for="tagmar-fx-karma-spent">Karma a gastar</label><div class="form-fields"><input id="tagmar-fx-karma-spent" name="karmaSpent" type="number" step="1" required><output data-cast-fa aria-live="polite"></output></div></div>':'';
@@ -387,8 +396,10 @@ export async function chooseReviewedTier(item,selectedLevel,selectedKarma,prefer
         const completion=row.querySelector('[data-healing-completion]')?.value;
         const sacrifice=rule.sacrificeLimits?{ef:row.querySelector('[data-sacrifice-ef]').valueAsNumber,eh:row.querySelector('[data-sacrifice-eh]').valueAsNumber}:undefined;
         if(rule.variants&&!variant)throw Error('Escolha a modalidade.');
+        if(rule.lycanthropy&&!row.querySelector('[data-record-field="stress"]')?.value)throw Error('Escolha o estado inicial da Licantropia Lupina.');
         const subject=rule.martyrdom ? [row.querySelector('[data-record-subject]').value,...(game.user.isGM?[row.querySelector('[data-martyr-allies]').value,row.querySelector('[data-martyr-enemies]').value]:[])].join('|').replace(/\|+$/,'') :rule.pyromancy
           ? [row.querySelector('[data-pyro-origin]').value,row.querySelector('[data-pyro-fuel-choice]').value].join(' | ')
+          :rule.lycanthropy?['stress','situation','affection'].map(key=>row.querySelector('[data-record-field="'+key+'"]')?.value.trim()??'').join('|').replace(/\|+$/,'')
           : row.querySelector('[data-record-subject]')?.value;
         const record=reviewedRecord(rule,subject,row.querySelector('[data-record-trigger]')?.value);
         const fairyRays=rule.fairyRays?readFairyRays(row):undefined;
@@ -481,6 +492,7 @@ export async function chooseReviewedTier(item,selectedLevel,selectedKarma,prefer
           targetHint.textContent = instruction + 'Alvos no mapa (' + marked.length + limit + ')'
             + (marked.length ? ' · ' + marked.map(token => token.name).join(', ') : '');
         }
+        if(mode.lycanthropy)valid&&=Boolean(row.querySelector('[data-record-field="stress"]')?.value);
         if(mode.martyrdom||mode.soulRite?.mode==='gem')valid&&=Boolean(row.querySelector('[data-record-subject]').value);
         if(mode.preparedSummon&&mode.recordSubject&&!mode.recordOptional)valid&&=Boolean(row.querySelector('[data-record-subject]')?.value.trim());
         if(mode.pyromancy)valid&&=Boolean(row.querySelector('[data-pyro-fuel-choice]').value);
@@ -576,7 +588,7 @@ export async function chooseReviewedTier(item,selectedLevel,selectedKarma,prefer
         cast.disabled=!valid||Boolean(vessel&&!vessel.value)||!armorReady||!validMemories||!validTraining||Boolean(dreams&&(!dreams.selectedOptions.length||dreams.selectedOptions.length>mode.dream.max))||Boolean(demonExempt&&!demonExempt.value)||Boolean(activeIllusion&&!activeIllusion.value)||Boolean(illusionParts.length&&!illusionParts.some(input=>input.value))||Boolean(effectOperation&&!row.querySelector("[data-active-enchantment]")?.value)||Boolean(variant&&!variant.value)||Boolean(completion&&!completion.value)||[...row.querySelectorAll('[data-beam-target]')].some(input=>!input.value)||Boolean(split&&!split.value)||Boolean(!manual&&mode.demonicPrison&&mode.confirm&&selected&&!selected.checked);
       };
       root.addEventListener('change',event=>refresh(event.target===select));
-      root.addEventListener('input',event=>{if(event.target.matches('[data-record-subject]'))refresh(false);});
+      root.addEventListener('input',event=>{if(event.target.matches('[data-record-subject],[data-record-field]'))refresh(false);});
       input?.addEventListener('input',()=>refresh(false));
       root.addEventListener('input',event=>{if(event.target.matches('[data-shield-radius],[data-magma-rm],[data-telekinesis-weight],[data-spell-amount],[data-magma-wound],[data-providential-details],[data-death-age],[data-climate-temperature]'))refresh(false);});
       const variant=root.querySelector('[data-cast-variant]');
