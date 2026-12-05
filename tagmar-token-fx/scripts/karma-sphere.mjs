@@ -24,20 +24,26 @@ export function fxKarmaLimits(native,item,excludeSphere=false) {
   const guide=guideProxyContext(item)??puppetProxyContext(item);
   if(guide){
     const limits=native.spellKarmaLimits(guide.original);
-    return {...limits,max:Math.min(limits.stage,Number(guide.original.system.nivel)||0,nominalCapacity(item,limits.available)),guide};
+    const spellLimit=Number(guide.original.system.nivel)||0;
+    const actorLimit=guide.original.type==='NPC'?spellLimit:Math.min(limits.stage,spellLimit);
+    return {...limits,max:Math.min(actorLimit,nominalCapacity(item,limits.available)),guide};
   }
   const limits=native.spellKarmaLimits(item);
   const owner=replicaKarmaOwner(item.actor);
   if(owner){
     const path=owner.type==='NPC'?'system.karma_npc.value':'system.karma.value';
     const available=native.personalPools?.(owner).available??(Number(foundry.utils.getProperty(owner,path))||0);
-    return {...limits,max:Math.min(limits.stage,Number(item.system.nivel)||0,nominalCapacity(item,available)),available,path,replicaOwner:owner.uuid};
+    const spellLimit=Number(item.system.nivel)||0;
+    const actorLimit=owner.type==='NPC'?spellLimit:Math.min(limits.stage,spellLimit);
+    return {...limits,max:Math.min(actorLimit,nominalCapacity(item,available)),available,path,replicaOwner:owner.uuid};
   }
   const effect=excludeSphere?null:activeKarmaSphere(item.actor);
   const sphere=sphereBalance(effect?.getFlag(MODULE_ID,'spellTimer'));
   const seed=availableSeedBed(item.actor);
   const bed=seed?.bed.balance??0,reserve=sacrificeBalance(item.actor);
-  return {...limits,effect,sphere,seed,reserve,max:Math.min(limits.stage,Number(item.system.nivel)||0,nominalCapacity(item,limits.available+sphere+bed+reserve))};
+  const spellLimit=Number(item.system.nivel)||0;
+  const actorLimit=item.actor?.type==='NPC'?spellLimit:Math.min(limits.stage,spellLimit);
+  return {...limits,effect,sphere,seed,reserve,max:Math.min(actorLimit,nominalCapacity(item,limits.available+sphere+bed+reserve))};
 }
 
 export function fxKarmaCost(native,item,level,spent,excludeSphere=false) {
