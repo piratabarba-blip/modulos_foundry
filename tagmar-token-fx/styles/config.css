@@ -193,3 +193,4 @@
 .tagmar-fireball-editor fieldset { display: grid; gap: .6rem; min-width: 0; }
 .tagmar-fireball-editor .form-footer { flex-wrap: wrap; }
 .tagmar-fireball-editor td input { width: 100%; min-width: 0; }
+.tagmar-fireball-editor fieldset[hidden] { display: none; }

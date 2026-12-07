@@ -4,17 +4,21 @@ import {MODULE_ID} from './core.mjs';
 import {fxKarmaCost,fxKarmaLimits} from './karma-sphere.mjs';
 
 const LEVELS = new Map([[1,[1,12]],[2,[2,16]],[3,[4,20]],[5,[6,28]],[7,[10,32]],[9,[10,36]]]);
+export const MAX_FX_LEVEL=100;
 export const fireballElements = {fire:'Fogo',cold:'Frio',lightning:'Eletricidade',acid:'Ácido',water:'Água',earth:'Terra',air:'Ar'};
 export function fireballSettings(item) {
   const saved=item.getFlag(MODULE_ID,'fireballSettings')??{};
   const numeric=(value,fallback,min,max,integer=false)=>
     Number.isFinite(value)&&value>=min&&value<=max&&(!integer||Number.isInteger(value))?value:fallback;
   const levels={};
-  for(const [level,[radius,damage]] of LEVELS){
+  for(let level=1;level<=MAX_FX_LEVEL;level++){
+    const [radius,damage]=LEVELS.get(level)??[];
     const custom=saved.levels?.[level];
-    levels[level]={radius:numeric(custom?.radius,radius,0.1,10000),damage:numeric(custom?.damage,damage,0,1000000,true)};
+    if(custom===null)continue;
+    const row={radius:numeric(custom?.radius,radius,0.1,10000),damage:numeric(custom?.damage,damage,0,1000000,true)};
+    if(row.radius!==undefined&&row.damage!==undefined)levels[level]=row;
   }
-  return {range:numeric(saved.range,50,0,10000),limitRange:saved.limitRange!==false,
+  return {family:saved.family==='damage'?'damage':'',range:numeric(saved.range,50,0,10000),limitRange:saved.limitRange!==false,
     element:Object.hasOwn(fireballElements,saved.element)?saved.element:'fire',levels};
 }
 export function fireballTiers(item,includeDisabled=false) {
@@ -29,7 +33,7 @@ export function fireballTiers(item,includeDisabled=false) {
   if(item.type!=='Magia')return null;
   if(name!=='bola de fogo'&&!(name==='bola de fogo (cr )'&&spellFingerprint(item.system.efeito?.trim()||item.system.descricao)==='917:ceabba5722732f37'))return null;
   const copies=copiedLevels(item);
-  return [...LEVELS.keys()].filter(level=>copies?copies.includes(level):level<=Number(item.system.nivel));
+  return Object.keys(fireballSettings(item).levels).map(Number).filter(level=>copies?copies.includes(level):level<=Number(item.system.nivel));
 }
 
 export function fireballRule(item,tier) {
@@ -47,7 +51,7 @@ export function fireballRule(item,tier) {
 export async function chooseFireballTier(item) {
   const options=fireballTiers(item);
   if(options===null)return undefined;
-  if(!options.length)throw Error('Compre pelo menos o nível 1 de Bola de Fogo antes de evocar.');
+  if(!options.length)throw Error('Nenhum nível de efeito cadastrado está disponível nesta ficha.');
   if(item.type!=='Magia')return {level:options[0]};
   const karma=await import('/systems/'+game.system.id+'/modules/spellEffectLevels.mjs');
   const choices=options.map(level=>{

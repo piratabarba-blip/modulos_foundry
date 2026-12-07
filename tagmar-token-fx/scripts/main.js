@@ -140,7 +140,7 @@ function visualNotice(item, attacks, catalog, animation) {
   if(reviewedTiers(item))return '<p class="hint">Ao evocar, escolha o nível. Configurações de alvo, resistência e duração seguem o efeito selecionado.</p>';
   const fireball=fireballRule(item);
   if(fireball&&!fireball.unlearned)return '<p class="hint"><strong>Bola de Fogo em área.</strong> '+(fireball.limitRange?'Alcance de '+fireball.range+' m.':'Alcance livre.')+' Raio de '+fireball.distance+' m e dano máximo '+fireball.damage+' para o efeito '+fireball.fireballLevel+'. Cada criatura na área recebe uma rolagem de ataque separada.</p>';
-  if(fireball?.unlearned)return '<p class="hint"><strong>Bola de Fogo em área.</strong> Compre pelo menos o nível 1 para usar.</p>';
+  if(fireball?.unlearned)return '<p class="hint"><strong>Bola de Fogo em área.</strong> Nenhum nível de efeito cadastrado está disponível nesta ficha.</p>';
   const label=file=>escape(catalog.find(row=>row.path===file)?.value??file);
   if(attacks)return `<div data-fx-attack-default>
     <label class="tagmar-fx-auto"><input type="checkbox" name="fxAttackDefault" ${defaultAttackVisual(item)?'checked':''}>Usar o visual padrão do ataque</label>
