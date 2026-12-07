@@ -185,3 +185,11 @@
 .tagmar-prepared-list .tagmar-prepared-row:hover { background: #80768a30; }
 .tagmar-prepared-list .tagmar-prepared-row:has(input:checked),
 .tagmar-prepared-list .tagmar-prepared-row:focus-within { border-color: #a79ab3; background: #81708f40; }
+.tagmar-fireball-editor.application.dialog {
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+}
+.tagmar-fireball-editor .dialog-content { overflow-y: auto; min-height: 0; }
+.tagmar-fireball-editor fieldset { display: grid; gap: .6rem; min-width: 0; }
+.tagmar-fireball-editor .form-footer { flex-wrap: wrap; }
+.tagmar-fireball-editor td input { width: 100%; min-width: 0; }

@@ -95,7 +95,7 @@ export function castConfiguration(item,effectLevel,variant) {
     demonicPrison:s.demonicPrison,prisonShell:s.prisonShell,spellWall:s.spellWall,terrainZone:s.terrainZone,naturalTrap:s.naturalTrap,
     donorLimit:s.donorLimit,antiRadius:s.antiRadius,antiSubject:s.antiSubject===true,targetSpread:s.targetSpread,
     moveCasterDistance:s.moveCasterDistance,flightSpeed:s.flightSpeed,
-    fireballLevel:s.fireballLevel, reviewedLevel:s.reviewedLevel, range:s.range, touchFromEdge:s.touchFromEdge===true,
+    fireballLevel:s.fireballLevel, limitRange:s.limitRange!==false, reviewedLevel:s.reviewedLevel, range:s.range, touchFromEdge:s.touchFromEdge===true,
     targetMode:s.targetMode, maxTargets:s.maxTargets, minTargets:s.minTargets, requireTargets:s.requireTargets===true, asleep:s.asleep===true,
     markerKey:s.markerKey,armorPoints,armorFilter,protectionPool:s.protectionPool??(armorPoints?{kind:'typed-armor',filter:armorFilter,max:armorPoints}:undefined),uses:s.uses,useKey:s.useKey,disease:s.disease,cureDisease:s.cureDisease,stabilizeEF:s.stabilizeEF,healingCooldown:s.healingCooldown,casterHealingCooldown:s.casterHealingCooldown,chooseHealingCompletion:s.chooseHealingCompletion===true,
     overhealEH:rule?.overhealEH===true,effectNote:s.effectNote, effectCondition:s.effectCondition, healing:s.healing, healByRoll:s.healByRoll===true, healingNote:s.healingNote, ehLoss:s.ehLoss, ehLossDemon:s.ehLossDemon, spellAttack:s.spellAttack===true, beamCount:s.beamCount, criticalKind:s.criticalKind, addAuraToDamage:s.addAuraToDamage===true, baseDamageEFPercent:s.baseDamageEFPercent, splashRadius:s.splashRadius, coneBaseRadius:s.coneBaseRadius, directEF:s.directEF===true, secondaryRF:s.secondaryRF, projectiles:s.projectiles===true, zeroEH:s.zeroEH,

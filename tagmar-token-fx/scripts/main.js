@@ -27,6 +27,7 @@ import {approveSummon} from './summoning.mjs';
 import {isMysticShield} from './escudo-mistico.mjs';
 import {attackProfile,defaultAttackVisual,playAttackVisual} from './combat-visuals.mjs';
 import {fireballTiers,fireballRule} from './fireball-rule.mjs';
+import {editFireball} from './fireball-editor.mjs';
 import {reviewedTiers} from './reviewed-spells.mjs';
 import {fieldTiers} from './field-spell-rules.mjs';
 const hasSpellRule=(item,includeDisabled=false)=>Boolean(fireballTiers(item,includeDisabled)??reviewedTiers(item,includeDisabled)??fieldTiers(item,includeDisabled));
@@ -138,7 +139,7 @@ function visualNotice(item, attacks, catalog, animation) {
   if(fieldTiers(item))return '<p class="hint">Escolha o nível e se o efeito fica no mapa ou acompanha um token.</p>';
   if(reviewedTiers(item))return '<p class="hint">Ao evocar, escolha o nível. Configurações de alvo, resistência e duração seguem o efeito selecionado.</p>';
   const fireball=fireballRule(item);
-  if(fireball&&!fireball.unlearned)return '<p class="hint"><strong>Bola de Fogo em área.</strong> Escolha o centro da explosão a até 50 m. Raio de '+fireball.distance+' m e dano máximo '+fireball.damage+' para o efeito '+fireball.fireballLevel+'. Cada criatura na área recebe uma rolagem de ataque separada.</p>';
+  if(fireball&&!fireball.unlearned)return '<p class="hint"><strong>Bola de Fogo em área.</strong> '+(fireball.limitRange?'Alcance de '+fireball.range+' m.':'Alcance livre.')+' Raio de '+fireball.distance+' m e dano máximo '+fireball.damage+' para o efeito '+fireball.fireballLevel+'. Cada criatura na área recebe uma rolagem de ataque separada.</p>';
   if(fireball?.unlearned)return '<p class="hint"><strong>Bola de Fogo em área.</strong> Compre pelo menos o nível 1 para usar.</p>';
   const label=file=>escape(catalog.find(row=>row.path===file)?.value??file);
   if(attacks)return `<div data-fx-attack-default>
@@ -269,8 +270,10 @@ export function dialogContent(item, config, choices, animation = animationConfig
   </div>`;
 }
 
-export async function configureItem(item) {
+export async function configureItem(item,advanced=false) {
   if (!editable(item)) return;
+  if(!advanced && item.type==='Magia' && fireballTiers(item)!==null)
+    return editFireball(item,()=>configureItem(item,true));
   const api = game.modules.get('tokenmagic')?.active ? tokenMagic() : null;
   const config = configuration(item);
   const choices = normalizePresets([...(api ? availablePresets(api) : []), ...config.presets]);

@@ -4,6 +4,19 @@ import {MODULE_ID} from './core.mjs';
 import {fxKarmaCost,fxKarmaLimits} from './karma-sphere.mjs';
 
 const LEVELS = new Map([[1,[1,12]],[2,[2,16]],[3,[4,20]],[5,[6,28]],[7,[10,32]],[9,[10,36]]]);
+export const fireballElements = {fire:'Fogo',cold:'Frio',lightning:'Eletricidade',acid:'Ácido',water:'Água',earth:'Terra',air:'Ar'};
+export function fireballSettings(item) {
+  const saved=item.getFlag(MODULE_ID,'fireballSettings')??{};
+  const numeric=(value,fallback,min,max,integer=false)=>
+    Number.isFinite(value)&&value>=min&&value<=max&&(!integer||Number.isInteger(value))?value:fallback;
+  const levels={};
+  for(const [level,[radius,damage]] of LEVELS){
+    const custom=saved.levels?.[level];
+    levels[level]={radius:numeric(custom?.radius,radius,0.1,10000),damage:numeric(custom?.damage,damage,0,1000000,true)};
+  }
+  return {range:numeric(saved.range,50,0,10000),limitRange:saved.limitRange!==false,
+    element:Object.hasOwn(fireballElements,saved.element)?saved.element:'fire',levels};
+}
 export function fireballTiers(item,includeDisabled=false) {
   if(!includeDisabled&&item.getFlag(MODULE_ID,'customSpellRule')===true)return null;
   const name=String(item.name).trim().toLowerCase();
@@ -25,9 +38,10 @@ export function fireballRule(item,tier) {
   if(!options.length)return {unlearned:true};
   const level=tier===undefined?options.at(-1):Number(tier);
   if(!options.includes(level))throw Error('Este nível de Bola de Fogo não está disponível na ficha.');
-  const [distance,damage]=LEVELS.get(level);
+  const settings=fireballSettings(item);
+  const {radius:distance,damage}=settings.levels[level];
   return {enabled:true,useType:'area',shape:'circle',resolution:'attack',distance,damage,includeCaster:true,
-    targetFilter:'all',fireballLevel:level,range:50};
+    targetFilter:'all',fireballLevel:level,range:settings.range,limitRange:settings.limitRange,damageElement:settings.element};
 }
 
 export async function chooseFireballTier(item) {
@@ -37,7 +51,7 @@ export async function chooseFireballTier(item) {
   if(item.type!=='Magia')return {level:options[0]};
   const karma=await import('/systems/'+game.system.id+'/modules/spellEffectLevels.mjs');
   const choices=options.map(level=>{
-    const [radius,damage]=LEVELS.get(level);
+    const {radius,damage}=fireballSettings(item).levels[level];
     return '<option value="'+level+'" '+(level===options.at(-1)?'selected':'')+'>'+
       'Nível '+level+' · raio '+radius+' m · dano máximo '+damage+'</option>';
   }).join('');

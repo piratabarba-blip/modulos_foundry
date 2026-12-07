@@ -1375,6 +1375,7 @@ export async function expireMarkers() {
 }
 
 function checkPlacedAreaRange(config,token,origin,scene) {
+  if(config.fireballLevel&&config.limitRange===false)return;
   const center=token?.center;
   if(!config.fireballLevel&&config.targetMode!=='placed-area')return;
   const scale=scene.grid.size/scene.grid.distance;
