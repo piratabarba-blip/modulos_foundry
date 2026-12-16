@@ -1,4 +1,15 @@
-# Tagmar Efeitos Mágicos 1.5.4
+# Tagmar Efeitos Mágicos 1.6.1
+
+## 1.6.1 — Atualizar magias nas fichas
+
+O mestre pode comparar as magias dos personagens e NPCs com as dos compêndios e escolher quais atualizar. A instalação por si só não altera as fichas.
+
+1. Faça um backup do mundo. Na configuração do Foundry VTT 14, atualize **Tagmar Efeitos Mágicos** para **1.6.1**. Mantenha o sistema Tagmar XXX a partir da rc.81 ou Tagmar 3ER Oficial a partir da official.65.
+2. Entre como mestre e abra **Configurações → Tagmar Efeitos Mágicos → Atualizar magias**. Filtre por ficha ou nome da magia. Clique no nome para comparar os textos e os níveis disponíveis.
+3. Escolha **Só automação** para substituir as regras locais preservando texto e visual compatíveis, **Magia completa** para incluir os dados e o visual do compêndio ou **Manter como está** para preservar a cópia. A seleção automática ignora duplicatas, magias de nível zero e textos incompatíveis.
+4. Confira **Revisar seleção** antes de aplicar. Nível aprendido, custo e favoritos são preservados. Revise com cuidado as magias com FX personalizados.
+
+**Desfazer último lote** usa o histórico dos cinco últimos lotes, guardado no mesmo navegador e endereço do Foundry, por mestre e mundo. Limpar os dados do navegador apaga esse histórico. Se houver conflito com uma edição posterior, a ferramenta preserva a magia e informa a pendência.
 
 ## 1.5.4 — escolhas orientadas para Licantropia Lupina
 

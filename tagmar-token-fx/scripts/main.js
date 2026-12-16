@@ -1,3 +1,5 @@
+import {registerUpdates} from './spell-updates-ui.mjs';
+Hooks.once('init',registerUpdates);
 import {fxEnabled} from './fx-enabled.mjs';
 import './pjm-medidas.mjs';
 import './regua-combate.mjs';
