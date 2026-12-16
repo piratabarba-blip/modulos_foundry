@@ -1,4 +1,5 @@
 import {fxEnabled} from './fx-enabled.mjs';
+import {envoyCategoryFor,envoyDeities,envoyModels,envoyTypes,sheetDeity} from './apelo.mjs';
 import {manaDomeAdjustment} from './mana-dome.mjs';
 import {soundBoost} from './percepcao.mjs';
 import {phaseEdition} from './phase-editor.mjs';
@@ -1414,7 +1415,10 @@ export function reviewedRule(item,tier,variant,offeringBonus=0) {
       }
       delete rule.summonBlueprint;delete rule.summonBlueprints;
       rule.summonRange=rule.range;
-      rule.summons=fx.forms.split(/[\n,;]+/).map(s=>s.trim()).filter(Boolean).map(id=>{
+      const category=envoyCategoryFor(rule);
+      const forms=envoyModels[category]??fx.forms;
+      rule.summons=forms.split(/[\n,;]+/).map(s=>s.trim()).filter(Boolean).map(id=>{
+        if(category!==undefined)return {formUuid:'Compendium.'+game.system.id+'.criaturas-t3er.Actor.'+id,quantity:1,blueprint:id};
         const uuid=id.includes('.')?id:game.actors?.has(id)?'Actor.'+id:'Compendium.'+game.system.id+'.criaturas-t3er.Actor.'+id;
         const standard='Compendium.'+game.system.id+'.criaturas-t3er.Actor.';
         return {formUuid:uuid,quantity:1,...(uuid.startsWith(standard)?{blueprint:uuid.slice(standard.length)}:{})};
@@ -1752,6 +1756,11 @@ export function reviewedRule(item,tier,variant,offeringBonus=0) {
   const stoneWeight=selected?.stoneWeight??selected?.objectSpec?.weight;
   const stoneNote=stoneWeight!=null&&spellRuleName(item.name)==='petrificação'
     ?[selected.note,'Peso de referência: '+stoneWeight+' kg.'].filter(Boolean).join(' '):null;
+  if(rule.celestialGuard||envoyCategoryFor(rule)!==undefined){
+    rule.recordSubject='Divindade dos Enviados';
+    rule.recordOptional=true;
+    if(rule.summonFx)rule.note='Enviado '+envoyTypes[envoyCategoryFor(rule)]+'. '+(rule.note??'');
+  }
   if(rule.regeneration?.restoreInjury)rule.recordSubject||='Lesão, cicatriz ou membro a regenerar';
   if (['Área natural examinada', 'Ambiente fechado assombrado'].includes(rule.recordSubject)) rule.recordOptional = true;
   if(rule.sphereSpeedFactor)rule.damage=rule.sphereSpeedFactor*Math.max(0,Number(item.actor?.type==='NPC'?item.actor.system.v_base:item.actor?.system.vb)||0);
@@ -1851,6 +1860,10 @@ export async function chooseReviewedTier(item,selectedLevel,selectedKarma,prefer
     }
     retainable.sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
   }
+  const deities=options.some(level=>{
+    const r=reviewedRule(item,level);
+    return r.celestialGuard||envoyCategoryFor(r)!==undefined;
+  })?await envoyDeities():[];
   const library=options.some(level=>reviewedRule(item,level).spiritTraining)?await spiritCatalogue():[];
   const ancestors=options.some(level=>reviewedRule(item,level).ancestralTraining)?await ancestralCatalogue():[];
   const manaCatalogue=options.some(level=>Object.values(reviewedRule(item,level).variants??{}).some(mode=>mode.manaBlade?.kind==='create'))?await manaWeaponCatalogue(item.actor):[];
@@ -1893,7 +1906,11 @@ export async function chooseReviewedTier(item,selectedLevel,selectedKarma,prefer
         : '<input type="text" maxlength="'+(field.maxLength??160)+'" data-record-field="'+escape(field.key)+'">';
       return '<label data-record-field-row="'+escape(field.key)+'"'+hidden+'>'+escape(field.label)+optional+control+(field.help?'<small>'+escape(field.help)+'</small>':'')+'</label>';
     }).join('');
-    const subjectSelect=subjectRule?.recordChoices?'<select data-record-subject><option value="">Escolha</option>'+
+    const deityList='envoys-'+escape(item.id)+'-'+level;
+    const subjectSelect=rule.celestialGuard||envoyCategoryFor(rule)!==undefined?
+      '<input type="text" maxlength="100" data-record-subject list="'+deityList+'" placeholder="'+escape(sheetDeity(item.actor)?'Usar '+sheetDeity(item.actor)+' da ficha':'Usar Enviado padrão')+'">'+
+      '<datalist id="'+deityList+'">'+deities.map(name=>'<option value="'+escape(name)+'"></option>').join('')+'</datalist>':
+      subjectRule?.recordChoices?'<select data-record-subject><option value="">Escolha</option>'+
       subjectRule.recordChoices.map(value=>'<option value="'+escape(value)+'">'+escape(value)+'</option>').join('')+'</select>':null;
     const subject=rule.soulRite?.mode==='gem'&&rule.soulRite.edited
       ? '<div data-record-subject-row><label>Alma · nome, ID ou UUID<input type="text" data-record-subject maxlength="100" list="gems-'+escape(item.id)+'-'+level+'"></label>'+

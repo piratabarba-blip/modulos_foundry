@@ -1,5 +1,6 @@
 import {applyDamageEdits} from './damage-catalogue-editor.mjs';
 import {MODULE_ID} from './core.mjs';
+import {envoyModels,envoyTypes} from './apelo.mjs';
 
 import {preparationSeconds} from './ritual-time.mjs';
 const names=['bencao selvagem','genocidio','maldicao da justica','maldicao de sangue','maldicoes','pocao da maldicao','sorte','tradicao da tatuagem'];
@@ -13,6 +14,7 @@ const sleepSpells=['cancao do sono','sonambulismo','hibernar'];
 const dustPowers=['polen sonifero','po sonifero 1xd','po alucinante 1xd','po paralisante 1xd'];
 const skillRanks=Object.fromEntries(['Rotineiro','Fácil','Médio','Difícil','Muito difícil','Absurdo','Impossível'].map((l,i)=>[i+1,l]));
 const dustOptions={
+  'summonFx.envoy':{...Object.fromEntries(envoyTypes.map((type,i)=>[i,'Deus da ficha · '+type])),fixed:'Usar fichas fixas por ID ou UUID'},
   'sightFx.surprise':{none:'Nenhuma',partial:'Parcial',full:'Completa'},
   'sightFx.wealth':{presence:'Presença',total:'Quantidade',bearing:'Direção',position:'Posição exata'},
   'sightFx.detail':{minimum:'Nível sugerido',presence:'Presença',nature:'Natureza',source:'Especialização e força'},
@@ -1320,6 +1322,10 @@ function prepareSenseMode(data,tier,n,kind,name,item){
         if(geo){
           delete mode.recordWords;mode.recordOptional=true;mode.recordChars=500;mode.recordSubject='Ordem ou tarefa (opcional)';
         }
+        if(envoy){
+          const category=envoyModels.indexOf(mode.summonBlueprint);
+          mode.summonFx.envoy=category<0?'fixed':String(category);
+        }
         mode.note=envoy?'A mesa escolhe o Enviado e conduz o pedido.':geo?'A mesa decide a missão ou o local de guarda.':
           'A mesa escolhe os corpos e resolve o controle da criatura.';
       }
@@ -2449,6 +2455,7 @@ function fields(rule){
     }
     if(['shade','callCreature'].includes(rule.senseMode)){
       delete mindLabels.resolution;delete mindLabels.conditionStatus;
+      if(rule.summonFx?.envoy!=null)mindLabels['summonFx.envoy']='Enviado de Apelo';
       Object.assign(mindLabels,{
         'summonFx.forms':'Fichas (ID ou UUID, uma por linha)','summonFx.leashed':'Retornar se sair do alcance',
         'summonFx.leash':'Distância máxima do evocador (m)','summonFx.gold':'Ouro (referência)','summonFx.silver':'Prata (referência)',
@@ -3404,6 +3411,10 @@ export function curseRule(item,base){
     const tier=rule.levels[row.level],mode=row.variant?tier?.variants?.[row.variant]:tier;
     if(!mode)continue;
     const merged={...rule,...tier,...mode};
+    // Um ID personalizado salvo antes da escolha por divindade continua fixo.
+    const prior=row.values.summonFx;
+    if(mode.summonFx?.envoy!=null&&prior?.envoy==null&&prior?.forms!=null&&prior.forms.trim()!==mode.summonFx.forms)
+      mode.summonFx.envoy='fixed';
     for(const [k] of fields(merged)){
       const v=row.values[k]??read(row.values,k);
       if(typeof v!==typeof value(merged,k))continue;
@@ -3436,6 +3447,7 @@ function bindContactFields(root){
     const show=(k,visible)=>{const label=field(k)?.closest('label');if(label)label.hidden=!visible};
     const refresh=()=>{
       show('range',field('limitRange')?.checked);
+      if(field('summonFx.envoy'))show('summonFx.forms',field('summonFx.envoy').value==='fixed');
       if(field('sightFx.inheritRange')){
         const own=!field('sightFx.inheritRange').checked;
         show('limitRange',own);show('range',own&&field('limitRange')?.checked);
@@ -3979,7 +3991,8 @@ export function cursePanel(item,base){
         if(values.summonFx&&values.ganisFixed!==false){
           if(values.useTimer===false&&!values.condition?.trim())throw Error('Informe quando a criação permanente termina.');
           const ids=values.summonFx.forms.split(/[\n,;]+/).map(v=>v.trim()).filter(Boolean);
-          if(!ids.length||ids.length>20||ids.some(id=>id.length>512||/\s/.test(id)))throw Error('Indique de 1 a 20 fichas por ID ou UUID.');
+          const automatic=/^[0-5]$/.test(values.summonFx.envoy);
+          if(!automatic&&(!ids.length||ids.length>20||ids.some(id=>id.length>512||/\s/.test(id))))throw Error('Indique de 1 a 20 fichas por ID ou UUID.');
           if(values.summonFx.leashed&&!values.summonFx.leash)throw Error('Defina a distância da invocação.');
         }
         if(rule.senseMode==='shade'&&(!values.distance&&values.areaMarked!=null||values.fixedForce>1000||values.banishment?.force>1000))

@@ -1,5 +1,5 @@
 import {MODULE_ID} from './core.mjs';
-import {apeloEnvoys} from './apelo.mjs';
+import {apeloEnvoys,envoyTokenName} from './apelo.mjs';
 import {calendarNow} from './timers.mjs';
 
 const prayerFlag='celestialPrayer', angelFlag='prayerEnvoy';
@@ -62,7 +62,7 @@ async function createEnvoys(caster,link){
         scene.dimensions.rect.contains(x+width*step-1,y+height*step-1));
       if(!chosen)throw Error('Deixe espaço perto do sacerdote para os Enviados.');
       const [token]=await scene.createEmbeddedDocuments('Token',[{...prototype,...chosen,width,height,actorId:actor.id,actorLink:true,
-        _id:undefined,delta:{},effects:[],flags:{},name:data.name,texture:{src:texture}}]);
+        _id:undefined,delta:{},effects:[],flags:{},name:envoyTokenName(form,data.name),texture:{src:texture}}]);
       tokens.push(token);
     }
     await caster.setFlag(MODULE_ID,prayerFlag,{...link,created:true,

@@ -1,5 +1,6 @@
 import {closeActorApplications,changeTokenActor} from './token-actor-lifecycle.mjs';
 import {MODULE_ID,edgeDistance} from './core.mjs';
+import {envoyTokenName} from './apelo.mjs';
 import {calendarNow} from './timers.mjs';
 import {checkWaterLink} from './ser-de-agua.mjs';
 import {secondsFor} from './cast-rules.mjs';
@@ -64,7 +65,8 @@ export async function beginSummon(item,c,request,message,sender,{entryId='0',sta
   data.prototypeToken={...proto,actorLink:false,hidden:false,disposition,flags:{},delta:{}};
   const actor=await Actor.create(data,{renderSheet:false,keepId:true});
   try{
-    const doc=await actor.getTokenDocument({...position,actorLink:false,hidden:false,name:data.name,
+    const tokenName=c.envoyCategory===undefined?data.name:envoyTokenName(form,data.name);
+    const doc=await actor.getTokenDocument({...position,actorLink:false,hidden:false,name:tokenName,
       disposition,flags:{[MODULE_ID]:{summon:{...state,actorId:actor.id}}}},{parent:scene});
     const raw=doc.toObject();delete raw._id;
     const [token]=await scene.createEmbeddedDocuments('Token',[raw]);

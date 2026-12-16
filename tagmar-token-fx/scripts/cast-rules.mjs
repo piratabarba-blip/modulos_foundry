@@ -1,4 +1,5 @@
 import {fxEnabled} from './fx-enabled.mjs';
+import {envoyCategoryFor} from './apelo.mjs';
 import {damageTypes} from './elemental-protection.mjs';
 import {bonusEntries,bonusTotal,hasBonuses} from './bonus-rules.mjs';
 import {fireballRule} from './fireball-rule.mjs';
@@ -49,7 +50,7 @@ export function castConfiguration(item,effectLevel,variant,offeringBonus=0) {
   })):rule?.summonFx?summonEntries(rule):summonEntries(s).map(({blueprint,...entry})=>entry);
   return {useType:['summon','point','self','targets','melee','ranged','direct','resistance','effect','technique','area','custom','transformation'].includes(s.useType)?s.useType:'',
     preparedSummon:s.useType==='summon'&&s.preparedSummon===true,preparedCount:Math.trunc(number(s.preparedCount??1,1,1,MAX_SUMMONS)),
-    summon:s.useType==='summon',envoyCategory:rule?.apelo?({1:0,3:1,4:0,5:2,6:1,7:3,9:2})[rule.reviewedLevel]:undefined,ganisAid:rule?.ganisAid===true,summonBlueprint:s.summonBlueprint,summonRange:s.summonRange,
+    summon:s.useType==='summon',envoyCategory:envoyCategoryFor(rule),ganisAid:rule?.ganisAid===true,summonBlueprint:s.summonBlueprint,summonRange:s.summonRange,
     summonedBeast:s.summonedBeast,chronogenesis:s.chronogenesis,summonLong:s.summonLong===true,lastingCreation:s.lastingCreation===true,restoreConstruct:s.restoreConstruct,
     summonIndependent:s.summonIndependent===true,summonHostile:rule?.summonHostile===true,summonEndsOnDeath:s.summonEndsOnDeath===true,permanentSummon:s.permanentSummon===true,
     summons,editedSummon:!!rule?.summonFx||rule?.ganisFixed===false,leashMeters:rule?.summonFx?.leashed?rule.summonFx.leash:undefined,

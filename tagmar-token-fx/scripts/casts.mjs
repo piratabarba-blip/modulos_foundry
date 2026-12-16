@@ -269,7 +269,7 @@ import {validateArcaneLimit,makeTrackMark,arcaneTattooConfig} from './tracking-m
 import {roarRecipient,roarPhaseBlocks,roarAttackPenalty,makeRoarBlock} from './roar-effects.mjs';
 import {createWaterCreature} from './ser-de-agua.mjs';
 import {resolveSummonForm,registerSummons,summonState} from './summoning.mjs';
-import {apeloEnvoys,chooseEnvoy} from './apelo.mjs';
+import {apeloEnvoys,chooseEnvoy,envoyRecord} from './apelo.mjs';
 import {choosePreparedSummons,preparedEntries,ganisModes} from './prepared-summons.mjs';
 import {chooseGroupSummons,scheduleSummons,processSummonJobs,registerSummonJobs,validateSummonPlacement} from './summon-jobs.mjs';
 import {resolveForm,beginTransformation,registerTransformations,transformationState} from './transformation.mjs';
@@ -663,10 +663,14 @@ export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVarian
       }
     }
     if(c.infernalSphere?.kind==='throw'&&!infernalCharge(item.actor))throw Error('A esfera ainda não acumulou EF.');
+    if(c.envoyCategory!==undefined||c.celestialGuard){
+      record=await envoyRecord(item.actor,record);
+      if(record===false)return true;
+    }
     if(c.summon){
       if(!c.editedSummon&&calendarNow(game)===null)throw Error('Ative o calendário para a duração da invocação.');
       if(c.envoyCategory!==undefined){
-        const envoy=await chooseEnvoy(item.actor,c.envoyCategory);
+        const envoy=await chooseEnvoy(item.actor,c.envoyCategory,record?.subject);
         if(envoy===null)return true;
         if(envoy)c.summons=[envoy];
       }
@@ -3777,13 +3781,13 @@ export async function resolveRequest(message,resuming=false) {
   }
   if(c.summon){
     if(c.envoyCategory!==undefined && request.summonForms?.[0]!==c.summons[0].formUuid){
-      const choices=await apeloEnvoys(item.actor,c.envoyCategory);
+      const choices=await apeloEnvoys(item.actor,c.envoyCategory,record?.subject);
       const envoy=choices.find(entry=>entry.formUuid===request.summonForms?.[0]);
       if(!envoy)throw Error('O enviado escolhido já não corresponde ao deus e ao nível de Apelo.');
       c.summons=[envoy];
     }
     if(c.preparedSummon)c.summons=await preparedEntries(item.actor,c,request.summonForms,sender);
-    if(record)c.summonOrder=record.subject;
+    if(record&&c.envoyCategory===undefined)c.summonOrder=record.subject;
     if(c.chronogenesis)validateCronogenesis(item.actor.uuid,c.chronogenesis.kind,c.chronogenesis);
     const physicalCost=c.chronogenesis?cronogenesisPayment(item.actor,c.chronogenesis):null;
     await scheduleSummons(item,c,request,message,sender,karmaCost||physicalCost||consumePower?async(deformed)=>{

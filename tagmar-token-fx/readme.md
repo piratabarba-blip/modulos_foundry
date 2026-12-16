@@ -1,4 +1,15 @@
-# Tagmar Efeitos Mágicos 1.6.2
+# Tagmar Efeitos Mágicos 1.6.3
+
+## 1.6.3 — Enviados de Apelo e Proteção Celestial
+
+As duas magias consultam a divindade da ficha e buscam os Enviados da categoria indicada no compêndio. Ao evocar, deixe o campo de divindade vazio para usar o deus da ficha ou escolha outro para aquela evocação. Se a ficha indicar apenas Maira, escolha o aspecto. Na ausência de uma ficha correspondente, a magia usa o Enviado genérico da categoria.
+
+- **Apelo** permite ajustar a categoria por nível no FX ou usar fichas fixas por ID ou UUID. Os modelos personalizados salvos anteriormente continuam fixos. As invocações temporárias duram 30 rodadas por padrão. Os rituais dos níveis 4, 6 e 9 permanecem até a morte do sacerdote ou do Enviado.
+- **Proteção Celestial** traz os Enviados dos tipos III, IV e V de acordo com o nível e os ajustes do FX. Ao encerrar a oração, os Enviados voltam ao seu plano.
+
+Para cópias antigas com automação própria, abra **Atualizar magias** e revise apenas as cópias que deseja substituir. A instalação não altera as fichas existentes.
+
+Testado com sacerdote de Ganis no Laboratório de Magias do Foundry VTT 14, nos sete níveis de Apelo e nos quatro de Proteção Celestial.
 
 ## 1.6.2 — Seleção em massa na prévia das magias
 
