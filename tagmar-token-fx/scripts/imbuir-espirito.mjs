@@ -51,11 +51,11 @@ export async function resolveImbuement({item,c,source,scene,sender,message,reque
   if(!karma)throw Error('Informe o Karma do ritual.');
   if(weapons.some(weapon=>activeWeaponEnchantments(weapon).some(entry=>entry.kind==='imbue-spirit')))
     throw Error('Apague primeiro os símbolos de Imbuir Espírito já ativos nas armas.');
-  const ef='ef'+suffix(actor),points=Math.ceil(weapons.length/profile.group),gold=weapons.length*level;
+  const ef='ef'+suffix(actor),points=Math.ceil(weapons.length/profile.group),gold=weapons.length*(profile.gold??level);
   const current=actor.system[ef]?.value,money=actor.system.dinheiro?.mo;
   if(!Number.isFinite(current)||current<points)throw Error('O ritual exige '+points+' EF disponível.');
   if(Number.isFinite(money)&&money<gold)throw Error('O ritual exige '+gold+' moeda(s) de ouro.');
-  const time=calendarNow(game),clock=time===null?'world':'tagmar',end=(time??game.time.worldTime)+2592000;
+  const time=calendarNow(game),clock=time===null?'world':'tagmar',end=(time??game.time.worldTime)+(profile.effectDays??30)*86400;
   const id=message.id,entry={weapons:weapons.map(weapon=>weapon.uuid),group:profile.group,level,karma:karma.spent,clock,end};
   const marks=[];
   await message.update({[status]:'running'});
@@ -63,7 +63,7 @@ export async function resolveImbuement({item,c,source,scene,sender,message,reque
     for(const weapon of weapons){
       const detail={id,weapon:weapon.uuid,caster:actor.uuid};
       if(!await applyMarker(weapon.actor,item,{
-        reviewedLevel:level,duration:30,unit:'days',markerKey:'imbuir-espirito-'+weapon.id,
+        reviewedLevel:level,duration:profile.effectDays??30,unit:'days',markerKey:'imbuir-espirito-'+weapon.id,
         effectName:item.name+' · '+weapon.name,effectNote:'Arma mágica +'+profile.bonus+'.',
         spiritImbuement:detail,weaponEnchantment:{kind:'imbue-spirit',id:weapon.id,spellUuid:item.uuid,column:profile.bonus,damage:profile.bonus}
       },null,id,message.whisper,{clock,endsAt:end,castKarma:karma.spent}))throw Error('Não foi possível marcar '+weapon.name+'.');
@@ -79,7 +79,7 @@ export async function resolveImbuement({item,c,source,scene,sender,message,reque
     return;
   }
   await message.update({[status]:'done',content:'<p>'+weapons.map(weapon=>esc(weapon.name)).join(', ')+
-    ' · bônus mágico +'+profile.bonus+' por 30 dias. Custos: '+karma.spent+' Karma, '+points+' EF e '+gold+' m.o.</p>'});
+    ' · bônus mágico +'+profile.bonus+' por '+(profile.effectDays??30)+' dias. Custos: '+karma.spent+' Karma, '+points+' EF e '+gold+' m.o.</p>'});
 }
 
 async function unbind(effect,{voluntary=false,alreadyRemoved=false}={}){

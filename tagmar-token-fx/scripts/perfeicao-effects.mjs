@@ -7,7 +7,6 @@ const key='perfectedItem';
 const timer=effect=>effect.getFlag(MODULE_ID,'spellTimer');
 const norm=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
 const status='flags.'+MODULE_ID+'.castRequest.status';
-const week=7*86400;
 const escape=value=>foundry.utils.escapeHTML(String(value));
 const time=state=>state.clock==='world'?game.time.worldTime:calendarNow(game);
 
@@ -35,20 +34,18 @@ function selectEquipment(actor,name){
 
 export async function resolvePerfection({item,c,record,message,karma,pay}){
   const actor=item.actor,gear=selectEquipment(actor,record?.subject),rule=c.perfection;
-  const god=actor.system.deus?.value??actor.system.deus?.nome??actor.system.deus;
-  if(typeof god==='string'&&god.trim()&&norm(god)!=='parom')throw Error('Perfeição é um milagre de Parom.');
   if(!karma)throw Error('Informe o Karma da evocação.');
   const armor=gear.type==='Defesa',base=Math.max(0,Number(gear.system.bonus_magico)||0);
   const absBonus=Math.max(0,Number(gear.flags?.tagmarSync?.magicalAbsorption)||0);
   const cal=calendarNow(game),now=cal??game.time.worldTime;
-  const state={level:c.reviewedLevel,creator:actor.uuid,readyAt:now+45,endsAt:now+45+week,spell:item.uuid,img:item.img,
+  const state={level:c.reviewedLevel,creator:actor.uuid,readyAt:now+(rule.delay??3)*15,endsAt:now+(rule.delay??3)*15+(rule.effectDays??7)*86400,spell:item.uuid,img:item.img,
     clock:cal===null?'world':'tagmar',armor,exclusive:rule.exclusive,activation:message.id,
     bonus:armor||rule.exclusive?rule.bonus:Math.max(0,Math.min(rule.bonus,8-base)),
     absorption:rule.exclusive?rule.absorption:Math.max(0,Math.min(rule.absorption,20-absBonus))};
   await message.update({[status]:'running'});
   await pay(actor,karma);
   await gear.setFlag(MODULE_ID,key,state);
-  await message.update({[status]:'done',content:'<p><strong>'+escape(gear.name)+'</strong> será aperfeiçoado depois de três rodadas e receberá os bônus por uma semana.</p>'});
+  await message.update({[status]:'done',content:'<p><strong>'+escape(gear.name)+'</strong> será aperfeiçoado depois de '+(rule.delay??3)+' rodada(s), por '+(rule.effectDays??7)+' dia(s).</p>'});
 }
 
 function worldActors(){

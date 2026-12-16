@@ -40,7 +40,7 @@ async function activeSongs(source,scene){
   return roster;
 }
 
-export async function synchronizeMusic({item,c,record,source,target,scene,message,karma,pay}){
+export async function synchronizeMusic({item,c,settings={},record,source,target,scene,message,karma,pay}){
   const actor=item.actor;
   const [name,sourceType,extra]=String(record.subject).split('|').map(norm);
   const voice=sourceType==='voz'||sourceType==='canto';
@@ -51,8 +51,10 @@ export async function synchronizeMusic({item,c,record,source,target,scene,messag
   const roster=(await activeSongs(source,scene)).filter(row=>norm(row.spell.name)===name);
   if(roster.length!==1)throw Error('Escolha uma magia musical ativa da sua ficha que ainda exija concentração.');
   const song=roster[0];
-  if(song.level!==c.reviewedLevel||Number(item.system.nivel)<song.level||!karma||song.spent!==karma.spent)
-    throw Error('Use o nível '+song.level+' e o mesmo Karma da música original'+(song.spent?': '+song.spent+'.':'.'));
+  if(settings.matchLevel!==false&&song.level!==c.reviewedLevel)
+    throw Error('Use o nível '+song.level+' da música original.');
+  if(!karma||settings.matchKarma!==false&&song.spent!==karma.spent)
+    throw Error('Use o mesmo Karma da música original'+(song.spent?': '+song.spent+'.':'.'));
   await message.update({[status]:'running'});
   await pay(actor,karma);
   const origin={anchor:anchor.id,voice};

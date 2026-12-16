@@ -23,7 +23,7 @@ export async function applyCruineVerdict({item,c,scene,source,ids,sender,record,
   if(old)throw Error('A ficha já carrega um veredicto. A mestragem decide os efeitos de um novo julgamento.');
   const mark=record.subject.trim();
   const messageFlag={[route]:'running'};
-  if(level===20){
+  if(c.cruineJudgement.ashes??(level===20)){
     await message.update(messageFlag);
     await pay(item.actor,karma);
     await actor.update({['system.'+ef+'.value']:-16,['system.'+eh+'.value']:0,[path(judgement)]:{ashes:true,mark,level}});
@@ -55,39 +55,38 @@ export async function applyCruineVerdict({item,c,scene,source,ids,sender,record,
   await message.update({[route]:'done',content:'<p>O veredicto recaiu sobre '+esc(token.name)+'. Marca: '+esc(mark)+'.</p>'});
 }
 
-export async function applyFertility({item,c,scene,source,request,ids,sender,record,message,karma,pay,applyMarker}){
+export async function applyFertility({item,c,settings,scene,source,request,ids,sender,record,message,karma,pay,applyMarker}){
   const rule=c.fertility,level=c.reviewedLevel;
-  const [subject,duration,extra]=record.subject.split('|').map(value=>value.trim());
+  const population=rule.population??(level>=15),roll=rule.roll??rule.remove;
+  const [subject,duration,extra]=(record?.subject||rule.scope).split('|').map(value=>value.trim());
   const hours=duration===undefined?null:Number(duration.replace(',','.'));
   if(!subject||subject.length>180||extra||duration!==undefined&&(!(hours>0)||hours>365*24))
     throw Error('Informe o nome do alvo e, se a mesa definiu um prazo, a duração em horas após |.');
-  if(level>=15&&!sender.isGM)throw Error('A mestragem declara a população afetada por este ritual.');
-  if(level<30&&!karma)throw Error('Informe o Karma do ritual.');
-  const tokens=level===11?[scene.tokens.get(ids[0])]:
-    [...new Set(request.fertilityTargets??[])].map(id=>scene.tokens.get(id));
+  if(!c.freeActivation&&!karma)throw Error('Informe o Karma do ritual.');
+  const tokens=!population?[scene.tokens.get(ids[0])]:
+    [...new Set(request.fertilityTargets??[])].map(id=>scene.tokens.get(id)).filter(t=>sender.isGM||!t?.hidden);
   if(tokens.some(token=>!token?.actor||!['NPC','Personagem'].includes(token.actor.type)))
-    throw Error('Marque fichas vivas da população indicada.');
+    throw Error('Marque uma ficha da cena.');
   const unique=[...new Map(tokens.map(token=>[token.actor.uuid,token])).values()];
-  if(unique.some(token=>token.actor.statuses.has(deathStatus())||
-    Number(token.actor.system[energy(token.actor,'ef')]?.value)<=-16))throw Error('Somente seres vivos participam do ritual.');
-  if(rule.remove&&unique.some(token=>typeof token.actor._rollResistencia!=='function'||!Number.isFinite(token.actor.system.rm)))
+  if(roll&&unique.some(token=>typeof token.actor._rollResistencia!=='function'||!Number.isFinite(token.actor.system.rm)))
     throw Error('Confira a Resistência à Magia dos alvos marcados.');
-  const force=karma?.force??30+(Number(item.actor.system.atributos?.AUR)||0);
+  const force=settings?.fixedForce??karma?.force??level+(Number(item.actor.system.atributos?.AUR)||0);
   await message.update({[route]:'running'});
   if(karma)await pay(item.actor,karma);
-  const conditions={...c,effectCondition:hours===null?'Duração conforme decidida pela mesa':null,
-    duration:hours??1,unit:'hours',instant:false};
+  const conditions={...c,instant:false};
+  if(hours!==null)Object.assign(conditions,{effectCondition:null,duration:hours,unit:'hours'});
+  else if(!settings?.useTimer)conditions.effectCondition=settings?.condition||'Duração conforme decidida pela mesa';
   const title=rule.remove?'Fertilidade retirada':'Fertilidade concedida';
-  const pending=unique.length===0||level>=15;
+  const pending=population;
   if(pending){
     await applyMarker(item.actor,item,{...conditions,effectName:title+' · '+subject,
       markerKey:'fertility-group-'+message.id,effectNote:'Abrangência: '+rule.scope+
-        '. O registro representa a população declarada. '+(rule.remove?'Quem estiver fora da cena ainda tem direito a RM.':'')},
+        '. O registro representa a população declarada. '+(roll?'Quem estiver fora da cena ainda tem direito a RM.':'')},
     source.object,message.id,message.whisper);
   }
   let applied=0;
   for(const token of unique){
-    if(rule.remove){
+    if(roll){
       const save=await spellResistance(token.actor,force,'Magía',{whisper:message.whisper,card:message,token:token});
       if(typeof save?.success!=='boolean')throw Error('O sistema não retornou o resultado da RM de '+token.name+'.');
       if(save.success)continue;

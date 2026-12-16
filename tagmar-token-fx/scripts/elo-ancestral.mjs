@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 import {syncTemporaryEH,temporaryResourceRemaining} from './temporary-eh.mjs';
@@ -39,42 +40,45 @@ async function getLink(actor){
   const hawk=await fromUuid(state.hawk),hero=await fromUuid(state.hero),hawkToken=await fromUuid(state.hawkToken),heroToken=await fromUuid(state.heroToken);
   return {state,hawk,hero,hawkToken,heroToken};
 }
-function benefit(id,phase,mult){
+function benefit(id,phase,mult,s){
   const stat=phase==='penalty'?-mult:mult;
   const config={reviewedLevel:1,markerKey:id,effectName:'Elo Ancestral · '+({bound:'vínculo',revenge:'vingança',penalty:'sequela'}[phase]),
-    combatModifier:stat*3,skillModifier:stat,resistanceModifier:stat*3,hawkBond:{id,damage:stat},
-    effectNote:phase==='penalty'?'Penalidades pelo luto, durante um ano.':phase==='revenge'?
+    combatModifier:stat*(s?.hawkAttack??3),skillModifier:stat*(s?.hawkSkill??1),resistanceModifier:stat*(s?.hawkResistance??3),hawkBond:{id,damage:stat*(s?.hawkDamage??1)},
+    effectNote:s?s.note:phase==='penalty'?'Penalidades pelo luto, durante um ano.':phase==='revenge'?
       'Persiga a vingança. A mestragem termina a fase quando a busca se encerrar.':'Imortalidade, Proteção Mental 7 e comunhão com o Falcão.'};
   if(phase==='penalty')return {...config,duration:1,unit:'years'};
+  const eh=(s?.hawkEH??35)*mult,mind=s?.hawkMind??7;
   return {...config,effectCondition:phase==='revenge'?'Até terminar a vingança':'Enquanto durar o Elo',
-    temporaryEH:35*mult,recoverableEH:true,resourceMode:'bonuses',bonuses:[{attribute:'EH',value:35*mult}],
-    spellWard:{kind:'mental',level:7}};
+    ...(eh?{temporaryEH:eh,recoverableEH:true,resourceMode:'bonuses',bonuses:[{attribute:'EH',value:eh}]}:{}),
+    ...(mind?{spellWard:{kind:'mental',level:mind}}:{})};
 }
-async function bind({item,c,scene,source,targetIds,sender,message,applyMarker}){
+async function bind({item,c,scene,source,targetIds,sender,message,applyMarker,settings}){
+  const s=fxEnabled()?settings:null;
   const {actor:hawk}=item,target=scene.tokens.get(targetIds[0]),hero=target?.actor;
-  if(!sender.isGM||item.getFlag(MODULE_ID,giftKey)||!living(hawk)||!living(hero)||hero.uuid===hawk.uuid||
-    sourceState(hawk)||sourceState(hero))throw Error('A mestragem deve indicar um alvo vivo, distinto e livre de outro Elo Ancestral.');
+  if(!sender.isGM||item.getFlag(MODULE_ID,giftKey)||!hero||(!s&&(!living(hawk)||!living(hero)))||hero.uuid===hawk.uuid||
+    sourceState(hawk)||sourceState(hero))throw Error('Indique um alvo distinto e livre de outro Elo Ancestral.');
   const state={id:message.id,hawk:hawk.uuid,hero:hero.uuid,hawkToken:source.uuid,heroToken:target.uuid,
-    item:item.uuid,phase:'bound',whisper:message.whisper};
+    item:item.uuid,phase:'bound',whisper:message.whisper,...(s?{settings:s}:{})};
   const raw=cloneDoc(item);
-  raw.flags={...raw.flags,[MODULE_ID]:{[giftKey]:state.id}};
+  raw.flags={...raw.flags,[MODULE_ID]:{[giftKey]:state.id,...(s?{dimensionSettings:item.getFlag(MODULE_ID,'dimensionSettings')??{}}:{})}};
   const [gift]=await hero.createEmbeddedDocuments('Item',[raw]);
   try{
     await hawk.setFlag(MODULE_ID,key,{...state,gift:gift.id});
     await hero.setFlag(MODULE_ID,key,{...state,gift:gift.id});
-    await applyMarker(hero,item,benefit(state.id,'bound',1),target.object,state.id,state.whisper);
+    await applyMarker(hero,item,benefit(state.id,'bound',1,s),target.object,state.id,state.whisper);
   }catch(error){
     await hawk.unsetFlag(MODULE_ID,key);await hero.unsetFlag(MODULE_ID,key);
     await gift.delete();
     throw error;
   }
-  await report(message,'Elo Ancestral criado: '+hawk.name+' e '+hero.name+'. O bônus e a Proteção Mental 7 estão em Efeitos.');
+  await report(message,'Elo Ancestral criado: '+hawk.name+' e '+hero.name+'. Confira os bônus em Efeitos.');
 }
 async function shareEnergy(ctx,origin,c,record,sender,message){
   const source=origin.uuid===ctx.state.hawk?ctx.hawk:ctx.hero;
   const target=source.uuid===ctx.state.hawk?ctx.hero:ctx.hawk;
   const kind=c.hawkBondAction==='donateEF'?'ef':'eh',amount=Number(record?.subject);
-  if(ctx.state.phase!=='bound'||!living(target)||!living(source)||!source.testUserPermission(sender,'OWNER')||
+  const s=ctx.state.settings;
+  if(ctx.state.phase!=='bound'||!target||!source||(s?!(kind==='ef'?s.hawkEFGift:s.hawkEHGift):!living(target)||!living(source))||!source.testUserPermission(sender,'OWNER')||
     !Number.isSafeInteger(amount)||amount<1||amount>value(source,kind)||value(target,kind)+amount>full(target,kind))
     throw Error('Confira as reservas do doador e os pontos que faltam ao parceiro do Elo.');
   const before=value(source,kind);
@@ -114,42 +118,49 @@ async function beginRevenge(ctx,applyMarker){
   const {state,hero,heroToken}=ctx,item=await fromUuid(state.item);
   if(!hero||!item||dead(hero))return clearBond(ctx);
   await clearBond(ctx,{keepGift:true});
-  const next={...state,phase:'revenge',arises:clock()+60};
+  const s=state.settings,rounds=s?.hawkShock??4;
+  const next={...state,phase:'revenge',arises:clock()+rounds*15};
   await hero.setFlag(MODULE_ID,key,next);
-  await applyMarker(hero,item,{...bodyRestriction,reviewedLevel:1,markerKey:state.id+'-shock',
-    conditionStatus:'stun',duration:4,unit:'rounds',effectName:'Elo Ancestral · choque',hawkBond:{id:state.id},
-    effectNote:'Quatro rodadas sem ação, em surpresa total. A vingança começa após o choque.'
+  if(!rounds)return advanceBond(hero,applyMarker);
+  await applyMarker(hero,item,{...(s?.hawkLock===false?{}:bodyRestriction),reviewedLevel:1,markerKey:state.id+'-shock',
+    conditionStatus:s?.hawkLock===false?undefined:'stunned',duration:rounds,unit:'rounds',effectName:'Elo Ancestral · choque',hawkBond:{id:state.id},
+    effectNote:rounds+' rodada(s) de choque antes da vingança.'
   },heroToken?.object,state.id,state.whisper);
 }
 async function advanceBond(actor,applyMarker){
   const state=sourceState(actor);
-  if(state?.phase!=='revenge'||!state.arises||state.arises>clock())return;
+  if(state?.phase!=='revenge'||state.arises==null||state.arises>clock())return;
   const ctx=await getLink(actor),item=await fromUuid(state.item);
   if(!ctx||!item||dead(actor)){if(ctx)await clearBond(ctx);return;}
-  await applyMarker(actor,item,benefit(state.id,'revenge',2),ctx.heroToken?.object,state.id,state.whisper);
+  await applyMarker(actor,item,benefit(state.id,'revenge',state.settings?.hawkMultiply??2,state.settings),ctx.heroToken?.object,state.id,state.whisper);
   await actor.setFlag(MODULE_ID,key,{...state,arises:null});
 }
 async function endRevenge(ctx,item,applyMarker,message,sender){
   if(!sender.isGM||ctx.state.phase!=='revenge'||ctx.state.arises||dead(ctx.hero))throw Error('O mestre encerra a vingança de um sobrevivente.');
   const marker=message.id,source=await fromUuid(ctx.state.item)??item;
   await clearBond(ctx);
-  const config=benefit(marker,'penalty',2);
-  config.duration=361;config.unit='days';
+  const s=ctx.state.settings;
+  if(s?.hawkAfter===false)return report(message,'A vingança terminou.');
+  const config=benefit(marker,'penalty',s?.hawkPenalty??2,s);
+  config.duration=s?s.seconds:361;config.unit=s?'seconds':'days';config.longDuration=true;
   await applyMarker(ctx.hero,source,config,ctx.heroToken?.object,marker,message.whisper);
   const mark=scoped(ctx.hero,marker)[0];
   if(mark){
-    const key='system.'+pool(ctx.hero,'eh')+'.max',reduction=Math.min(70,Math.max(0,max(ctx.hero,'eh')-1));
+    const key='system.'+pool(ctx.hero,'eh')+'.max',reduction=Math.min(s?s.hawkEH*s.hawkPenalty:70,Math.max(0,max(ctx.hero,'eh')-1));
     if(reduction)await mark.update({changes:[...mark.changes,{key,mode:2,value:String(-reduction),priority:20}]});
     const current=value(ctx.hero,'eh');
     if(current>max(ctx.hero,'eh'))await ctx.hero.update({[at(ctx.hero,'eh')]:max(ctx.hero,'eh')});
   }
-  await report(message,'A vingança terminou. As penalidades do Elo duram um ano.');
+  await report(message,'A vingança terminou. Confira a duração das penalidades em Efeitos.');
 }
 export async function resolveHawkBond(ctx){
   const {item,c,sender,message,record,applyMarker}=ctx,action=c.hawkBondAction;
   if(action==='join')return bind(ctx);
   const link=await getLink(item.actor);
   if(!link)throw Error('Não há Elo Ancestral ativo nesta ficha.');
+  if(action==='release'&&link.state.settings&&sender.isGM){
+    await clearBond(link);return report(message,'Elo encerrado pela mesa.');
+  }
   if(action==='donateEF'||action==='donateEH')return shareEnergy(link,item.actor,c,record,sender,message);
   if(action==='finish')return endRevenge(link,item,applyMarker,message,sender);
   if(action==='link'){
@@ -172,7 +183,7 @@ export function registerHawkBonds(enqueue,isGM,applyMarker){
     if(!isGM()||state?.phase!=='bound'||effect.getFlag(MODULE_ID,copyKey))return;
     void enqueue(async()=>{
       const ctx=await getLink(actor),other=actor.uuid===state.hawk?ctx?.hero:ctx?.hawk;
-      if(!other||!living(other)||!living(actor))return;
+      if(!other||state.settings?.hawkSharing===false||!state.settings&&(!living(other)||!living(actor)))return;
       const copy=other.effects.find(mark=>mark.getFlag(MODULE_ID,copyKey)?.origin===effect.uuid);
       if(deleted||!beneficial(effect)){
         if(copy){await copy.delete();await syncTemporaryEH(other);}
@@ -195,7 +206,7 @@ export function registerHawkBonds(enqueue,isGM,applyMarker){
     void enqueue(async()=>{
       const ctx=await getLink(actor);
       if(!ctx)return;
-      if(ctx.state.phase==='bound'&&actor.uuid===ctx.state.hawk&&battle(actor)&&living(ctx.hero))return beginRevenge(ctx,applyMarker);
+      if(ctx.state.phase==='bound'&&actor.uuid===ctx.state.hawk&&battle(actor)&&ctx.state.settings?.hawkRevenge!==false&&(ctx.state.settings?!dead(ctx.hero):living(ctx.hero)))return beginRevenge(ctx,applyMarker);
       await clearBond(ctx);
     });
   };

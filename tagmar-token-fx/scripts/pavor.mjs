@@ -1,5 +1,5 @@
 import {MODULE_ID} from './core.mjs';
-import {nilromRage} from './nilrom-effects.mjs';
+import {nilromOption} from './nilrom-effects.mjs';
 import {calendarNow} from './timers.mjs';
 import {furorFearImmune} from './furor-vigoroso.mjs';
 import {wildFrenzyFearImmune} from './selvageria.mjs';
@@ -15,7 +15,7 @@ function active(effect){
 }
 
 export function protectedByBravery(actor,item,tier){
-  if((furorFearImmune(actor)||wildFrenzyFearImmune(actor)||nilromRage(actor))&&((item.type==='Magia'&&fearSpells.has(nameKey(item.name)))||
+  if((actor.effects.some(e=>active(e)?.solar?.solarFear)||furorFearImmune(actor)||wildFrenzyFearImmune(actor)||nilromOption(actor,'fear'))&&((item.type==='Magia'&&fearSpells.has(nameKey(item.name)))||
     (item.type==='Tecnica_Combate'&&['intimidar','intimidação'].includes(nameKey(item.name)))))return true;
   if(item.type==='Tecnica_Combate'&&['intimidar','intimidação'].includes(nameKey(item.name))&&
     actor.effects.some(effect=>active(effect)?.warCry&&active(effect)?.braveryWard))return true;

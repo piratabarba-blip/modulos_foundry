@@ -43,15 +43,15 @@ export async function triggerTrap(token,applyMarker) {
     if(result.damage>0)await token.actor._aplicarDano({valor:result.damage,isCura:false,curaTipo:null,isCritico:false},target);
     await attackToChat(item,target,roll,{total:trap.force,...result},
       {whisper,damageApplied:result.damage>0,requestId:effect.uuid,useNativeCard:false,criticalDamageBase:trap.damage});
-    if(result.percent<50||!trap.conditionSeconds)return;
+    if((result.percent??0)<(trap.triggerPercent??50)||!trap.trapStatus&&!trap.conditionSeconds)return;
     const marker=(key,fields)=>applyMarker(token.actor,item,{
       reviewedLevel:trap.tier,markerKey:effect.id+'-'+key,...fields
     },target,effect.id,whisper);
-    await marker('condicao',{
+    if(trap.conditionSeconds)await marker('condicao',{
       effectName:item.name+' · '+(trap.status==='stun'?'atordoamento':'desmaio'),
       unit:'seconds',duration:trap.conditionSeconds,conditionStatus:trap.status
     });
-    await marker('penalidade',{
+    if(trap.penalty)await marker('penalidade',{
       effectName:item.name+' · penalidade',unit:'days',duration:trap.penaltyDays,
       skillModifier:trap.penalty,combatModifier:trap.penalty
     });

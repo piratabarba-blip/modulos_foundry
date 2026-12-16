@@ -1,6 +1,8 @@
+import {fxEnabled} from './fx-enabled.mjs';
+import {spellStartLevel} from './spell-start-level.mjs';
 import {edgeDistance} from './core.mjs';
 import {preparationSeconds,preparationLabel} from './ritual-time.mjs';
-import {spellResistance} from './spell-resistance.mjs';
+import {spellResistance,negationPool} from './spell-resistance.mjs';
 import {checkSubmergedUse,chooseAquaticManifestation} from './combate-submerso.mjs';
 import {animalArmor} from './efeitos-corpo.mjs';
 import {hasBonuses,bonusEntries} from './bonus-rules.mjs';
@@ -14,6 +16,9 @@ import {queueFieldCast,resolveFieldCast,registerFields} from './field-spells.mjs
 import {animationConfiguration,playAnimation} from './jb2a.mjs';
 import {playAttackVisual} from './combat-visuals.mjs';
 import {itemAttackColumn,itemAttackResult} from './item-attack.mjs';
+import {chooseGrants,grantAbilities,techniqueGrant} from './ability-grants.mjs';
+import {spiritTraining as grantedTraining} from './espirito-treino.mjs';
+import {registerObjectFocus} from './object-focus.mjs';
 import {weaponAugments,attackColumnAddition,attackDamageAddition,spendAttackAugments,maxSpellWeight,checkAugmentRound} from './attack-augments.mjs';
 import {sceneShields,shelterFor} from './escudo-mistico.mjs';
 import {chooseFireballTier,fireballTiers} from './fireball-rule.mjs';
@@ -24,7 +29,7 @@ import {targetName} from './chat-targets.mjs';
 import {prepareEnchantment,applyEnchantment} from './enchantment-actions.mjs';
 import {powerAnchor,powerUse} from './innate-powers.mjs';
 import {prepareNourishment,registerNourishment,youthCombat} from './poceiro.mjs';
-import {registerShapePotions,shapePotionArmor,validateShapePotionBrew} from './pocoes-forma.mjs';
+import {registerShapePotions,shapePotionDamage,validateShapePotionBrew} from './pocoes-forma.mjs';
 import {isPotionDose,potionBatch,preparePotion,registerPotions,requestPotionDose,resolvePotionDose} from './potions.mjs';
 import {advancePotionSleep,registerPotionIncense} from './potion-conditions.mjs';
 import {composeIllusion,prepareIllusionAddon,applyIllusionAddon,registerIllusionRanges} from './illusion-effects.mjs';
@@ -32,24 +37,25 @@ import {isInnatePower,isFreeActivation,canChooseFreeSpellTier} from './reviewed-
 import {validateAnimalGroup,animalBondState,animalTrainingTargets,registerAnimalBonds} from './animal-bonds.mjs';
 import {verifyDominationTargets,breakDomination,registerDomination} from './dominacao-animal.mjs';
 import {checkWildBlessing,applyWildBlessing,wildWardPenalty,wildExhaustion,registerWildBlessing} from './bencao-selvagem.mjs';
-import {endSeductionForAttack,hasParalyzingSeduction,registerSeduction,resolveSeduction,verifySeductionAttack} from './seducao-effects.mjs';
+import {endSeductionForAttack,hasParalyzingSeduction,registerSeduction,resolveSeduction,resolveMemoryLink,verifySeductionAttack} from './seducao-effects.mjs';
 import {chooseOdorControl,controlOdor,odorFor,odorSurprise,registerOdor,resolveOdor} from './odor-effects.mjs';
+import {solarPower,solarDamage,solarPulse,hasWind,windAttack,climateCast,climateUse,bindClimate,heatDamage,winterDamage,winterColumn} from './nature-fields.mjs';
 import {pressureAttack,pressureSpellColumn,registerPressureSkills,verifyPressureAttack} from './pressure-fields.mjs';
 import {advanceBadLuck,resolveBadLuck} from './azar-effects.mjs';
 import {registerPerfectionism,resolvePerfectionism} from './perfeccionismo-effects.mjs';
 import {canUsePerfectedItem,registerPerfection,resolvePerfection} from './perfeicao-effects.mjs';
 import {resolveImbuement,registerImbuements} from './imbuir-espirito.mjs';
-import {lastBattleDamage,resolveLastBattle,registerLastBattle} from './ultima-batalha.mjs';
+import {lastBattleFloor,lastBattleDamage,resolveLastBattle,registerLastBattle} from './ultima-batalha.mjs';
 import {resolveHeroicBlood,registerBloodDonors} from './sangue-heroico.mjs';
 import {resolveDetection,registerDetections} from './deteccoes.mjs';
 import {absorbIncomingMana,registerManaDrain,resolveManaDrain} from './dreno-de-mana.mjs';
 import {resolveWaterSpirit,registerWaterSpirits,endNymphInvisibility} from './ninfas-naiades.mjs';
 import {resolveShadowBeast,registerShadowBeast} from './fera-das-sombras.mjs';
-import {resolveOminousArt,registerOminousArt} from './obras-e-auras.mjs';
+import {resolveOminousArt,registerOminousArt,horrorRest,artSurprise,endArtForAttack} from './obras-e-auras.mjs';
 import {isMetalLimbSpell,resolveMetalLimbs} from './membros-metalicos.mjs';
 import {canChargeInfernal,chargeInfernal,infernalCharge,infernalEffect,resolveInfernalSphere} from './esfera-infernal.mjs';
 import {applyCruineVerdict,applyFertility} from './milagres-decisao.mjs';
-import {animateFinalTrees,releaseBurnedTree} from './animacao-final.mjs';
+import {animateFinalTrees,releaseBurnedTree,imprintSpell,registerImprints} from './animacao-final.mjs';
 import {reanimateCorpse,registerReanimated} from './reanimar-corpo.mjs';
 import {assertCreaturePower,configureCreaturePowers} from './escolha-desmortos.mjs';
 import {isRevenant,registerRevenants,rejectsRevenantHealing} from './vingadores.mjs';
@@ -76,15 +82,16 @@ import {attachWeaponEnchantment,resolveWeaponIds,manaEnchantmentBonus,weaponEnch
 import {darkMagicAugment} from './obscurecer-effects.mjs';
 import {matancaCast,matancaDamageBonus,matancaDefenseBlocked,matancaWeapon,recordMatancaHit,registerMatanca} from './matanca-effects.mjs';
 import {necropotencyEffect,necropotencyAttackBonus} from './necropotency-effects.mjs';
-import {wildFrenzyTargets,applyWildFrenzy,wildFrenzyBonus,wildFrenzyMagic,wildFrenzyEFMinimum,registerWildFrenzy} from './selvageria.mjs';
+import {wildFrenzyTargets,applyWildFrenzy,wildFrenzyBonus,wildFrenzyDamage,wildFrenzyMagic,wildFrenzyEFMinimum,registerWildFrenzy} from './selvageria.mjs';
 import {findFuryForFuror,furorOverflow} from './furor-vigoroso.mjs';
-import {bloodFuryTiers,bloodFuryWeapon,bloodFuryAttackBonus,bloodFuryKnockdown,bloodFuryEFMinimum,prepareBloodFury,recordBloodFuryAttack,furyControls,registerBloodFury} from './furia-de-sangue.mjs';
+import {bloodFuryEffect,bloodFuryTiers,bloodFuryWeapon,bloodFuryAttackBonus,bloodFuryKnockdown,bloodFuryEFMinimum,prepareBloodFury,recordBloodFuryAttack,furyControls,registerBloodFury} from './furia-de-sangue.mjs';
 import {installWall,prepareWall,registerSpellWalls} from './muralhas.mjs';
 import {prepareInviolable,registerInviolableMovement} from './regiao-inviolavel.mjs';
 import {registerShadowPrisons} from './prisao-sombras.mjs';
-import {prepareTerrainZone,registerPersistentTerrain} from './terreno-persistente.mjs';
+import {prepareTerrainZone,registerPersistentTerrain,startHostileTerrain} from './terreno-persistente.mjs';
 import {prepareTrap,registerNaturalTraps} from './natural-traps.mjs';
 import {eligibleInfluenceTarget,applyTerror,registerInfluenceRolls,influenceSkillForRoll,endLinkedEnmity} from './influence-effects.mjs';
+import {treatCritical,finishRegeneration,registerHealingCombat} from './healing-recovery.mjs';
 import {resolveAfterHit,advanceAffliction,validLivingTarget} from './attack-aftermath.mjs';
 import {assertRestorationDay,registerRestorationLocks,scaleHeroicReserve,secondsToDayEnd} from './restoration-locks.mjs';
 import {pendingProphecy,divinationBrief} from './divinations.mjs';
@@ -98,34 +105,37 @@ import {createLegend,militaryBrief,registerLegends,applyBattleVision,registerBat
 import {callDuneStorm,duneStormReady,markDuneLightning,registerDuneStorms} from './tempestade-de-areia.mjs';
 import {preparePeaceArea,createPeaceArea,enforcePeace,preflightPeace,resolvePeacePreflight,registerPeaceAreas} from './peace-area.mjs';
 import {preparePacification,applyPacification,registerPacification} from './pacification.mjs';
-import {demonRank,prepareDemonControl,applyDemonControl,registerDemonService} from './demon-control.mjs';
+import {prepareDemonControl,applyDemonControl,registerDemonService} from './demon-control.mjs';
 import {prepareBanishment,resolveBanishment,resolveTurning,registerDepartures} from './banishment.mjs';
 import {nativeDimensionalChoice,prepareTransport,applyTransport,registerPortals} from './transport.mjs';
+import {registerReturnAnchors,resolveProjection,startProjection} from './dimension-editor.mjs';
 import {checkDimensionalWards,checkProjectionCooldown,recordProjectionCooldown} from './dimensional-wards.mjs';
-import {registerSleepRules,blocksSleepRecovery,perceptionCheckModifier,wakeFromDamage} from './sleep-rules.mjs';
-import {fxKarmaCost,fxKarmaLimits,payFxKarma,sphereBalance,activeKarmaSphere} from './karma-sphere.mjs';
-import {absorbBark,absorbElement,auraDamageAt,collapseElementalProtection} from './elemental-protection.mjs';
+import {finishHibernation,registerSleepRules,blocksSleepRecovery,perceptionCheckModifier,wakeFromDamage} from './sleep-rules.mjs';
+import {openCouragePack,openMutual,registerLinks,openLifeBond,vitalDegrees,echoLinkedSpell} from './dueto-mistico.mjs';
+import {mutualKarmaCost,conversionReady,convertIncoming,registerConversion,fxKarmaCost,fxKarmaLimits,payFxKarma,sphereBalance,activeKarmaSphere} from './karma-sphere.mjs';
+import {coverFor,redirectCoverage,bodyWard,protectBodyDamage,boneArmor,guardsCriticalConsequences,absorbBark,absorbElement,auraDamageAt,collapseElementalProtection} from './elemental-protection.mjs';
 import {registerCombatSpellLimits,combatSpellLimit} from './combat-spell-limit.mjs';
 import {repeatTimedMentalResistance,resistanceSchedule,registerRecurringResistance} from './recurring-resistance.mjs';
 import {captureDemon,prepareDemonicPrison,registerDemonicPrison} from './prisao-demoniaca.mjs';
 import {availablePrison,createPrison,exhaustedAttackDamage,prisonFatigue,prisonShell,registerPrisons,strikePrison} from './aprisionar.mjs';
-import {registerMysticPrison} from './prison.mjs';
+import {registerMysticPrison,breakPrisonOnAttack,hasFragilePrison} from './prison.mjs';
 import {prepareArmorRepair,deliverArmorRepair,registerArmorRepair} from './armor-repair.mjs';
 import {resolvePhysicalRounds,endPointConcentration,leadEffects,leadAttackPenalty,chooseLeadGesture,canLeadGesture} from './resistencia-fisica.mjs';
-import {checkBlessingTargets,spellWard} from './protecao.mjs';
+import {checkBlessingTargets,spellWard,missionDamage,markReduction,negationWard,ritualPaint} from './protecao.mjs';
 import {resolveStygianAura} from './aura-estigia.mjs';
 import {fearEffects,protectedByBravery} from './pavor.mjs';
-import {soulEffects,protectedSoul} from './purification.mjs';
-import {activeConjuration,createConjuredWeapons,pruneConjuredWeapons,refreshConjuredDamage,validateConjuredTarget} from './conjured-weapon.mjs';
+import {natureProtection,registerNatureProtection,expelNatural,stallNatural,releaseNatural,soulEffects,protectedSoul} from './purification.mjs';
+import {clawHit,activeConjuration,createConjuredWeapons,pruneConjuredWeapons,refreshConjuredDamage,validateConjuredTarget} from './conjured-weapon.mjs';
 import {registerUncreation,resolveUncreation,validateUncreation} from './uncreation.mjs';
 import {drainStygianEnergy,isStygianTouch,resolveStygianHit,validateStygianTarget} from './stygian-touch.mjs';
-import {prepareTelekinesis,resolveTelekinesis,endTelekinesis} from './telecinese.mjs';
+import {prepareTelekinesis,resolveTelekinesis,endTelekinesis,registerMagnetism} from './telecinese.mjs';
 import {chooseDemonSpell,demonSpell,isDemonReserve} from './reserva-demoniaca.mjs';
-import {hasMudRegeneration,isMagmaRegeneration,isMudRegeneration,isOrdinaryWeapon,linkedMagmaPower,magmaPower,mudWound,queueMagmaWound,restoreMudWound} from './regeneracao.mjs';
+import {hasMudRegeneration,isMagmaRegeneration,isMudRegeneration,isOrdinaryWeapon,linkedMagmaPower,magmaPower,magmaWait,mudWound,queueMagmaWound,restoreMudWound} from './regeneracao.mjs';
 import {applyDeathRite,registerDeathRites,validateDeathRite,prepareDivineReturnPayment} from './ressurreicao.mjs';
 import {configureClimateCast} from './protecao-climatica.mjs';
 import {annihilationAttack,assertMeleeReach,selectMeleeSpellWeapon} from './annihilation.mjs';
 import {weaponMeleeReach} from './ganis-weapon.mjs';
+import {sanctify,useSacred,bindSacred,sacredColumn} from './sagracao.mjs';
 import {ganisAttacks} from './ganis-weapon.mjs';
 import {confirmOrdinaryBladeTarget,validateEnchantedBlade} from './blade-enchantment.mjs';
 import {assemblyTargets} from './assembly.mjs';
@@ -134,38 +144,38 @@ import {registerHonorRelics,validateHonorBond} from './honor-place.mjs';
 import {battleInScene,challengeAvailable,challengeBonus,registerBattleGrants} from './battle-grants.mjs';
 import {prepareFlyingServant,applyFlyingServant} from './flying-servant.mjs';
 import {resolveMysticRoots} from './mystic-roots.mjs';
-import {checkNecrocontrol} from './undead-control.mjs';
+import {checkNecrocontrol,controlledCount} from './undead-control.mjs';
 import {initialLegionTargets,qualifiesForLegionChain} from './legion.mjs';
 import {groupFairyRays,resolveFairyRays} from './fairy-rays.mjs';
 import {confirmGustTargets,gustOutcome,resolveGust} from './gust.mjs';
 import {penaltyChanges} from './resistance-penalties.mjs';
-import {invisibilityChange,spellStatuses} from './invisibility.mjs';
+import {invisibilityChange,spellStatuses,registerVeilPreviews} from './invisibility.mjs';
 import {isRecurringArea,saveResistanceArea,registerResistanceAreas,center} from './resistance-areas.mjs';
 import {advanceInsight,applyInsight,chooseTacticalAction,insightCombatant,registerPredatorVision,resolveTacticalAction,startPredator,tacticalAction,tacticalModifiers} from './observacao-tatica.mjs';
 import {endGazeTurn,gazeAttack} from './olhar.mjs';
 import {applyPhaseOut,assertPhaseItemUse,phaseDamageBlocked,phasePreventDamage} from './esvaecimento.mjs';
-import {assertImmaterialAttack,immaterialAttack,immaterialCritical} from './forma-imaterial.mjs';
+import {assertImmaterialAttack,immaterialAttack,immaterialCritical,fluidHit} from './forma-imaterial.mjs';
 import {attackAgainst,prepareRush,moraleDefense,resistPosture} from './ataque-direcionado.mjs';
 import {activateHunter,advanceHunterPain,healHunterScar,hunterActivation,hunterAttackBonus,hunterHit,hunterPrepared,preparedWeapon,renderHunterCritical,spendHunterShot} from './marca-cacador.mjs';
 import {finishBalsam} from './remedios.mjs';
 import {prepareTrueAssimilation,resolveTrueAssimilation} from './assimilacao-verdadeira.mjs';
-import {prepaidCopy,assimilationLink,chooseAssimilatedCopies,copiedEffects,copiedLevels,registerCopiedSpells,resolveAssimilatedCopies,spendableCopy} from './magia-copiada.mjs';
+import {retainSpell,assimilationEffects,prepaidCopy,assimilationLink,chooseAssimilatedCopies,copiedEffects,copiedLevels,registerCopiedSpells,resolveAssimilatedCopies,spendableCopy} from './magia-copiada.mjs';
 import {ancestralLevels,ancestralPlan,applyAncestral,registerAncestralTraining} from './ancestral-treino.mjs';
-import {applySpirit,registerSpiritTraining,spiritPlan} from './espirito-treino.mjs';
-import {registerCanidVision} from './visao-canideos.mjs';
-import {registerMysticChord} from './percepcao.mjs';
-import {resolveMetalStrength} from './metal.mjs';
-import {resolveMagmaEnchantment,reduceWeaponToAsh,isAsh} from './toque-magma.mjs';
+import {applySpirit,applyFuryTouch,registerSpiritTraining,spiritPlan} from './espirito-treino.mjs';
+import {registerCanidVision,endProjectionOnHit} from './visao-canideos.mjs';
+import {registerMysticChord,finishVigil} from './percepcao.mjs';
+import {resolveVitalKit,resolveMetalStrength} from './metal.mjs';
+import {weaponResists,resolveMagmaEnchantment,reduceWeaponToAsh,isAsh} from './toque-magma.mjs';
 import {checkCrystalDeadline} from './cristalizacao.mjs';
 import {sensoryMarker,validateSensory,resolveSensoryNausea,sensoryPainDamage,registerSensoryEffects} from './alteracao-sensorial.mjs';
 import {syncMemoryStun,registerMemoryEffects} from './memoria.mjs';
 import {prepareBlindness} from './cegar-effects.mjs';
 import {applySizeDamage,clearSizePotion,finishSizePotion,sizeDamageGrade} from './pocao-tamanho-effects.mjs';
 import {finishPotionProjection} from './pocoes-sonhadores-effects.mjs';
-import {activeDuet,prepareMysticDuet,registerMysticDuet,splitDuetCastLife} from './dueto-mistico.mjs';
-import {prepareNaturalPair,openOffering,registerPairRituals,resolveRitualAction,completeNaturalPair} from './ritos-combinados.mjs';
-import {evokeFamiliar,isSpiritFamiliar,proxyFamiliarSpell,registerFamiliar} from './familiar.mjs';
-import {adjustIntensifiedSpell,finishIntensification,intensifiedPotion,modulatedLevel,openMysticModulation,prepareIntensify,registerModulation} from './modulacao-mistica.mjs';
+import {bardDuetBonus,sungLevel,singDuet,registerBardDuet,activeDuet,prepareMysticDuet,registerMysticDuet,splitDuetCastLife} from './dueto-mistico.mjs';
+import {prepareNaturalPair,activeOffering,askOffering,offeringChoice,consumeOffering,openBloodOffering,openPawn,openOffering,registerPairRituals,resolveRitualAction,completeNaturalPair} from './ritos-combinados.mjs';
+import {evokeFamiliar,familiarWard,proxyFamiliarSpell,registerFamiliar} from './familiar.mjs';
+import {chooseSpellModifiers,applySpellModifiers,consumeSpellModifiers,modifierPayment,adjustIntensifiedSpell,finishIntensification,intensifiedPotion,modulatedLevel,openMysticModulation,prepareIntensify,registerModulation} from './modulacao-mistica.mjs';
 import {assertNotStoredCreature,registerSpellStorage,resolveSpellStorage,validateStoredRouting} from './encantos-armazenados.mjs';
 import {adjustCombatRiteResult,aegisGuarding,assertAegisUse,blockWithAegis,chooseCombatRiteAttack,combatRiteAfterHit,hasCombatRiteAttack,registerCombatRites,resolveCombatRite,ritualCriticalMetadata} from './ritos-de-combate.mjs';
 import {infernalGuard,prepareInfernalAction,registerInfernalManipulation} from './manipulacao-infernal.mjs';
@@ -187,9 +197,10 @@ import {assertIncarnatedUse,invokeSoulRite,registerSoulRites,storeSoulCapture} f
 import {prepareTypedTransposition,registerTransposition,transposeWitnessed} from './transposicao-temporal.mjs';
 import {chooseAid,registerAid,resolveAid} from './auxilio-incerto.mjs';
 import {invokeTattooTradition,registerTattooTradition,traditionItem,traditionWard} from './tradicao-tatuagem.mjs';
+import {choosePrimor,resolvePrimor} from './primor.mjs';
 import {registerAnimalTattoos,releaseTattoo,startAnimalTattoo,tattooTimeStops,tattooTrainedItem} from './tatuagem-animal.mjs';
 import {assertPossessionUse,possessBodies,registerPossessions} from './possessao-espiritual.mjs';
-import {invokeNaturalFusion,naturalFusionAction,registerNaturalFusion,rollNaturalFusionSkill} from './fusao-natural.mjs';
+import {fusionAdjustment,invokeNaturalFusion,naturalFusionAction,registerNaturalFusion,rollNaturalFusionSkill} from './fusao-natural.mjs';
 import {endAnimalMimic,mimicAnimals,registerMimicAnimals} from './mimetismo-animal.mjs';
 import {growBoundAnimal,registerAnimalGrowth} from './desenvolvimento-animal.mjs';
 import {consecrateDivineGround,divineGroundDie,markDivineGround,registerDivineGrounds} from './solo-divino.mjs';
@@ -211,7 +222,7 @@ import {beginInvasion,beginRealStory,registerMindStories,resolveMindAction} from
 import {openNaturalSanctuary,registerNaturalSanctuary,resolveSanctuaryAction} from './santuario-natural.mjs';
 import {evokeForestGuardian,registerForestGuardian} from './guardiao-espiritual.mjs';
 import {registerGrief,resolveGrief} from './lagrimas-de-nil.mjs';
-import {applyMortalBond,registerMortalBond,resolveMortalBondAction} from './laco-mortal.mjs';
+import {applyMortalBond,registerMortalBond,resolveMortalBondAction,localBondAction,bondActions,endGuardian} from './laco-mortal.mjs';
 import {applyReciprocity,registerReciprocity} from './reciprocidade.mjs';
 import {transferCelestial} from './transferencia-celeste.mjs';
 import {synchronizeMusic} from './sincronia-musical.mjs';
@@ -223,9 +234,9 @@ import {resolveHauntingService} from './servidao-effects.mjs';
 import {registerMagicalPlanting,resolvePlanting} from './plantio-irmaos.mjs';
 import {elementalReceptacleBonus,prepareElementalReceptacle} from './receptaculo-elemental.mjs';
 import {clearPazuzuVenom,handlePazuzuGrip,registerPazuzu} from './pazuzu-effects.mjs';
-import {nilromAfterHit,nilromFuryDefense,nilromGrip,nilromPower,nilromRage,registerNilrom,resolveNilromPower} from './nilrom-effects.mjs';
+import {nilromAfterHit,nilromFuryDefense,nilromGrip,nilromOption,nilromPower,nilromRage,registerNilrom,resolveNilromPower} from './nilrom-effects.mjs';
 import {advanceCreatureState,creatureAfterHit,creatureAttackMode,creatureStateData,handleCreatureGaze,medusaGripColumn,releaseCreatureGrip,reserveSpines} from './criaturas-aftermath.mjs';
-import {advanceMorph,borrowMimicry,registerBorrowing,startMorph} from './forma-e-mimetismo.mjs';
+import {shrinkMarker,releaseShrink,advanceMorph,borrowMimicry,registerBorrowing,startMorph} from './forma-e-mimetismo.mjs';
 import {phoenixElementImmune,specterPhysicalImmune,terrorForce,summonSpecters} from './espectros-effects.mjs';
 import {availableSeedBed,sowKarmaSeedBed} from './muda-de-karma.mjs';
 import {assertKarmaReach,interferenceMarks,karmaInterference,karmaSurcharge,resistManaDisturbance} from './karma-interference.mjs';
@@ -234,13 +245,16 @@ import {advanceEsplendor,endEsplendorForAttack,registerEsplendor,startEsplendor}
 import {checkMisshapenWeapon,prepareMetalShape,selectMisshapenWeapon} from './forma-metalica.mjs';
 import {assertJusticeWeaponHeld,declareJusticeAttack,enforceJusticeAttack,justiceEnchantment,registerJusticeRecovery,resolveJusticeCast} from './justica-effects.mjs';
 import {prepareDeathPronouncement,deathPronouncementForHit,applyDeathPronouncement,resolveGroupCurse} from './maldicoes-effects.mjs';
-import {resolveHydraVenom,setHydraHeads,hasHydraArmor,reduceHydraDamage} from './veneno-hidra.mjs';
+import {venomRF,resumePoisons,retestPoisons,resolveHydraVenom,setHydraHeads,hasHydraArmor,reduceHydraDamage} from './veneno-hidra.mjs';
 import {poisonDustSchedule} from './po-venenoso-effects.mjs';
 import {finishTension,removeTensionFatigue} from './tensao-effects.mjs';
 import {applyDegenerationOnset,harmonyDamagePenalty} from './dor-sonora.mjs';
 import {changeRevisedShape,checkShapeConcentration,invokeRevisedShape,registerRevisedShapes} from './formas-revisadas.mjs';
 import {assertLycanthropicUse,invokeLycanthropy,lycanthropicSilver,lycanthropyStress,registerLycanthropy,rollLupineTracking,trackSilverWound,trackWoundBefore} from './licantropia-lupina.mjs';
 import {invokeSonnet,registerDeathSonnet} from './soneto-da-morte.mjs';
+import {informCenters,centerCard,registerCenters,powerDiscount} from './centro-de-poder.mjs';
+import {castBlessedField,manageBlessedField,registerBlessedFields} from './campo-abencoado.mjs';
+import {invokeManaDome,manageManaDome,manaDomeAdjustment,registerManaDomes} from './mana-dome.mjs';
 import {controlTotem,invokeTotem,registerAncestralTotems,totemPreventsSurprise,totemSpellBonus} from './totem-ancestral.mjs';
 import {holyIconAction,invokeHolyIcon,registerHolyIcons} from './icone-sagrado.mjs';
 import {invokeMartyrdom,martyrDamageOn,registerMartyrdom} from './martirio.mjs';
@@ -257,7 +271,7 @@ import {createWaterCreature} from './ser-de-agua.mjs';
 import {resolveSummonForm,registerSummons,summonState} from './summoning.mjs';
 import {apeloEnvoys,chooseEnvoy} from './apelo.mjs';
 import {choosePreparedSummons,preparedEntries,ganisModes} from './prepared-summons.mjs';
-import {scheduleSummons,processSummonJobs,registerSummonJobs,validateSummonPlacement} from './summon-jobs.mjs';
+import {chooseGroupSummons,scheduleSummons,processSummonJobs,registerSummonJobs,validateSummonPlacement} from './summon-jobs.mjs';
 import {resolveForm,beginTransformation,registerTransformations,transformationState} from './transformation.mjs';
 const esc=s=>foundry.utils.escapeHTML(String(s));
 const primaryGM=()=>game.users.filter(u=>u.active&&u.isGM).sort((a,b)=>a.id.localeCompare(b.id))[0];
@@ -270,15 +284,15 @@ function summaryResult(row) {
   return `<strong class="tagmar-fx-critical ${failure?'is-failure':'is-success'}">${failure?'FALHA CRÍTICA':'CRÍTICO'}</strong> — ${esc(text)}`;
 }
 
-async function itemCard(item) {
+export async function itemCard(item,{descriptionOnly=false}={}) {
   const description=item.type==='Magia'?item.system.efeito:item.system.descricao;
   const editor=foundry.applications?.ux?.TextEditor?.implementation;
-  const text=typeof description==='string'?(editor?await editor.enrichHTML(description,{async:true,secrets:false,relativeTo:item}):esc(description)):'';
+  const text=typeof description==='string'?(editor?await editor.enrichHTML(description,{async:true,secrets:false,relativeTo:item,...(descriptionOnly?{rolls:false}:{})}):esc(description)):'';
   return `<div class="tagmar-spell-card"><img src="${esc(item.img||'icons/svg/aura.svg')}" style="display:block;margin-left:auto;margin-right:auto;" alt=""><h2 class="mediaeval rola" style="text-align:center">${esc(item.name)}</h2><div class="mediaeval rola rola_desc">${text}</div></div>`;
 }
 
 function validateTechnique(item) {
-  if(item.type==='Tecnica_Combate'&&Number(item.system.nivel)<=0&&item.flags?.tagmarSync?.environmentalTechnique!==true&&!providentialTraining(item).trained)
+  if(item.type==='Tecnica_Combate'&&Number(item.system.nivel)<=0&&item.flags?.tagmarSync?.environmentalTechnique!==true&&!providentialTraining(item).trained&&!grantedTraining(item).rank)
     throw Error(`É necessário possuir nível em ${item.name} para usar esta Técnica de Combate.`);
 }
 
@@ -325,7 +339,7 @@ function checkBlockedUse(item){
     if(Number.isFinite(timer.endsAt)&&now!==null&&now>=timer.endsAt)return false;
     if(timer.blockCombatRound&&(game.combat?.id!==timer.blockCombatRound.combatId||game.combat?.round<timer.blockCombatRound.round||game.combat?.round>(timer.blockCombatRound.lastRound??timer.blockCombatRound.round)))return false;
     if(timer.immaterialForm&&timer.blocksSpells&&item.type==='Combate'&&['','MAG'].includes(item.system.tipo))return true;
-    return item.type==='Magia'?(timer.blocksSpells&&!(timer.metalLimbs&&isMetalLimbSpell(item)))||roarPhaseBlocks(item,timer.roarPhase):item.type==='Combate'?timer.blocksWeaponAttacks:timer.blocksTraining;
+    return item.type==='Magia'?(timer.blocksSpells&&!(timer.metalLimbs&&isMetalLimbSpell(item)))||roarPhaseBlocks(item,timer.roarPhase):item.type==='Combate'?timer.blocksWeaponAttacks:item.type==='Habilidade'?(timer.blocksSkills??timer.blocksTraining):timer.blocksTraining;
   });
   if(active)throw Error(active.name+' impede o uso de '+item.name+'.');
 }
@@ -339,11 +353,16 @@ async function requestPrepaidChat(item,effectLevel){
   });
 }
 
+import {chooseVolley,divideVolley,isEditorSpell,editorDamageDefinition} from './editor-damage-rule.mjs';
+import {drainedEnergy} from './damage-catalogue-editor.mjs';
 export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVariant,paymentMode,preparedCreature}={}) {
+  if(isEditorSpell(item)&&!Object.keys(editorDamageDefinition(item).levels).length)
+    throw Error('Configure Dano no FX, escolha uma área ou alvos, um momento imediato e cadastre o dano de pelo menos um nível.');
   assertLycanthropicUse(item);
   if(await tryHoundEscape(item)||await rollDuneEscape(item))return true;
   if(await rollLupineTracking(item))return true;
   if(await proxyFamiliarSpell(item,{effectLevel,karmaSpent,preferredVariant}))return true;
+  let mutualId;
   paymentMode??=item.actor?.getFlag(game.system.id,"spellPayment")??"manual";
   const guideProxy=guideProxyContext(item)??puppetProxyContext(item);
   if(await rollNaturalFusionSkill(item))return true;
@@ -382,7 +401,7 @@ export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVarian
   ensureGripAllowsAction(item,canvas?.scene);
   if(item.type==='Magia'&&canvas?.scene?.getFlag(MODULE_ID,'silenceAreas')?.length){
     const [source]=destinationTokens(item,'self',canvas,game.user);
-    verifySilenceEvocation(item,canvas.scene,source);
+    if(!item.getFlag(MODULE_ID,'curseEdits'))verifySilenceEvocation(item,canvas.scene,source);
   }
   if(item.actor&&beastOutsideLeash(item.actor,canvas?.tokens?.controlled?.find(token=>token.actor?.uuid===item.actor.uuid)))
     throw Error('A Fera está inanimada fora do alcance do evocador.');
@@ -484,7 +503,7 @@ export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVarian
   if(item.type==="Combate"&&game.user.targets.size&&!marked.length)throw Error("Marque um alvo com ficha para atacar.");
   const distortionTargets=c.distortion?marked:null;
   const augments=weaponAugments(item);
-  const reactiveMud=isOrdinaryWeapon(item,augments)&&marked.some(token=>hasMudRegeneration(token.actor)||magmaPower(token.actor)||specterPhysicalImmune(token.actor)||spectralOrdinaryImmunity(token.actor)||dragonOrdinaryImmunity(token.actor)||isRevenant(token.actor)||isSpiritFamiliar(token.actor)||isChronospecter(token.actor)||isLightningElemental(token.actor))||item.type==='Combate'&&marked.some(token=>isPlanindea(token.actor)||ghostEHOnly(token.actor)||duneBeastPower(token.actor)||battleBeast(token.actor)||item.system.tipo!=='MAG'&&astralCreature(token.actor));
+  const reactiveMud=isOrdinaryWeapon(item,augments)&&marked.some(token=>negationWard(token.actor)||hasMudRegeneration(token.actor)||magmaPower(token.actor)||specterPhysicalImmune(token.actor)||spectralOrdinaryImmunity(token.actor)||dragonOrdinaryImmunity(token.actor)||isRevenant(token.actor)||familiarWard(token.actor)||isChronospecter(token.actor)||isLightningElemental(token.actor))||item.type==='Combate'&&marked.some(token=>ritualPaint(token.actor)?.grades||isPlanindea(token.actor)||ghostEHOnly(token.actor)||duneBeastPower(token.actor)||battleBeast(token.actor)||item.system.tipo!=='MAG'&&astralCreature(token.actor));
   const selectedDomeTarget=marked.length===1?marked[0]:null;
   const domeSource=item.type==='Combate'&&selectedDomeTarget?destinationTokens(item,'self',canvas,game.user)[0]?.document:null;
   const domeAttack=!!(domeSource&&crossedDome(canvas.scene,domeSource,selectedDomeTarget.document));
@@ -493,19 +512,19 @@ export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVarian
   const phase=assertImmaterialAttack(item,selectedDomeTarget?.actor,augments);
   const situational=attackAgainst(item,selectedDomeTarget?.actor,canvas.scene);
   if(situational.blocked)throw Error('A Postura Imponente impede uma ação ofensiva direta contra este Arauto.');
-  const hunter=!!hunterPrepared(item)||hunterAttackBonus(item,selectedDomeTarget?.actor,canvas.scene)>0;
-  const surprise=item.type==='Combate'&&!item.flags?.tagmarSync?.healTarget&&!totemPreventsSurprise(selectedDomeTarget?.actor)&&fascinationForAttack(canvas.scene,selectedDomeTarget);
+  const hunter=!!hunterPrepared(item)||sacredColumn(item)>0||item.type==='Combate'&&(solarPower(item.actor)||hasWind(canvas.scene))||hunterAttackBonus(item,selectedDomeTarget?.actor,canvas.scene)>0;
+  const surprise=item.type==='Combate'&&!item.flags?.tagmarSync?.healTarget&&!totemPreventsSurprise(selectedDomeTarget?.actor)&&(fascinationForAttack(canvas.scene,selectedDomeTarget)||artSurprise(selectedDomeTarget?.actor));
   const enchantmentTarget=item.type==='Combate'&&!item.flags?.tagmarSync?.healTarget&&selectedDomeTarget?.actor;
   if(enchantmentTarget)verifySeductionAttack(item.actor,[selectedDomeTarget]);
   const ground=item.type==='Combate'&&!item.flags?.tagmarSync?.healTarget&&!item.flags?.tagmarSync?.healingMode?
     pressureAttack(item,enchantmentTarget,canvas.scene):null;
   if(ground?.blocked)throw Error('Bruma Ilusória exige Luta às Cegas para atacar.');
   const nilromCombat=item.type==='Combate'&&(nilromRage(item.actor)||Boolean(nilromPower(enchantmentTarget)));
-  const augmented=hasCombatRiteAttack(item)||item.type==='Combate'&&aegisGuarding(selectedDomeTarget?.document,canvas.scene)||item.type==='Combate'&&(canChargeInfernal(item,c)||!!youthCombat(item.actor).damage)&&!item.flags?.tagmarSync?.healTarget&&item.system.tipo!=='MAG'||nilromCombat||ground?.acrobatics||ground?.bonus||surprise||hasParalyzingSeduction(enchantmentTarget)||odorSurprise(enchantmentTarget)||Boolean(creatureAttackMode(item))||Boolean(isInsanityAttack(item))||Boolean(justiceEnchantment(item))||Boolean(boteForAttack(item,selectedDomeTarget?.actor,canvas.scene))||(item.type==='Combate'&&(hasHydraArmor(selectedDomeTarget?.actor)||selectedDomeTarget&&sizeDamageGrade(item.actor)))||(item.type==='Combate'&&(wildFrenzyBonus(item)>0||necropotencyAttackBonus(item)>0||matancaWeapon(item)||(weaponEnchantmentsForHit(item).length>0||deathPronouncementForHit(item))||manaEnchantmentBonus(item,'column')>0||manaEnchantmentBonus(item,'damage')>0||lastBattleDamage(item.actor)>0||matancaDamageBonus(item,canvas.scene)>0||ancestralHawkDamage(item.actor)!==0))||bloodFuryWeapon(item)||hunter||lycanthropicSilver(enchantmentTarget,item)||!!situational.column||!!phase?.penalty||!!phase?.noCritical||(item.type==='Combate'&&Boolean(gaze.column||prisonShell(selectedDomeTarget?.actor)||prisonFatigue(item.actor)))||(item.type==='Combate'&&marked.length===1&&harmonyDamagePenalty(item.actor)>0)||domeAttack||Boolean(marked.length===1&&leadAttackPenalty(item))||reactiveMud||isStygianTouch(item)||augments.length>0||item.type==='Combate'&&marked.some(token=>challengeBonus(item.actor,token.actor)>0);
+  const augmented=hasCombatRiteAttack(item)||item.type==='Combate'&&aegisGuarding(selectedDomeTarget?.document,canvas.scene)||item.type==='Combate'&&(canChargeInfernal(item,c)||!!youthCombat(item.actor).damage)&&!item.flags?.tagmarSync?.healTarget&&item.system.tipo!=='MAG'||nilromCombat||ground?.acrobatics||ground?.bonus||surprise||hasFragilePrison(enchantmentTarget)||hasParalyzingSeduction(enchantmentTarget)||odorSurprise(enchantmentTarget)||Boolean(creatureAttackMode(item))||Boolean(isInsanityAttack(item))||Boolean(justiceEnchantment(item))||Boolean(boteForAttack(item,selectedDomeTarget?.actor,canvas.scene))||(item.type==='Combate'&&(coverFor(selectedDomeTarget?.actor)||bodyWard(selectedDomeTarget?.actor)||boneArmor(selectedDomeTarget?.actor)||hasHydraArmor(selectedDomeTarget?.actor)||selectedDomeTarget&&sizeDamageGrade(item.actor)))||(item.type==='Combate'&&(missionDamage(item)||wildFrenzyBonus(item)>0||wildFrenzyDamage(item)>0||necropotencyAttackBonus(item)>0||matancaWeapon(item)||(weaponEnchantmentsForHit(item).length>0||deathPronouncementForHit(item))||manaEnchantmentBonus(item,'column')>0||manaEnchantmentBonus(item,'damage')>0||lastBattleDamage(item.actor)>0||gloryDamage(item.actor)>0||matancaDamageBonus(item,canvas.scene)>0||ancestralHawkDamage(item.actor)!==0))||bloodFuryWeapon(item)||hunter||lycanthropicSilver(enchantmentTarget,item)||!!situational.column||!!phase?.penalty||!!phase?.noCritical||(item.type==='Combate'&&Boolean(gaze.column||prisonShell(selectedDomeTarget?.actor)||prisonFatigue(item.actor)))||(item.type==='Combate'&&marked.length===1&&harmonyDamagePenalty(item.actor)>0)||domeAttack||Boolean(marked.length===1&&leadAttackPenalty(item))||reactiveMud||isStygianTouch(item)||augments.length>0||item.type==='Combate'&&marked.some(token=>challengeBonus(item.actor,token.actor)>0);
   if(augmented&&!c.enabled)Object.assign(c,{enabled:true,resolution:"attack",shape:"targets"});
   if(augmented&&c.resolution==="attack"&&c.shape==="targets"&&marked.length!==1&&creatureAttackMode(item)!=='spines')throw Error("Marque um alvo para usar os reforços do ataque.");
   const visual=animationConfiguration(item);
-  if(!reviewed&&visual.enabled&&visual.mode==='area'&&(!c.enabled||!['point','circle','cone','ray'].includes(c.shape)))
+  if(!(c.fireballLevel&&c.shape==='targets')&&!reviewed&&visual.enabled&&visual.mode==='area'&&(!c.enabled||!['point','circle','cone','ray'].includes(c.shape)))
     throw Error('Para usar o visual na área, ative a resolução do item e escolha círculo, cone ou linha no FX.');
   if(!c.enabled){
     if(guideProxy)throw Error('A canalização requer um efeito configurado no FX.');
@@ -546,19 +565,20 @@ export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVarian
   if(c.shape==='point'&&!c.silenceArea&&!c.summon&&!c.summonedBeast&&!c.moveCasterDistance&&!c.scenePoint&&!visual.enabled)throw Error('Escolha e ative uma animação JB2A para posicionar no mapa.');
   if(c.shape==='point'&&!c.silenceArea&&!c.summonedBeast&&!c.scenePoint&&!c.moveCasterDistance&&visual.timeMode==='calendar'&&calendarNow(game)===null)throw Error('Ative o calendário para o efeito com duração.');
   if(c.shape!=='point'&&c.transform)await resolveForm(c.formUuid,game.user);
-  let area=null, healRefused=false, braveryResists, telekinesisTargets, demonManual=false, extraProjectile,beamTargets,fairyRays,legionInitial,necroCreated,rootChoices,honorWeapon,enchantedBlade,ganisWeapon,meleeWeapon,healingCompletion,variant,record,sacrifice,amount,deathAge,temperature,activeEnchantment,powerAnchorId,potionComponents,illusionTarget,illusionParts,transitPoint,resisting,dimTier,demonExempt,mentalTargets,tensionWilling,dreamTargetUuids,trainingChoices,assimilatedChoices,armorRepair,sensory,magmaWeapon,metalTargets,weaponEnchantments,manaTemplates,darkMagic,metalShapeWeapon,copyChoices;
+  let abilityChoices;
+  let area=null, healRefused=false, braveryResists, telekinesisTargets, demonManual=false, extraProjectile,beamTargets,fairyRays,legionInitial,necroCreated,rootChoices,honorWeapon,enchantedBlade,ganisWeapon,meleeWeapon,healingCompletion,variant,record,sacrifice,amount,deathAge,temperature,activeEnchantment,powerAnchorId,potionComponents,illusionTarget,illusionParts,transitPoint,resisting,dimTier,beastTiers,demonExempt,mentalTargets,tensionWilling,dreamTargetUuids,trainingChoices,assimilatedChoices,armorRepair,sensory,magmaWeapon,metalTargets,weaponEnchantments,manaTemplates,darkMagic,metalShapeWeapon,copyChoices;
   const summons=[];
-  let trueCopy,demonicContainer,preparedContainer;
+  let trueCopy,demonicContainer,preparedContainer,spellModifiers,offering;
   choosing=true;
   try {
     if(tiers){
       if(effectLevel===undefined){
         const choice=await chooseFireballTier(item);
         if(!choice||!Number.isInteger(choice.level))return true;
-        ({level:effectLevel,karmaSpent}=choice);
-      paymentMode=choice.paymentMode??paymentMode;
+        ({level:effectLevel,karmaSpent,darkMagic}=choice);
+        paymentMode=choice.paymentMode??paymentMode;
       }
-      c=castConfiguration(item,effectLevel);
+      c=adjustIntensifiedSpell(item,castConfiguration(item,effectLevel),effectLevel);
     }
     if(reviewed){
       let modes;
@@ -573,7 +593,9 @@ export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVarian
       }
       const choice=await chooseReviewedTier(item,effectLevel,karmaSpent,preferredVariant,source,modes);
       if(!choice || !Number.isInteger(choice.level))return true;
-      ({level:effectLevel,karmaSpent}=choice);
+      const grant=reviewedRule(item,choice.level,choice.variant)?.abilityGrant;
+      if(grant){abilityChoices=await chooseGrants(grant);if(!abilityChoices?.length)return true;}
+      ({level:effectLevel,karmaSpent,mutualId}=choice);
       paymentMode=choice.paymentMode??paymentMode;
       healRefused=choice.healRefused===true;
       telekinesisTargets=choice.telekinesisTargets;
@@ -611,7 +633,7 @@ export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVarian
       trueCopy=choice.trueCopy;
       demonicContainer=choice.demonicContainer;
       preparedContainer=choice.preparedContainer;
-      resisting=choice.resisting;dimTier=choice.dimTier;demonExempt=choice.demonExempt;mentalTargets=choice.mentalTargets;dreamTargetUuids=choice.dreamRecipients;trainingChoices=choice.providential;assimilatedChoices=choice.assimilated;armorRepair=choice.armorRepair;
+      resisting=choice.resisting;dimTier=choice.dimTier;beastTiers=choice.beastTiers;demonExempt=choice.demonExempt;mentalTargets=choice.mentalTargets;dreamTargetUuids=choice.dreamRecipients;trainingChoices=choice.providential;assimilatedChoices=choice.assimilated;armorRepair=choice.armorRepair;
       if(choice.manual&&demoniac)demonManual=true;
       else if(choice.manual){
         if(!await preflightPeace(item,source.document,[]))return true;
@@ -626,13 +648,23 @@ export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVarian
         });
         return true;
       }
-      const adjusted=modulatedLevel(item,effectLevel,reviewed);
-      c=adjustIntensifiedSpell(item,castConfiguration(item,adjusted,variant),effectLevel);
+      const adjusted=sungLevel(item,modulatedLevel(item,effectLevel,reviewed),reviewed,reviewedRule);
+      if(activeOffering(item.actor))offering=await askOffering(item,adjusted,variant,reviewedTiers,reviewedRule);
+      c=adjustIntensifiedSpell(item,castConfiguration(item,offering?.to??adjusted,variant,offering?.extra),effectLevel);
       if(demonManual)Object.assign(c,{shape:"self",targetMode:"self"});
+    }
+    if(item.type==='Magia'&&(tiers||reviewed)){
+      const rule=reviewed?reviewedRule(item,c.reviewedLevel??effectLevel,variant,offering?.extra):null;
+      if(!rule?.spellModifier&&!rule?.intensify){
+        const delay=preparationSeconds(item,effectLevel,rule);
+        const choice=await chooseSpellModifiers(item,c,delay);
+        if(!choice||typeof choice!=='object')return true;
+        if(choice.scroll||choice.sphere){spellModifiers=choice;applySpellModifiers(item,c,delay,choice)}
+      }
     }
     if(c.infernalSphere?.kind==='throw'&&!infernalCharge(item.actor))throw Error('A esfera ainda não acumulou EF.');
     if(c.summon){
-      if(calendarNow(game)===null)throw Error('Ative o calendário para a duração da invocação.');
+      if(!c.editedSummon&&calendarNow(game)===null)throw Error('Ative o calendário para a duração da invocação.');
       if(c.envoyCategory!==undefined){
         const envoy=await chooseEnvoy(item.actor,c.envoyCategory);
         if(envoy===null)return true;
@@ -641,6 +673,11 @@ export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVarian
       if(c.preparedSummon){
         c.summons=await choosePreparedSummons(item.actor,c,preparedCreature);
         if(!c.summons)return true;
+      }
+      if(c.riteFx?.kind==='dead'){
+        const chosen=await chooseGroupSummons(c);
+        if(!chosen)return true;
+        c.summons=chosen;
       }
       for(const entry of expandedSummons(c)){
         const form=await resolveSummonForm(entry.formUuid,game.user,entry.blueprint??c.summonBlueprint),proto=form.prototypeToken.toObject();
@@ -667,7 +704,7 @@ export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVarian
     }else if(c.transport){
       const first=['portal','mist'].includes(c.transport.kind);
       if(first){
-        const start=await placeArea({shape:c.transport.kind==='mist'?'circle':'point',distance:20,pointSize:2},{canvas,PIXI,document,Hooks,notify:()=>ui.notifications.info(c.transport.kind==='mist'?'Posicione o centro das brumas.':'Posicione a primeira entrada do portal.')});
+        const start=await placeArea({shape:c.transport.kind==='mist'?'circle':'point',distance:c.transport.radius??20,pointSize:c.transport.diameter??2},{canvas,PIXI,document,Hooks,notify:()=>ui.notifications.info(c.transport.kind==='mist'?'Posicione o centro das brumas.':'Posicione a primeira entrada do portal.')});
         if(!start||start.sceneId!==canvas.scene?.id)return true;
         transitPoint={x:start.origin.x,y:start.origin.y};
       }
@@ -690,11 +727,14 @@ export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVarian
       for(const token of [...game.user.targets])if(!confirmed.has(token))token.setTarget(false,{releaseOthers:false});
       for(const token of selected)if(!game.user.targets.has(token))token.setTarget(true,{releaseOthers:false});
     }
-    const targets=(c.transport||c.banishment)?selected.map(token=>token.id):c.targetMode==='opposing-area-lowest'?[]:reviewed?reviewedTargets(c,source,selected,canvas.scene):c.shape==='point'?[]:c.shape==='self'?[source.id]:selected.map(t=>t.id);
+    const targets=(c.transport||c.banishment)?selected.map(token=>token.id):c.targetMode==='opposing-area-lowest'?[]:(reviewed||c.fireballLevel&&c.shape==='targets')?reviewedTargets(c,source,selected,canvas.scene):c.shape==='point'?[]:c.shape==='self'?[source.id]:selected.map(t=>t.id);
+    const volleyExtra=c.editorVolley?await chooseVolley(c.editorVolley.count,targets,canvas.scene):[];
+    if(!Array.isArray(volleyExtra))return true;
     validateBeamTargets(c,beamTargets,targets);
     if(c.shape!=='self' && (c.shape!=='point'||c.resolution==='attack'))await turnToTarget(item,aim??selected.find(token=>token.id!==source.id)?.center,source,c);
     if(c.projectiles&&targets.length===2&&!targets.includes(extraProjectile))
       throw Error('Selecione qual alvo recebe dois dardos.');
+    const primeId=c.resolution==='attack'&&!c.healing?await choosePrimor(item):undefined;
     let justiceRestricted;
     if(justiceEnchantment(item)){
       justiceRestricted=await declareJusticeAttack();
@@ -708,9 +748,9 @@ export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVarian
     await ChatMessage.create({user:game.user.id,speaker:ChatMessage.getSpeaker({actor:item.actor,token:source.document}),
       whisper:[...new Set([...game.users.filter(u=>u.isGM).map(u=>u.id),game.user.id])],
       content:`<p><strong>${esc(item.name)}</strong>: aguardando resolução automática.</p>`,
-      flags:{[MODULE_ID]:{castRequest:{itemUuid:item.uuid,sourceId:source.id,sceneId:area.sceneId,
+      flags:{[MODULE_ID]:{castRequest:{itemUuid:item.uuid,sourceId:source.id,sceneId:area.sceneId,...(primeId?{primeId}:{}),
         ...(item.type==='Magia'?{spellCard:{name:item.name,img:item.img,level:effectLevel}}:{}),
-        origin:{x:area.origin.x,y:area.origin.y},direction:area.direction,targets,...(c.terrainZone||c.wildFrenzy||c.deathSonnet||c.divineWrath==='ritual'||['inferno','nature-aid','ethereal-rain','nature-spirits'].includes(c.weatherField?.kind)?{terrainKnown:selected.map(token=>token.id)}:{}),...(c.odor?{odorTargets:selected.filter(token=>!token.document.hidden||game.user.isGM).map(token=>token.id)}:{}),...(c.soundField?{soundKnown:selected.filter(token=>!token.document.hidden||game.user.isGM).map(token=>token.id)}:{}),...(trueCopy?{trueCopy}:{}),...(demonicContainer?{demonicContainer,preparedContainer}:{}),...(c.beamCount?{beamTargets}:{}),...(c.fairyRays?{fairyRays}:{}),...(c.legion?.chain?{legionInitial}:{}),...(c.necrocontrol?{necroCreated}:{}),...(c.mysticRoots?rootChoices:{}),...(c.honorBond?{honorWeapon}:{}),...(c.bladeEnchantment?{enchantedBlade}:{}),...(justiceRestricted===undefined?{}:{justiceRestricted}),...(c.justiceWeapon||c.deathPronouncement||c.bloodCurse||c.imbueSpirit||c.manaBlade?.kind==='enchant'?{weaponEnchantments,weaponTokens:selected.map(token=>token.id)}:{}),...(c.manaBlade?.kind==='create'?{manaTemplates}:{}),...(darkMagic?{darkMagic}:{}),...(c.ganisWeapon?{ganisWeapon}:{}),...(c.annihilation==='armed'||c.spiritDrain?{meleeWeapon}:{}),...(variant?{variant}:{}),...(record?{record}:{}),...(sacrifice?{sacrifice}:{}),...((amount||c.mimicry)?{amount}:{}),...(temperature===undefined?{}:{temperature}),...(c.deathRite?{deathAge}:{}),...(activeEnchantment?{activeEnchantment}:{}),...(powerAnchorId?{powerAnchorId}:{}),...(potionComponents?{potionComponents}:{}),...(sensory?{sensory}:{}),...(magmaWeapon?{magmaWeapon}:{}),...(c.metalStrength?{metalTargets}:{}),...(metalShapeWeapon?{metalShapeWeapon}:{}),...(c.mimicry?{copyChoices}:{}),...(illusionTarget?{illusionTarget}:{}),...(illusionParts?{illusionParts}:{}),...(transitPoint?{transitPoint}:{}),...(resisting?{resisting}:{}),...(tensionWilling?{tensionWilling}:{}),...(dimTier?{dimTier}:{}),...(demonExempt?{demonExempt}:{}),...(mentalTargets?{mentalTargets}:{}),...(dreamTargetUuids?{dreamRecipients:dreamTargetUuids}:{}),...(trainingChoices?{providential:trainingChoices}:{}),...(assimilatedChoices?{assimilated:assimilatedChoices}:{}),...(armorRepair?{armorRepair}:{}),...(c.chooseHealingCompletion?{healingCompletion}:{}),...(extraProjectile?{extraProjectile}:{}),...(healRefused?{healRefused:true}:{}),...(braveryResists?{braveryResists:true}:{}),...(leadGesture===undefined?{}:{leadGesture}),...(hydroDeclared===undefined?{}:{hydroDeclared}),...(demonManual?{demonManual:true}:{}),...(c.phaseOut?{phaseCarriers:selected.map(token=>token.id)}:{}),...(c.detection?{detectionMarked:selected.map(token=>token.id)}:{}),...(c.manaDrain?{drainCarriers:selected.map(token=>token.id)}:{}),...(c.modulation?.selected?{modulationTargets:selected.map(token=>token.id)}:{}),...(c.fertility?{fertilityTargets:selected.filter(token=>!token.document.hidden||game.user.isGM).map(token=>token.id)}:{}),...(c.flyingCloud?.mode==='load'?{cloudTargets:selected.map(token=>token.id)}:{}),...(c.ominousArt?{artSelected:selected.map(token=>token.id)}:{}),...(c.telekinesis?{telekinesisTargets}:{}),...(c.fireballLevel?{fireballLevel:c.fireballLevel}:{}),...(c.reviewedLevel?{reviewedLevel:effectLevel??c.reviewedLevel}:{}),...(karmaSpent===undefined?{}:{karmaSpent,effectLevel,paymentMode}),...(c.summon?{summonPoints,summonForms:summons.map(e=>e.form.uuid)}:{}),status:'pending'}}}});
+        origin:{x:area.origin.x,y:area.origin.y},direction:area.direction,targets,...(c.powerCenter||c.blessedField||c.divineAura||c.manaDome||c.terrainZone||c.wildFrenzy||c.deathSonnet||c.beastFx?.marked||c.solar||c.divineWrath==='ritual'||['inferno','nature-aid','ethereal-rain','nature-spirits','winter'].includes(c.weatherField?.kind)?{terrainKnown:selected.map(token=>token.id)}:{}),...(c.odor?{odorTargets:selected.filter(token=>!token.document.hidden||game.user.isGM).map(token=>token.id)}:{}),...(c.soundField?{soundKnown:selected.filter(token=>!token.document.hidden||game.user.isGM).map(token=>token.id)}:{}),...(trueCopy?{trueCopy}:{}),...(demonicContainer?{demonicContainer,preparedContainer}:{}),...(c.beamCount?{beamTargets}:{}),...(c.fairyRays?{fairyRays}:{}),...(c.legion?.chain?{legionInitial}:{}),...(c.necrocontrol?{necroCreated}:{}),...(c.mysticRoots?rootChoices:{}),...(c.honorBond?{honorWeapon}:{}),...(c.bladeEnchantment?{enchantedBlade}:{}),...(justiceRestricted===undefined?{}:{justiceRestricted}),...(c.justiceWeapon||c.deathPronouncement||c.bloodCurse||c.imbueSpirit||c.manaBlade?.kind==='enchant'?{weaponEnchantments,weaponTokens:selected.map(token=>token.id)}:{}),...(c.manaBlade?.kind==='create'?{manaTemplates}:{}),...(darkMagic?{darkMagic}:{}),...(c.ganisWeapon?{ganisWeapon}:{}),...(c.annihilation==='armed'||c.spiritDrain?{meleeWeapon}:{}),...(variant?{variant}:{}),...(record?{record}:{}),...(sacrifice?{sacrifice}:{}),...((amount||c.mimicry)?{amount}:{}),...(temperature===undefined?{}:{temperature}),...(c.deathRite?{deathAge}:{}),...(activeEnchantment?{activeEnchantment}:{}),...(powerAnchorId?{powerAnchorId}:{}),...(potionComponents?{potionComponents}:{}),...(sensory?{sensory}:{}),...(magmaWeapon?{magmaWeapon}:{}),...(c.metalStrength?{metalTargets}:{}),...(metalShapeWeapon?{metalShapeWeapon}:{}),...(c.mimicry?{copyChoices}:{}),...(illusionTarget?{illusionTarget}:{}),...(illusionParts?{illusionParts}:{}),...(transitPoint?{transitPoint}:{}),...(resisting?{resisting}:{}),...(tensionWilling?{tensionWilling}:{}),...(dimTier?{dimTier}:{}),...(beastTiers?.length?{beastTiers}:{}),...(demonExempt?{demonExempt}:{}),...(mentalTargets?{mentalTargets}:{}),...(dreamTargetUuids?{dreamRecipients:dreamTargetUuids}:{}),...(trainingChoices?{providential:trainingChoices}:{}),...(assimilatedChoices?{assimilated:assimilatedChoices}:{}),...(armorRepair?{armorRepair}:{}),...(abilityChoices?{abilityChoices}:{}),...(c.chooseHealingCompletion?{healingCompletion}:{}),...(c.editorVolley?{volleyExtra}:{}),...(extraProjectile?{extraProjectile}:{}),...(healRefused?{healRefused:true}:{}),...(braveryResists?{braveryResists:true}:{}),...(leadGesture===undefined?{}:{leadGesture}),...(hydroDeclared===undefined?{}:{hydroDeclared}),...(demonManual?{demonManual:true}:{}),...(c.phaseOut?{phaseCarriers:selected.map(token=>token.id)}:{}),...(c.detection?{detectionMarked:selected.map(token=>token.id)}:{}),...(c.manaDrain?{drainCarriers:selected.map(token=>token.id)}:{}),...(c.modulation?.selected?{modulationTargets:selected.map(token=>token.id)}:{}),...(c.fertility?{fertilityTargets:selected.filter(token=>!token.document.hidden||game.user.isGM).map(token=>token.id)}:{}),...(c.flyingCloud?.mode==='load'?{cloudTargets:selected.map(token=>token.id)}:{}),...(c.ominousArt?{artSelected:selected.map(token=>token.id)}:{}),...(c.telekinesis?{telekinesisTargets}:{}),...(spellModifiers?{spellModifiers}:{}),...(offering?{offeringId:offering.id,offeringLevel:offering.to}:{}),...(c.fireballLevel?{fireballLevel:c.fireballLevel}:{}),...(c.reviewedLevel?{reviewedLevel:effectLevel??c.reviewedLevel}:{}),...(karmaSpent===undefined?{}:{karmaSpent,effectLevel,paymentMode,mutualId}),...(c.summon?{summonPoints,summonForms:summons.map(e=>e.form.uuid)}:{}),status:'pending'}}}});
   }finally{choosing=false;}
   return true;
 }
@@ -782,15 +822,23 @@ function validateResourceAction(item,c,rule,request,targets,karmaCost) {
   const amount=request.amount;
   if(!Number.isSafeInteger(amount)||amount<(rule.amountMin??1)||amount>(rule.amountMax??1000000))throw Error('Confira a quantidade informada.');
   c.amount=amount;
+  if(c.hydraArmor||c.hydraVenom)return {amount};
+  if(rule.rope){
+    c.rope={...rule.rope,length:amount};
+    c.effectNote='Laço de '+amount+' m. '+c.effectNote;
+    return {amount};
+  }
   if(c.song||c.durationFromAmount){c.duration=amount;return {amount};}
   if(c.sphere){
     const path=karmaCost?.path,key=energyKey(item.actor,'karma');
     const before=item.actor.system[key]?.value,after=before-(karmaCost?.spent??0);
     if(!path||!Number.isFinite(after)||after<amount)throw Error('Karma pessoal insuficiente para o ritual e a transferência.');
     const old=item.actor.effects.find(e=>!e.disabled&&e.getFlag(MODULE_ID,'spellTimer')?.karmaSphere);
-    const keepOldSphere=sphereBalance(old?.getFlag(MODULE_ID,'spellTimer'))>amount;
+    const keepOldSphere=c.sphere.best!==false&&sphereBalance(old?.getFlag(MODULE_ID,'spellTimer'))>amount;
     c.effectNote+=' Transferência: '+amount+' de Karma.'+(keepOldSphere?' A esfera de maior saldo prevaleceu.':'');
-    return {spending:{[path]:after-amount},keepOldSphere};
+    const price=c.sphere.price??0,gold=Number(item.actor.system.dinheiro?.mo);
+    if(price&&!(gold>=price))throw Error('Confira o ouro disponível para o ritual da esfera.');
+    return {spending:{[path]:after-amount,...(price?{'system.dinheiro.mo':gold-price}:{})},keepOldSphere};
   }
   if(c.vitalResource){
     if(targets.length!==1||targets[0].actor.uuid===item.actor.uuid)throw Error('Marque outra ficha para receber a doação.');
@@ -819,24 +867,28 @@ async function deliverVitality(actor,token,c,amount,row) {
   row.description+=' · '+restored+' '+c.vitalResource+' recuperada(s)';
 }
 
-async function transferLife(item,c,actor,source,row,message) {
+async function transferLife(item,c,actor,source,row,message,token) {
   if(actor.uuid===item.actor.uuid)throw Error('O evocador não pode drenar a própria ficha.');
   const [eh,ef]=['EH','EF'].map(resource=>energyKey(actor,resource));
   const energy=[Number(actor.system[eh]?.value),Number(actor.system[ef]?.value)];
   if(!energy.every(Number.isFinite))throw Error('Confira a EH e a EF do alvo.');
-  const hero=Math.max(0,Math.min(energy[0],c.lifeDrain));
-  const body=Math.max(0,Math.min(energy[1],c.lifeDrain-hero));
-  if(!hero&&!body)return;
+  const [hero,body]=drainedEnergy(...energy,c.lifeDrain,c.drainOrder);
+  const fis=c.fisDrain??0;
+  if(!hero&&!body&&!fis)return;
   const changes={};
   if(hero)changes['system.'+eh+'.value']=energy[0]-hero;
   if(body)changes['system.'+ef+'.value']=energy[1]-body;
-  await actor.update(changes);
-  await applyMarker(item.actor,item,{
+  if(hero||body)await actor.update(changes);
+  if(fis)await applyMarker(actor,item,{
+    effectName:item.name+' · perda de Físico',reviewedLevel:c.reviewedLevel,markerKey:message.id,
+    duration:c.drainHours??12,unit:'hours',resourceMode:'bonuses',bonuses:[{attribute:'FIS',value:-fis}]
+  },token,message.id,message.whisper);
+  if(c.drainDestination!=='discard')await applyMarker(item.actor,item,{
     effectName:item.name+' · energia drenada',effectNote:c.effectNote,reviewedLevel:c.reviewedLevel,markerKey:message.id,
-    duration:12,unit:'hours',resourceMode:'bonuses',temporaryEH:hero,temporaryEF:body,
-    bonuses:[{attribute:'EH',value:hero},{attribute:'EF',value:body}]
+    duration:c.drainHours??12,unit:'hours',resourceMode:'bonuses',temporaryEH:hero,temporaryEF:body,
+    bonuses:[{attribute:'EH',value:hero},{attribute:'EF',value:body},...(fis?[{attribute:'FIS',value:fis}]:[])]
   },source,message.id,message.whisper);
-  row.description+=' · drenou '+hero+' EH e '+body+' EF';
+  row.description+=' · drenou '+hero+' EH e '+body+' EF'+(fis?' e '+fis+' de Físico':'');
 }
 
 function dailyAuraRecord(actor) {
@@ -873,10 +925,24 @@ function checkTargetRecords(owner,c,targets) {
   for(const scene of game.scenes)for(const token of scene.tokens)if(token.actor)actors.set(token.actor.uuid,token.actor);
   let total=0;
   for(const actor of actors.values())total+=actor.effects.filter(effect=>isActive(effect)&&effect.getFlag(MODULE_ID,'spellTimer').recordOwner===owner.uuid).length;
-  if(total>=c.recordLimit)throw Error('O evocador atingiu o limite de '+c.recordLimit+' prisioneiros ativos.');
+  if(total+targets.length>c.recordLimit)throw Error('O evocador atingiu o limite de '+c.recordLimit+' prisioneiros ativos.');
 }
 
-function checkUndeadControl(item,targets) {
+function checkUndeadControl(item,targets,link) {
+  if(link){
+    if(!targets.length)throw Error('Marque ao menos uma ficha.');
+    for(const token of targets)if(token.actor.effects.some(e=>{
+      const state=e.getFlag(MODULE_ID,'spellTimer');
+      return !e.disabled&&!state?.expired&&state?.controlKind==='undead';
+    }))throw Error(token.name+' já possui um vínculo de controle ativo.');
+    if(link.limited){
+      const count=controlledCount(item.actor,false);
+      const total=Number(item.system.nivel)+Number(item.system.total?.valorKarma??0)+Number(item.actor.system.atributos?.AUR??0);
+      const max=Math.max(0,Math.trunc(total*link.factor));
+      if(count+targets.length>max)throw Error('Vínculos ativos de Controle: '+count+' de '+max+'.');
+    }
+    return;
+  }
   const target=targets[0]?.actor;
   const controls=actor=>actor.effects.filter(effect=>!effect.disabled&&effect.getFlag(MODULE_ID,'spellTimer')?.controlKind==='undead');
   if(!target)throw Error('Marque um morto-vivo para controlar.');
@@ -891,6 +957,14 @@ function checkUndeadControl(item,targets) {
   if(controlled>=maximum)throw Error('O evocador alcançou o limite de '+maximum+' mortos-vivos sob Controle.');
 }
 
+function gloryDamage(actor){
+  const effect=actor?.effects?.find(e=>{
+    const timer=e.getFlag(MODULE_ID,'spellTimer');
+    return timer?.gloryDamage&&!e.disabled&&!e.isSuppressed&&!timer.expired&&
+      (timer.clock==='world'?game.time.worldTime:calendarNow(game))<timer.endsAt;
+  });
+  return effect?.getFlag(MODULE_ID,'spellTimer')?.gloryDamage??0;
+}
 function registerTethers(enqueue) {
   const reconcile=(scene,changedId=null,removedActor=null)=>{
     if(!scene||primaryGM()?.id!==game.user.id)return;
@@ -956,21 +1030,93 @@ function weaponTraits(item){
   const traits=[];
   if(item.actor?.flags?.tagmarSync?.categoryCode==='DE')traits.push('infernalSource');
   if(item.type!=='Combate')return traits;
+  if(['EL','EM','EP'].includes(item.system.tipo))traits.push('boneCrush');
+  if(['CL','CmE','CmM','CpE','CpM'].includes(item.system.tipo))traits.push('boneCut');
   const name=item.name.trim().normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
   if(/^(espada|machado|adaga|punhal|martelo de guerra)\b/.test(name))traits.push('mineral');
   if(/^(bordao|cajado|porrete|flecha)\b/.test(name))traits.push('plant');
   return traits;
 }
-function weaponDamageType(item,augments=[]){
+function weaponDamageType(item,augments=weaponAugments(item)){
+    const imbued=augments.findLast(({rule})=>rule.element)?.rule.element;
+    if(imbued)return imbued;
     const configured=item.getFlag(MODULE_ID,'cast')?.damageElement;
     if(configured)return configured;
     return item.type==='Combate'?(isOrdinaryWeapon(item,augments)?'ordinaryWeapon':'magicWeapon'):null;
   }
 
+// O Foundry anima o cartão recém-criado antes de procurá-lo outra vez no DOM.
+// Uma resolução instantânea pode remover a solicitação durante essa animação.
+async function removeResolvedRequest(message){
+  if(fxEnabled()){
+    const age=Math.max(0,Date.now()-Number(message.timestamp));
+    if(age<350)await new Promise(done=>setTimeout(done,350-age));
+    if(!game.messages.has(message.id))return;
+  }
+  await message.delete();
+}
+
+async function venomReaction(defender,source,message){
+  const timer=e=>e.getFlag(MODULE_ID,'spellTimer');
+  const active=e=>{
+    const t=timer(e);
+    if(!t||e.disabled||e.isSuppressed||t.expired)return false;
+    const now=t.clock==='world'?game.time.worldTime:calendarNow(game);
+    return t.endsAt==null||now!=null&&now<t.endsAt;
+  };
+  const aura=defender.effects.find(e=>timer(e)?.venomAura&&active(e));
+  const actor=source.actor;
+  if(!aura||actor.uuid===defender.uuid)return '';
+  const poisoned=()=>actor.effects.some(e=>timer(e)?.markerKey==='venom-return'&&active(e));
+  if(poisoned())return ' · Aura Venenosa sem acúmulo.';
+  const f=timer(aura).venomAura,spell=await fromUuid(timer(aura).source);
+  if(!spell)return ' · Aura Venenosa sem origem. Resolva em mesa.';
+  if(f.venomSave){
+    const result=await spellResistance(actor,f.force,'Magía',{whisper:message.whisper,spell:'Aura Venenosa',token:source});
+    if(result?.success)return ' · Aura Venenosa: agressor passou na RM.';
+    if(result?.success!==false)return ' · Confira a RM da Aura Venenosa.';
+  }
+  if(poisoned()||!active(aura))return '';
+  const mark=await applyMarker(actor,spell,{effectName:'Aura Venenosa · envenenamento',reviewedLevel:f.level,
+    markerKey:'venom-return',venomRank:f.venomRank,conditionStatus:'poisoned',duration:f.venomTurns,unit:'rounds',
+    effectCondition:f.venomTurns?null:'Até a mesa encerrar',combatModifier:-f.venomLoss,skillModifier:-f.venomLoss,
+    ...(f.resistLoss?{resourceMode:'bonuses',bonuses:[{attribute:'RFIS',value:-f.resistLoss},{attribute:'RMAG',value:-f.resistLoss}]}:{})
+  },source.object,message.id,message.whisper);
+  if(mark===false)return ' · Veneno evitado.';
+  if(f.venomEF){
+    const key=actor.type==='NPC'?'ef_npc':'ef',before=Number(actor.system[key]?.value);
+    if(Number.isFinite(before))await actor.update({['system.'+key+'.value']:before-f.venomEF});
+  }
+  if(f.venomStun)await applyMarker(actor,spell,{effectName:'Aura Venenosa · paralisia',markerKey:'venom-stun',
+    reviewedLevel:f.level,duration:f.venomStun,unit:'rounds',conditionStatus:'stunned',blocksMovement:true,
+    blocksSpells:true,blocksWeaponAttacks:true,blocksTraining:true},source.object,message.id,message.whisper);
+  return ' · Aura Venenosa: agressor envenenado.'; 
+}
+
+export function spellAttackBoost(item){
+  if(item.type!=='Magia'||!fxEnabled())return {column:0,damage:0};
+  const result={column:0,damage:0};
+  for(const effect of item.actor?.effects??[]){
+    const t=effect.getFlag(MODULE_ID,'spellTimer');
+    if(!t?.spellBoost||effect.disabled||effect.isSuppressed||t.expired)continue;
+    const now=t.clock==='world'?game.time.worldTime:calendarNow(game);
+    if(now==null||now>=t.endsAt)continue;
+    result.column+=t.spellBoost.column;
+    result.damage+=t.spellBoost.damage;
+  }
+  return result;
+}
+
 export async function applyMarker(actor,item,c,token,requestId,whisper,context={}) {
+  if(natureProtection(actor,c,item))return false;
+  if(c.shrinkFx)return shrinkMarker(actor,c,token,context,marker=>applyMarker(actor,item,marker,token,requestId,whisper,context));
+  if(c.objectSpec){
+    const matches=actor.items.filter(i=>['Combate','Defesa','Pertence'].includes(i.type)&&i.name.trim().toLocaleLowerCase()===c.objectName?.trim().toLocaleLowerCase());
+    c={...c,objectUuid:matches.length===1?matches[0].uuid:null};
+  }
   if(c.sutraTransfer)c=sutraConfig(actor,item,c);
   if(!c.effectName&&!c.repeatRM&&!c.transform&&!c.invisible&&!hasAdjustments(c)&&!hasBonuses(c))return;
-  if(c.protectionPool?.filter==='prevention')c={...c,protectionPool:{...c.protectionPool,max:c.protectionPool.max+(Number(item.actor?.system.atributos?.AUR)||0)}};
+  if(c.protectionPool?.filter==='prevention')c={...c,protectionPool:{...c.protectionPool,max:c.protectionPool.max+(Number(item.actor?.system.atributos?.AUR)||0)*(c.protectionPool.auraFactor??1)}};
   if(!c.auraElemental&&await collapseElementalProtection(actor,c.protectionPool,{whisper}))return false;
   const tagmarTime=calendarNow(game);
   const clock=c.ritualExtension?.clock??context.clock;
@@ -998,20 +1144,26 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
   if(c.asleep&&!context.success&&CONFIG.statusEffects.some(status=>status.id==='sleep'))statuses.push('sleep');
   const data={name:c.effectName||item.name,img:item.img,origin:item.uuid,disabled:false,transfer:false,changes:penaltyChanges(c,!context.success),statuses,
     duration:c.effectCondition||c.tension||c.projectionWake||c.sizePotionPending||c.creatureState?{seconds:null,rounds:null,turns:null}:{startTime:game.time.worldTime,seconds},flags:{[MODULE_ID]:{spellTimer:{endsAt:c.effectCondition?null:now+seconds,clock:useWorldTime?'world':'tagmar',condition:c.effectCondition??null,note:c.effectNote??null,source:item.uuid,...(c.markerKey?{markerKey:c.markerKey}:{}),expired:false,
-      ...(c.mysticPrison?{mysticPrison:{tokenUuid:token.document.uuid}}:{}),
+      ...(c.objectSpec?{objectSpec:c.objectSpec,objectName:c.objectName,objectUuid:c.objectUuid}:{}),
+      ...(c.timeVault?{timeVault:{...c.timeVault,entries:[],cast:requestId}}:{}),
+      ...(c.ropeLink?{ropeLink:c.ropeLink}:{}),
+      ...(c.mysticPrison&&c.mysticPrison.holdMovement!==false?{mysticPrison:{tokenUuid:token.document.uuid}}:{}),
       ...(c.hydrotolerance?{hydrotolerance:c.hydrotolerance}:{}),
       ...(c.elasticTouch?{elasticTouch:c.elasticTouch}:{}),
       ...(c.wildMovement?{wildMovement:c.wildMovement}:{}),
       ...(c.pointChannel?{pointChannel:c.pointChannel}:{}),
-      ...(c.physicalRounds?{physicalRounds:{kind:c.physicalRounds,start:now,rounds:c.duration,
+      ...(c.physicalRounds?{physicalRounds:{kind:c.physicalRounds,start:now,rounds:['harmony','point','suffocate'].includes(c.physicalRounds)?Math.ceil(seconds/15):c.duration,
         processed:0,force:c.fa,level:c.reviewedLevel,harmony:c.harmony,
-        ...(c.crystalPulse?{crystalPulse:c.crystalPulse,crystalFailures:0}:{}),leadAttack:c.leadAttack,castId:requestId,whisper:[...whisper],breath:0,note:c.effectNote}}:{}),
+        ...(c.physicalRounds==='point'?{defenseStep:(c.bonuses??[]).filter(b=>b.attribute==='DEF').reduce((n,b)=>n+b.value,0),efLoss:c.pointLoss??1}:{}),
+        ...(c.crystalPulse?{crystalPulse:c.crystalPulse,crystalThreshold:c.crystalThreshold??3,crystalDays:c.crystalDays??5,crystalFailures:0}:{}),leadAttack:c.leadAttack,castId:requestId,whisper:[...whisper],breath:0,note:c.effectNote}}:{}),
       ...(c.endWhenAsleep?{endWhenAsleep:true}:{}),
       ...(c.blindness?{blindness:c.blindness}:{}),
+      ...(c.shrunk?{shrunk:c.shrunk}:{}),
       ...(c.sizePotion?{sizePotion:c.sizePotion}:{}),
       ...(c.sizePotionPending?{sizePotionPending:c.sizePotionPending}:{}),
-      ...(c.potionEmotion?{potionEmotion:true}:{}),
-      ...(c.projectionWake?{projectionWake:true}:{}),
+      ...(c.potionEmotion?{potionEmotion:true,potionDegrees:c.potionDegrees??1}:{}),
+      ...(c.imageBody?{imageBody:c.imageBody}:{}),
+      ...(c.projectionWake?{projectionWake:c.projectionWake}:{}),
       ...(c.ambush?{ambush:c.ambush}:{}),
       ...(c.soundListener?{soundListener:c.soundListener}:{}),
       ...(c.fascination?{fascination:c.fascination}:{}),
@@ -1020,7 +1172,9 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
       ...(c.pressureField?{pressureField:c.pressureField}:{}),
       ...(c.badLuck?{badLuck:c.badLuck}:{}),
       ...(c.badLuckPending?{badLuckPending:c.badLuckPending}:{}),
-      ...(c.odorTrance?{odorTrance:c.odorTrance,odorTranceToken:c.odorTranceToken}:{}),
+      ...(c.odorTrance?{odorTrance:c.odorTrance,odorTranceToken:c.odorTranceToken,...(c.odorSurprise===false?{odorSurprise:false}:{})}:{}),
+      ...(c.mission?{mission:{...c.mission,whisper:[...whisper]}}:{}),
+      ...(c.missionReminder?{missionReminder:c.missionReminder}:{}),
       ...(c.tension?{tension:{...c.tension,whisper:[...whisper]}}:{}),
       ...(c.tensionFatigue?{tensionFatigue:c.tensionFatigue}:{}),
       ...(c.useActionLabel?{useActionLabel:c.useActionLabel}:{}),
@@ -1028,8 +1182,9 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
       ...(c.spectralExposure?{spectralExposure:c.spectralExposure}:{}),
       ...(c.spiritMood?{spiritMood:c.spiritMood}:{}),
       ...(c.spellWard?{spellWard:c.spellWard}:{}),
-      ...(c.potionPhysicalPain?{potionPhysicalPain:true}:{}),
+      ...(c.potionPhysicalPain?{potionPhysicalPain:c.potionPhysicalPain}:{}),
       ...(c.braveryWard?{braveryWard:c.braveryWard}:{}),
+      ...(c.releaseLeash?{releaseLeash:true}:{}),
       ...(c.ghostDragonAura?{ghostDragonAura:c.ghostDragonAura}:{}),
       ...(c.ghostDragonPhase?{ghostDragonPhase:c.ghostDragonPhase}:{}),
       ...(c.spellVessel?{spellVessel:c.spellVessel}:{}),
@@ -1042,12 +1197,18 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
       ...(c.puppetAnimation?{puppetAnimation:c.puppetAnimation}:{}),
       ...(c.puppetSenses?{puppetSenses:c.puppetSenses}:{}),
       ...(c.guideTrance?{guideTrance:c.guideTrance}:{}),
+      ...(c.airControl&&context.source?{airControl:{...c.airControl,sourceId:context.source.id,sceneId:context.source.parent.id}}:{}),
+      ...(c.solar?{solar:{...c.solar,start:now,last:-1}}:{}),
+      ...(c.climateFx?{climateFx:c.climateFx}:{}),
+      ...(c.venomAura?{venomAura:{...c.venomAura,force:c.fa,level:c.reviewedLevel}}:{}),
+      ...(c.sanctify?{sanctify:c.sanctify}:{}),
       ...(c.campfireState?{campfireState:c.campfireState}:{}),
       ...(c.arcaneLureState?{arcaneLureState:c.arcaneLureState}:{}),
       ...(c.bodySoul?{bodySoul:c.bodySoul}:{}),
       ...(c.capturedCivilizedSoul?{capturedCivilizedSoul:c.capturedCivilizedSoul}:{}),
       ...(c.temporalTransposition?{temporalTransposition:c.temporalTransposition}:{}),
       ...(c.traditionTattooState?{traditionTattoo:c.traditionTattooState}:{}),
+      ...(c.natureClean?{natureClean:c.natureClean}:{}),
       ...(c.purityWard?{purityWard:c.purityWard}:{}),
       ...(c.disease?{disease:c.disease}:{}),
       ...(c.climateProtection?{climateProtection:c.climateProtection}:{}),
@@ -1059,6 +1220,7 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
       ...(c.posture?{imposingPosture:{...c.posture,source:item.actor.uuid}}:{}),
       ...(c.phaseOutState?{phaseOutState:c.phaseOutState}:{}),
       ...(c.immaterialForm?{immaterialForm:c.immaterialForm}:{}),
+      ...(c.movementHarm?{movementHarm:c.movementHarm}:{}),
       ...(c.frighteningGaze?{frighteningGaze:{...c.frighteningGaze,caster:item.actor.uuid,scene:context.source.parent.id,source:context.source.id,victim:token.id}}:{}),
       ...(c.attackAugment?{attackAugment:c.attackAugment}:{}),
       ...(c.attackAugment?.roundOnly&&game.combat?.started?{attackAugmentRound:{id:game.combat.id,round:game.combat.round}}:{}),
@@ -1069,17 +1231,23 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
       ...(Number.isInteger(c.reviewedLevel)?{effectLevel:c.reviewedLevel,originalUnit:c.unit??null,castWorldTime:game.time.worldTime}:{}),
       ...(Number.isInteger(context.castKarma)?{castKarma:context.castKarma}:{}),
       ...(c.affliction?{affliction:{...c.affliction,...poisonDustSchedule(c.affliction,now,whisper),nextAt:c.affliction.interval?now+c.affliction.interval:null}}:{}),
+      ...(c.affliction?.pulses?{startedAt:now,sourceActor:item.actor?.uuid}:{}),
+      ...(c.injury?{injury:c.injury}:{}),
+      ...(c.shadowHop==='cast'?{shadowHop:{level:c.reviewedLevel,distance:c.moveCasterDistance}}:{}),
+      ...(c.wingFx&&token?{wingFx:{...c.wingFx,source:(token.document??token).uuid}}:{}),
       ...(c.flightSpeed!==undefined?{flightSpeed:c.flightSpeed}:{}),
       ...(c.blocksSpells?{blocksSpells:true}:{}),
       ...(c.roarPhase?{roarPhase:c.roarPhase}:{}),
       ...(c.globalMovementBlock?{blocksMovement:{all:true}}:c.blocksMovement&&token?{blocksMovement:{tokenUuid:token.document.uuid}}:{}),
+      ...(c.illusionPrison?{illusionPrison:c.illusionPrison}:{}),
       ...(c.blocksTraining?{blocksTraining:true}:{}),
+      ...(typeof c.blocksSkills==='boolean'?{blocksSkills:c.blocksSkills}:{}),
       ...(c.blocksPhysicalSkills?{blocksPhysicalSkills:true}:{}),
       ...(c.onlyInstantSpells?{onlyInstantSpells:true}:{}),
       ...(c.blocksNonphysicalSkills?{blocksNonphysicalSkills:true}:{}),
       ...(c.memoryEffect?{memoryEffect:true}:{}),
       ...(Number.isFinite(c.crystalDeadline)?{crystalDeadline:c.crystalDeadline,crystalWhisper:c.crystalWhisper}:{}),
-      ...(c.perception&&token?{perception:{...c.perception,tokenId:token.id,started:now}}:{}),
+      ...(c.perception&&token?{perception:{...c.perception,...(c.perception.kind==='eyes'?{force:c.fa}:{}),tokenId:token.id,started:now}}:{}),
       ...(c.metalKey?{metalKey:c.metalKey}:{}),
       ...(c.metalDefenseItem?{metalDefenseItem:c.metalDefenseItem}:{}),
       ...(c.elementalReceptacle?{elementalReceptacle:c.elementalReceptacle}:{}),
@@ -1117,8 +1285,17 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
       ...(context.dream?{dream:context.dream}:{}),
       ...(context.legend?{legend:context.legend}:{}),
       ...(context.battleVision?{battleVision:context.battleVision}:{}),
+      ...(context.domeFx?{domeFx:context.domeFx}:{}),
+      ...(context.magnetFx?{magnetFx:context.magnetFx}:{}),
       ...(context.scenePoint?{scenePoint:context.scenePoint}:{}),
-      ...(c.illusion?{illusion:{...c.illusion,sourceTokenId:token.id}}:{}),
+      ...(context.materialAction?{materialAction:context.materialAction}:{}),
+      ...(context.vineOrder?{vineOrder:context.vineOrder}:{}),
+      ...(context.powerCenter?{powerCenter:context.powerCenter}:{}),
+      ...(context.surfaceAura?{surfaceAura:context.surfaceAura}:{}),
+      ...(c.emotionalAura?{emotionalAura:{...c.emotionalAura,radius:c.distance}}:{}),
+      ...(c.illusion?{illusion:{...c.illusion,sourceTokenId:token.id,...(c.illusion.puppet?{
+        lastMove:now,spent:0,allowance:Math.max(0,Math.floor((Number(actor.system.eh?.value)||0)*c.illusion.puppet.dodge/100))
+      }:{})}}:{}),
       ...(context.naturalTrap?{naturalTrap:context.naturalTrap}:{}),
       ...(context.terrainZone?{terrainZone:context.terrainZone}:{}),
       ...(c.spellWall?{spellWall:c.spellWall}:{}),
@@ -1127,10 +1304,12 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
       ...(c.demonicRage?{demonicRage:c.demonicRage}:{}),
       ...(c.shadowSubject?{shadowSubject:c.shadowSubject}:{}),
       ...(c.prisonFatigue?{prisonFatigue:true}:{}),
-      ...(c.mysticDuet?{mysticDuet:c.mysticDuet}:{}),
+      ...(c.bardDuet?{bardDuet:c.bardDuet}:{}),
+      ...(c.mysticDuet?{mysticDuet:c.mysticDuet}:{}),...(c.mutualPool?{mutualPool:c.mutualPool}:{}),...(c.lifeBond?{lifeBond:c.lifeBond}:{}),...(c.couragePack?{couragePack:c.couragePack}:{}),
       ...(c.griefBattle?{griefBattle:c.griefBattle}:{}),
       ...(c.griefMourning?{griefMourning:c.griefMourning}:{}),
       ...(c.lycanthropyStamp?{lycanthropy:c.lycanthropyStamp}:{}),
+      ...(c.therian?{therian:c.therian}:{}),
       ...(c.deathSonnet?{deathSonnet:c.deathSonnet}:{}),
       ...(c.deathSonnetSense?{deathSonnetSense:c.deathSonnetSense}:{}),
       ...(c.ancestralTotem?{ancestralTotem:c.ancestralTotem}:{}),
@@ -1143,6 +1322,7 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
       ...(c.witchMalady?{witchMalady:c.witchMalady}:{}),
       ...(c.weedsSense?{weedsSense:c.weedsSense}:{}),
       ...(c.naturalFusionState?{naturalFusion:c.naturalFusionState}:{}),
+      ...(c.fusionFA?{fusionFA:c.fusionFA}:{}),
       ...(c.animalMimicState?{animalMimic:c.animalMimicState}:{}),
       ...(c.counterTotem?{counterTotem:c.counterTotem}:{}),
       ...(c.primordialSpheres?{primordialSpheres:c.primordialSpheres}:{}),
@@ -1155,8 +1335,19 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
       ...(c.reciprocityOrigin?{reciprocityOrigin:c.reciprocityOrigin}:{}),
       ...(c.reciprocityTarget?{reciprocityTarget:c.reciprocityTarget,reciprocitySource:c.reciprocitySource}:{}),
       ...(c.venomRank?{venomRank:c.venomRank}:{}),
-      ...(c.wardRadius?{wardRadius:c.wardRadius}:{}),
-      ...(c.antiRadius||c.antiSubject?{antimagic:{radius:c.antiRadius??0,level:c.reviewedLevel}}:{}),
+      ...(c.gloryDamage?{gloryDamage:c.gloryDamage}:{}),
+      ...(c.damageCover?{damageCover:{...c.damageCover,cast:requestId,left:c.damageCover.coverPool,scene:context.source.parent.id,
+        owner:item.actor.uuid,source:context.source.id,target:token.id}}:{}),
+      ...(c.unbroken?{unbroken:c.unbroken}:{}),
+      ...(c.ironBones?{ironBones:c.ironBones}:{}),
+      ...(c.venomWard?{venomWard:c.venomWard}:{}),
+      ...(c.wardRadius?{wardRadius:c.wardRadius,...(c.wardOptions?{wardOptions:c.wardOptions}:{})}:{}),
+      ...(c.returnAnchor&&token?.document?{returnAnchor:{...c.returnAnchor,token:token.document.uuid,x:token.document.x,y:token.document.y,elevation:token.document.elevation}}:{}),
+      ...(c.blessedId?{blessedId:c.blessedId}:{}),
+      ...(c.divineAura?{divineAura:c.divineAura}:{}),
+      ...(c.manaField?{manaField:c.manaField}:{}),
+      ...(c.manaMember?{manaMember:c.manaMember}:{}),
+      ...(c.antiRadius||c.antiSubject?{antimagic:{radius:c.antiRadius??0,level:c.antiLevel??c.reviewedLevel,allowBreak:c.antiBreak!==false}}:{}),
       ...(c.pointConflictRange?{pointConflictRange:c.pointConflictRange}:{}),
       ...(c.useRechargeSeconds?{useRechargeSeconds:c.useRechargeSeconds}:{}),
       ...(c.recordGroup?{recordGroup:c.recordGroup,recordOwner:item.actor.uuid}:{}),
@@ -1168,14 +1359,19 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
       ...(c.arcaneTattoo?{arcaneTattoo:c.arcaneTattoo}:{}),
       ...(c.amulet?{amulet:c.amulet}:{}),
       ...(c.domeState?{dome:c.domeState}:{}),
+      ...(c.spellBoost?{spellBoost:c.spellBoost}:{}),
+      ...(c.winterFx?{winterFx:c.winterFx}:{}),
       ...(c.weatherOrigin?{weatherOrigin:c.weatherOrigin}:{}),
       ...(c.darkFieldOrigin?{darkFieldOrigin:c.darkFieldOrigin}:{}),
-      ...(c.nightmares?{nightmares:true}:{}),
+      ...(c.nightmares?{nightmares:true,denyEH:c.denyEH,denyKarma:c.denyKarma}:{}),
       ...(c.perceptionModifier?{perceptionModifier:c.perceptionModifier}:{}),
       ...(c.wakeByDamage?{wakeByDamage:true}:{}),
-      ...(c.song&&c.duration>20?{song:{id:requestId,sourceId:context.source.id,sceneId:context.source.parent.id,targetId:token.id,minimumEnd:now+300}}:{}),
+      ...(c.hibernation?{hibernation:c.hibernation}:{}),
+      ...(c.song&&c.duration>(c.amountMin??20)?{song:{id:requestId,sourceId:context.source.id,sceneId:context.source.parent.id,targetId:token.id,minimumEnd:now+15*(c.amountMin??20),range:c.range??20,limitRange:c.limitRange!==false}}:{}),
       ...(c.songChannel?{songChannel:c.songChannel}:{}),
-      ...(c.sphere?{karmaSphere:{balance:c.amount,decay:c.sphere.decay,started:now}}:{}),
+      ...(c.sphere?{karmaSphere:{balance:c.amount,decay:c.sphere.decay,started:now,
+        ...(c.sphere.editable?{editable:true,loss:c.sphere.loss,reach:c.sphere.reach,
+          x:token.document.x,y:token.document.y,sceneId:token.document.parent.id}:{})}}:{}),
       ...(c.tetherRange?{tether:{range:c.tetherRange,sceneId:context.source.parent.id,sourceId:context.source.id,targetId:token.id,keepAcrossScenes:c.tetherKeepAcrossScenes,sourceActor:context.source.actor?.uuid,targetActor:actor.uuid}}:{}),
       ...(c.controlKind?{controlKind:c.controlKind,controller:item.actor.uuid}:{}),
       ...(c.necrocontrol?{necrocontrol:true}:{}),
@@ -1196,16 +1392,23 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
       ...(c.boundHonorRelic?{honorBond:c.boundHonorRelic}:{}),
       ...(c.combatLimitRounds?{combatLimitRounds:c.combatLimitRounds,combatSpellLimit:fight}:{}),
       ...(c.usesExhaustedLabel?{usesExhaustedLabel:c.usesExhaustedLabel}:{}),
+      ...(c.creationHold?{creationHold:c.creationHold}:{}),
+      ...(c.localBond?{localBond:{...c.localBond,token:token?.document?.uuid}}:{}),
+      ...(c.hauntedBy?{hauntedBy:c.hauntedBy}:{}),
       ...(c.useKey?{useKey:c.useKey}:{}),
       ...(c.meal?{meal:c.meal}:{}),
+      ...(c.extraReserves?{extraReserves:Object.fromEntries(Object.entries(c.extraReserves).map(([key,max])=>[key,{max,remaining:max}]))}:{}),
       ...(c.protectionPool?{protectionPool:{...c.protectionPool,remaining:c.protectionPool.max}}:{}),
-      ...(c.incomingAttackPenalty?{incomingAttackPenalty:c.incomingAttackPenalty}:{}),
-      ...(c.opposedSkill?{opposedSkill:{...c.opposedSkill,sourceActor:item.actor.uuid}}:{}),
+      ...(c.secondStrike?.enabled?{secondStrike:c.secondStrike}:{}),
+      ...(c.clawAttack?{clawAttack:c.clawAttack}:{}),
+      ...(c.incomingAttackPenalty!=null?{incomingAttackPenalty:c.incomingAttackPenalty}:{}),
+      ...(c.opposedSkill?{opposedSkill:{...c.opposedSkill,sourceActor:c.confidenceActor??item.actor.uuid}}:{}),
+      ...(c.primeRoll?{primeRoll:c.primeRoll,force:c.fa??c.reviewedLevel}:{}),
       ...(c.skillDifficulty?{skillDifficulty:c.skillDifficulty}:{}),
       ...(c.attributeRecovery?{attributeRecovery:c.attributeRecovery}:{}),
       ...(c.ritualRequest?{ritualRequest:c.ritualRequest}:{}),
       ...(c.catalogueAfter?{catalogueAfter:c.catalogueAfter}:{}),
-      bonuses:bonusEntries(c),
+      ...(c.karmaStep!=null?{karmaStep:c.karmaStep}:{}),bonuses:bonusEntries(c),
       ...(c.distortion?{distortion:c.distortion}:{}),
       ...(c.iceExecution?{iceExecution:true}:{}),
       ...(c.creatureState?{creatureState:creatureStateData(c.creatureState,now)}:{}),
@@ -1214,12 +1417,22 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
       ...(c.karmaSeedBed?{karmaSeedBed:c.karmaSeedBed}:{}),
       ...(c.karmaInterference?{karmaInterference:karmaInterference(c.karmaInterference,{source:context.source,castId:requestId})}:{}),
       ...(c.craftwork?{craftwork:c.craftwork}:{}),
+      ...(c.sightFx?.truthTest?{truthForce:c.sightFx.truthTest.force||c.fa}:{}),
+      ...(c.sightFx?{sightFx:c.sightFx.veil?{...c.sightFx,veilTarget:token.id}:c.sightFx,...(c.sightFx.contactRM?{contactForce:c.sightFx.gemFA||c.fa}:{})}:{}),
+      ...(c.amplifier?{amplifier:c.amplifier}:{}),
+      ...(c.soundCreation?{soundCreation:c.soundCreation}:{}),
+      ...(c.benchFx?{benchFx:c.benchFx}:{}),
       ...(c.socialGlow?{socialGlow:c.socialGlow}:{}),
       ...(c.socialGlowLink?{socialGlowLink:c.socialGlowLink}:{}),
       ...(c.misshapenWeapon?{misshapenWeapon:c.misshapenWeapon}:{}),
       ...(c.weaponEnchantment?{weaponEnchantment:c.weaponEnchantment}:{}),
       ...(c.bloodCurseHit?{bloodCurseHit:c.bloodCurseHit}:{}),
       ...(c.darkMagicAttack?{darkMagicAttack:c.darkMagicAttack}:{}),
+      ...(c.paint?{paint:c.paint}:{}),
+      ...(c.negation?{negation:c.negation}:{}),
+      ...(c.antiMark?{antiMark:c.antiMark}:{}),
+      ...(c.pawn?{pawn:c.pawn}:{}),...(c.offering?{offering:c.offering}:{}),...(c.conversionField?{conversionField:c.conversionField}:{}),
+      ...(c.spellModifier?{spellModifier:c.spellModifier}:{}),
       ...(c.killFrenzy?{killFrenzy:c.killFrenzy}:{}),
       ...(c.killFrenzyGrant?{killFrenzyGrant:c.killFrenzyGrant}:{}),
       ...(c.necropotency?{necropotency:c.necropotency}:{}),
@@ -1227,6 +1440,9 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
       temporaryEF:c.temporaryEF>0?{amount:c.temporaryEF,grantId:requestId,...(c.strictTemporaryEF?{strict:true}:{}),...(c.recoverableEF?{recoverable:true}:{})}:null,
       endedByRM:false,visualId:null,recurringRM:null,invisible:c.invisible===true,adjustments:{combat:adjustmentFor(c,'combat'),skill:adjustmentFor(c,'skill')},transformationId:c.transform?transformationState(token.document)?.id:null,
       ...schedule}}}};
+  if(c.paint?.critical)data.changes.push({key:'system.v_base',mode:4,value:'1',priority:31});
+  if(c.paint?.steel&&['L','M','P'].includes(c.paint.armor))for(const kind of ['d_passiva','d_ativa'])
+    data.changes.push({key:'system.'+kind+'.categoria',mode:5,value:c.paint.armor,priority:31});
   if(['L','M','P'].includes(c.defenseCategory))for(const kind of ['d_passiva','d_ativa'])
     data.changes.push({key:'system.'+kind+'.categoria',mode:5,value:c.defenseCategory,priority:31});
   if(c.naturalArmorDefense){
@@ -1244,14 +1460,19 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
     }
     data.changes.push({key:'system.peso',mode:2,value:String(c.prisonShell.weight),priority:20});
   }
+  if(c.shrunk?.cap)data.changes.push({key:'system.'+c.shrunk.key+'.max',mode:2,value:String(-c.shrunk.cap),priority:20});
   if(c.sizePotion?.shrinkEF)data.changes.push({
     key:'system.ef'+(actor.type==='NPC'?'_npc':'')+'.max',mode:2,value:String(-c.sizePotion.shrinkEF),priority:20
   });
+  if(c.wolfSpeed)data.changes.push({key:actor.type==='NPC'?'system.v_base':'system.vb',mode:2,value:String(c.wolfSpeed),priority:20});
+  if(c.activeDefense)data.changes.push({key:'system.d_ativa.valor',mode:2,value:String(c.activeDefense),priority:20});
   if(c.defenseAdjustment)for(const key of ['system.d_ativa.valor','system.d_passiva.valor'])
     data.changes.push({key,mode:2,value:String(c.defenseAdjustment),priority:20});
-  if(c.vbOverride)for(const key of ['system.vb','system.v_base'])
+  if(c.giftSpeed>1)data.changes.push({key:actor.type==='NPC'?'system.v_base':'system.vb',mode:1,value:String(c.giftSpeed),priority:10});
+  if(c.stealthSpeed>1)data.changes.push({key:actor.type==='NPC'?'system.v_base':'system.vb',mode:1,value:String(c.stealthSpeed),priority:10});
+  if(c.vbOverride!=null)for(const key of ['system.vb','system.v_base'])
     data.changes.push({key,mode:5,value:String(c.vbOverride),priority:30});
-  if(context.bloodFury)data.changes.push({key:'system.vb',mode:2,value:'4',priority:20});
+  if(context.bloodFury)data.changes.push({key:'system.vb',mode:2,value:String(context.bloodFury.vb??4),priority:20});
   if(c.distortion)data.changes.push(...distortionAttributeChanges(c));
   for(const {attribute,points} of c.bloodRitualStats??[])data.changes.push({key:'system.atributos.'+attribute,mode:2,value:String(points),priority:20});
   if(c.spiritPassive){
@@ -1261,10 +1482,16 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
   for(const [attribute,value] of Object.entries(c.spiritAttributes??{}))data.changes.push({key:'system.atributos.'+attribute,mode:5,value:String(value),priority:60});
   if(c.intPenalty)data.changes.push({key:'system.atributos.INT',mode:2,value:String(c.intPenalty),priority:20});
   if(c.initiativeModifier)data.changes.push({key:'system.iniciativa',type:'add',mode:2,value:String(c.initiativeModifier),priority:20});
+  if(c.lifeBond)for(const [i,key] of ['system.rm','system.rf'].entries()){
+    if(c.lifeBond.bonus[i])data.changes.push({key,mode:2,value:String(c.lifeBond.bonus[i]),priority:20});
+  }
+  if(context.rockFx?.car!=null)data.changes.push({key:'system.atributos.CAR',mode:5,value:String(context.rockFx.car),priority:60});
+  if(context.rockFx?.rm)data.changes.push({key:'system.rm',mode:2,value:String(context.rockFx.rm),priority:20});
+  if(c.manaRM)data.changes.push({key:'system.rm',mode:2,value:String(c.manaRM),priority:20});
   if(c.resistanceModifier)for(const key of ['system.rm','system.rf'])
     data.changes.push({key,type:'add',mode:2,value:String(c.resistanceModifier),priority:20});
   if(context.battleVision)data.changes.push({
-    key:'system.iniciativa',type:'add',value:String(context.battleVision.initiative),priority:20
+    key:'system.iniciativa',mode:2,value:String(context.battleVision.initiative),priority:20
   });
   if(c.shieldRadius){
     data.flags[MODULE_ID].spellTimer.mysticDome={tokenUuid:token.document.uuid,radius:c.shieldRadius,enabled:item.getFlag(MODULE_ID,'interceptArea')!==false};
@@ -1275,6 +1502,10 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
     }
   }
   if(context.endsAt)data.flags[MODULE_ID].spellTimer.endsAt=context.endsAt;
+  if(c.localBond?.kind==='task'){
+    const statue=actor.effects.find(e=>!e.disabled&&e.getFlag(MODULE_ID,'spellTimer')?.useKey==='libertacao-estatua');
+    if(statue)await statue.update({disabled:true,['flags.'+MODULE_ID+'.spellTimer.expired']:true});
+  }
   const existing=actor.effects.find(e=>{const timer=e.getFlag(MODULE_ID,'spellTimer');return c.useKey?timer?.useKey===c.useKey:timer?.source===item.uuid&&timer.markerKey===c.markerKey;});
   if(existing&&c.highestTierOnly&&!existing.disabled){
     const current=existing.getFlag(MODULE_ID,"spellTimer");
@@ -1285,6 +1516,13 @@ export async function applyMarker(actor,item,c,token,requestId,whisper,context={
     data.flags={...existing.flags,[MODULE_ID]:{...existing.flags?.[MODULE_ID],...data.flags[MODULE_ID]}};
     await existing.update(data,{recursive:false});
   }else await actor.createEmbeddedDocuments('ActiveEffect',[data]);
+  if(c.immaterialForm?.fluid&&!c.armamentState){
+    const prior=actor.effects.filter(e=>!e.disabled&&e.getFlag(MODULE_ID,'spellTimer')?.immaterialForm?.fluid&&
+      (e.getFlag(MODULE_ID,'spellTimer').source!==item.uuid||e.getFlag(MODULE_ID,'spellTimer').markerKey!==c.markerKey));
+    if(prior.length)await actor.deleteEmbeddedDocuments('ActiveEffect',prior.map(e=>e.id));
+    await pruneConjuredWeapons(actor);
+  }
+  if(c.natureClean)await expelNatural(actor,c.natureClean.clear);
   if(!context.indicatorOnly)await syncTemporaryEH(actor);
   return true;
 }
@@ -1313,15 +1551,41 @@ async function consumeAmmoOnce(item) {
   }else await item.update({'system.municao':Math.max(0,Number(item.system.municao)-spent)});
 }
 
-export async function expireMarkers() {
+async function finishMission(actor,effect,state,now){
+  if(state.missionReminder){
+    await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),whisper:state.missionReminder.whisper,
+      content:'<p>Obstinação · O prazo após a falha terminou. A mesa decide o desfecho.</p>'});
+    return;
+  }
+  const {test,force,hours,whisper}=state.mission;
+  if(!test)return;
+  const save=await actor._rollResistencia(force,'Magía',{whisper});
+  if(typeof save?.success!=='boolean')throw Error('RM final sem resultado.');
+  if(save.success)return;
+  const until=state.endsAt+hours*3600;
+  const remind=hours>0&&until>now;
+  if(remind)await applyMarker(actor,{name:'Obstinação',uuid:state.source,img:effect.img},{
+    reviewedLevel:state.reviewedTier??state.effectLevel,markerKey:'missao-falha',
+    effectName:'Obstinação · prazo após falha',effectNote:'A mesa decide as consequências da missão.',
+    missionReminder:{whisper}},null,effect.id,whisper,{clock:state.clock,endsAt:until});
+  await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),whisper,content:'<p>Obstinação · Falha na RM ao fim da missão. '+
+    (remind?'Prazo de '+hours+' h registrado na ficha. ':'')+'A mesa decide as consequências.</p>'});
+}
+
+export async function expireMarkers(onlyActor=null) {
   if(primaryGM()?.id!==game.user.id)return;
   const tagmarTime=calendarNow(game);
-  const actors=new Map(game.actors.map(a=>[a.uuid,a]));
-  for(const scene of game.scenes)for(const token of scene.tokens)if(!token.actorLink&&token.actor)actors.set(token.actor.uuid,token.actor);
+  const actors=onlyActor?new Map([[onlyActor.uuid,onlyActor]]):new Map(game.actors.map(a=>[a.uuid,a]));
+  if(!onlyActor)for(const scene of game.scenes)for(const token of scene.tokens)if(!token.actorLink&&token.actor)actors.set(token.actor.uuid,token.actor);
   for(const actor of actors.values()){
     if(tattooTimeStops(actor))continue;
+    if(actor.effects.some(e=>e.getFlag(MODULE_ID,'spellTimer')?.poisonPause))await resumePoisons(actor);
     for(const effect of actor.effects){
       const state=effect.getFlag(MODULE_ID,"spellTimer");
+      if(state?.karmaSphere?.editable&&!effect.disabled&&Number.isFinite(state.clock==='world'?game.time.worldTime:tagmarTime)&&!sphereBalance(state)){
+        await effect.delete();continue;
+      }
+      if(state?.solar&&!effect.disabled)try{await solarPulse(effect)}catch(error){console.error('Tagmar FX | Irradiação solar',error)}
       if(state?.physicalRounds&&!effect.disabled)try{await resolvePhysicalRounds(actor,effect,applyMarker);}
       catch(error){console.error('Tagmar FX | RF por rodada',error);ui.notifications.warn('Confira a RF de '+actor.name+': '+error.message);}
       if(Number.isFinite(state?.recurringRM?.timedStart))try {
@@ -1329,6 +1593,8 @@ export async function expireMarkers() {
       }catch(error){console.error("Tagmar FX | RM por rodada",error);ui.notifications.warn("Confira a RM de "+actor.name+": "+error.message);}
       if(Number.isFinite(state?.crystalDeadline))await checkCrystalDeadline(actor,effect,state,state.clock==="world"?game.time.worldTime:tagmarTime);
       if(state?.iceExecution)await resolveIceExecution(actor,effect,state,state.clock==='world'?game.time.worldTime:tagmarTime);
+      if(state?.natureDelay&&await releaseNatural(effect))continue;
+      if(state?.poisonPause)continue;
       if(state?.creatureState)await advanceCreatureState(actor,effect,state,state.clock==='world'?game.time.worldTime:tagmarTime,applyMarker);
       if(state?.badLuckPending)await advanceBadLuck(effect,state,applyMarker);
       if(state?.morph)await advanceMorph(effect,state,state.clock==='world'?game.time.worldTime:tagmarTime);
@@ -1337,6 +1603,7 @@ export async function expireMarkers() {
       if(state?.balsamRest)await finishBalsam(actor,effect,state,state.clock==='world'?game.time.worldTime:tagmarTime);
       if(state?.hunterPain)await advanceHunterPain(actor,effect,state,state.clock==='world'?game.time.worldTime:tagmarTime);
       if(state?.affliction)await advanceAffliction(actor,effect,state,state.clock==="world"?game.time.worldTime:tagmarTime,applyMarker);
+      if(state?.injury)await finishRegeneration(actor,effect,state,state.clock==='world'?game.time.worldTime:tagmarTime);
     }
     const expired=actor.effects.filter(e=>{const f=e.getFlag(MODULE_ID,'spellTimer');const now=f?.clock==='world'?game.time.worldTime:tagmarTime;return f&&!f.expired&&Number.isFinite(f.endsAt)&&Number.isFinite(now)&&now>=f.endsAt;});
     for(const effect of expired){
@@ -1357,17 +1624,27 @@ export async function expireMarkers() {
         if(item&&until>now){
           await applyMarker(actor,item,state.catalogueAfter,null,null,[],{clock:state.clock,endsAt:until,indicatorOnly:true});
           if(state.catalogueAfter.nativeVisual)Hooks.callAll('tagmar_ritualVisual',item,state.catalogueAfter.nativeVisual);
+          // Com a mesma chave, applyMarker já renovou este efeito para a segunda etapa.
+          if(!effect.getFlag(MODULE_ID,'spellTimer')?.catalogueAfter)continue;
         }
         await effect.delete();continue;
       }
+      if(state.hibernation)await finishHibernation(actor,effect,state);
+      if(state.sightFx?.vigil&&!effect.disabled)await finishVigil(effect);
       if(!effect.disabled&&state.attributeRecovery)await startAttributeRecovery(effect,state,state.endsAt);
       if(!effect.disabled&&state.magmaWeapon)await reduceWeaponToAsh(actor,effect,state);
       if(!effect.disabled&&!effect.isSuppressed&&state.sizePotionPending)await finishSizePotion(actor,effect,state,applyMarker);
+      if(state.shrunk)await releaseShrink(effect);
       if(state.sizePotion)await clearSizePotion(effect,state);
       if(!effect.disabled&&!effect.isSuppressed&&state.projectionWake)await finishPotionProjection(actor,effect,state,applyMarker);
       if(!effect.disabled&&!effect.isSuppressed&&state.tension)try{await finishTension(actor,effect,state,applyMarker);}
       catch(error){console.error('Tagmar FX | Tensão',error);ui.notifications.warn(error.message);}
+      const endTask=state.localBond?.statue&&!effect.disabled&&!effect.isSuppressed;
+      const missionEnd=(state.mission||state.missionReminder)&&!effect.disabled&&!effect.isSuppressed;
       await effect.update({disabled:true,...invisibilityChange(effect,false),[`flags.${MODULE_ID}.spellTimer.expired`]:true});
+      if(endTask)await endGuardian(actor,state,applyMarker);
+      if(missionEnd)try{await finishMission(actor,effect,state,state.clock==='world'?game.time.worldTime:tagmarTime);}
+      catch(error){console.error('Tagmar FX | Obstinação',error);ui.notifications.warn('Confira a RM final de Obstinação na ficha de '+actor.name+'.');}
     }
     if(expired.length)await syncTemporaryEH(actor);
     await pruneConjuredWeapons(actor);
@@ -1380,9 +1657,21 @@ function checkPlacedAreaRange(config,token,origin,scene) {
   if(!config.fireballLevel&&config.targetMode!=='placed-area')return;
   const scale=scene.grid.size/scene.grid.distance;
   if(!center||!Number.isFinite(scale)||scale<=0)throw Error('Confira a escala da cena para posicionar a área.');
-  const meters=config.range===1.5?edgeDistance(scene,token.document,origin,{point:true}):Math.hypot(center.x-origin.x,center.y-origin.y)/scale;
+  const meters=config.range===1.5||config.areaRangeOnly&&config.range===1?edgeDistance(scene,token.document,origin,{point:true}):Math.hypot(center.x-origin.x,center.y-origin.y)/scale;
   if(meters>config.range+0.001/scale)
     throw Error('O centro da área deve estar a até '+config.range+' metros do evocador.');
+}
+
+async function chooseFlashViewers(tokens,rounds){
+  if(!rounds||!tokens.length)return new Set();
+  const choices=tokens.map(t=>'<label><input type="checkbox" name="viewer" value="'+esc(t.id)+'"> '+esc(t.name)+'</label>').join('');
+  const ids=await foundry.applications.api.DialogV2.wait({
+    window:{title:'Energia Primordial · Clarão'},rejectClose:false,
+    content:'<fieldset data-primordial-viewers><legend>Quem olhava para o evocador?</legend><p>Quem falhar na RM ficará cego por '+rounds+' rodada(s).</p>'+choices+'</fieldset>',
+    buttons:[{action:'confirm',label:'Confirmar',default:true,callback:(_event,button)=>[...button.form.querySelectorAll('[name="viewer"]:checked')].map(el=>el.value)},
+      {action:'skip',label:'Ninguém',callback:()=>[]}]
+  });
+  return new Set(ids||[]);
 }
 
 function validateBeamTargets(config,beamTargets,targetIds) {
@@ -1398,19 +1687,26 @@ function healingCooldownRemaining(actor,key,calendar,worldTime){
   return (hasCalendar?recorded.calendar-calendar:recorded.world-worldTime);
 }
 
-function fireballAnimation(item,animation) {
+function fireballAnimation(item,animation,shape) {
   if(item.getFlag(MODULE_ID,'jb2aFx')?.enabled===false)return animation;
-  return {...animation,enabled:true,file:'jb2a.fireball.explosion.orange',mode:'area',timeMode:'animation'};
+  return {...animation,enabled:true,file:'jb2a.fireball.explosion.orange',mode:shape==='targets'?'targets':'area',timeMode:'animation'};
 }
 
 const ritualStartTimes=new Map();
 async function completeCastRequest(message,resuming=false){
+      const mayUseOffering=message.getFlag(MODULE_ID,'castRequest')?.status===(resuming?'preparing':'pending');
       await resolveRequest(message,resuming);
       if(message.getFlag(MODULE_ID,'castRequest')?.status==='preparing')return;
       await completeNaturalPair(message);
       if(message.getFlag(MODULE_ID,'castRequest')?.status==='done'){
         const itemUuid=message.getFlag(MODULE_ID,'castRequest').itemUuid;
-        if(itemUuid)await finishIntensification(message,await fromUuid(itemUuid));
+        if(itemUuid){
+          const used=await fromUuid(itemUuid);
+          try{await informCenters(message,used)}catch(err){console.warn('Tagmar FX | Centro de Poder',err)}
+          if(mayUseOffering)await consumeOffering(message,used);
+          await consumeSpellModifiers(message,used);
+          await finishIntensification(message,used);
+        }
       }
       if(message.getFlag(MODULE_ID,'castRequest')?.status==='done'||!game.messages.has(message.id))await endNymphInvisibility(message);
       await consumeAscendedPower(message);
@@ -1425,12 +1721,21 @@ export async function resolveRequest(message,resuming=false) {
   const request=message.getFlag(MODULE_ID,'castRequest');if(request?.status!==(resuming?'preparing':'pending'))return;
   const sender=game.users.get(message.author?.id??message.user?.id);
   let item=await fromUuid(request.itemUuid);
+  if(request.kind==='lab-mission'||request.kind==='lab-death'){
+    return localBondAction({item,sender,request,message,applyMarker});
+  }
+  if(request.kind==='climate-use')return climateUse({item,sender,message,request});
+  if(request.kind==='sacred-apply')return useSacred({item,request,sender,message,applyMarker});
   if(request.kind==='campfire-figure-action'){
     await campfireAction({item,sender,request,message});
     return;
   }
   if(request.kind==='campfire-plain-powder'){
     await usePlainCampfirePowder({item,sender,request,message});
+    return;
+  }
+  if(request.kind==='image-action'){
+    await resolveProjection({item,sender,request,message,applyMarker});
     return;
   }
   if(request.kind==='witnessed-transposition'){
@@ -1451,6 +1756,14 @@ export async function resolveRequest(message,resuming=false) {
   }
   if(request.kind==='lycanthropy-stress'){
     await lycanthropyStress(item,sender,request,message);
+    return;
+  }
+  if(request.kind==='field-choice'){
+    await manageBlessedField({item,sender,request,message,applyMarker});
+    return;
+  }
+  if(request.kind==='mana-dome-action'){
+    await manageManaDome({item,sender,request,message,applyMarker});
     return;
   }
   if(request.kind==='totem-ancestral-control'){
@@ -1512,7 +1825,7 @@ export async function resolveRequest(message,resuming=false) {
     await resolveSanctuaryAction(message,sender,request);
     return;
   }
-  if(request.kind==='natural-cancel'||request.kind==='cambu-answer'){
+  if(request.kind==='natural-cancel'||request.kind==='cambu-answer'||request.kind==='pawn-redeem'&&fxEnabled()){
     if(!sender)throw Error('Solicitação sem autor.');
     await resolveRitualAction(message,sender,request);
     return;
@@ -1548,7 +1861,9 @@ export async function resolveRequest(message,resuming=false) {
     const scene=game.scenes.get(request.sceneId),source=scene?.tokens.get(request.sourceId);
     if(!source?.object||source.actor?.uuid!==item.actor.uuid||scene.id!==canvas.scene?.id||!Array.isArray(request.targets))
       throw Error('Confira o token do evocador e a cena.');
-    const config={targetMode:'targets',minTargets:1,maxTargets:Infinity,range:30};
+    const hunt=request.action?.kind==='predator'&&item.actor.effects.get(request.action.effect)?.getFlag(MODULE_ID,'spellTimer');
+    const settings=hunt?.source===item.uuid?hunt.predator?.settings:null;
+    const config={targetMode:'targets',minTargets:1,maxTargets:Infinity,range:settings?.editable?settings.range??undefined:30};
     const ids=reviewedTargets(config,source.object,[...new Set(request.targets)].map(id=>canvas.tokens.get(id)),scene);
     if(ids.some(id=>!scene.tokens.get(id)?.actor))throw Error('Marque presas com ficha nesta cena.');
     const result=await resolveTacticalAction({item,source,scene,targets:ids.map(id=>scene.tokens.get(id)),request:request.action,message});
@@ -1594,7 +1909,7 @@ export async function resolveRequest(message,resuming=false) {
   if(request.kind==='assimilation-copy'){
     const link=assimilationLink(item);
     if(!link||link.id!==request.linkId)throw Error('O elo informado já foi encerrado.');
-    if(request.observed!==true)throw Error('Confirme que as evocações aconteceram durante o elo.');
+    if(!link.getFlag(MODULE_ID,'spellTimer')?.assimilationLink?.rule?.fx&&request.observed!==true)throw Error('Confirme que as evocações aconteceram durante o elo.');
     const names=await resolveAssimilatedCopies(item,link,request.copies,message,applyMarker);
     await message.update({['flags.'+MODULE_ID+'.castRequest.status']:'done',content:'<p>Magias assimiladas: '+names.map(esc).join(', ')+'.</p>'});
     return;
@@ -1624,21 +1939,129 @@ export async function resolveRequest(message,resuming=false) {
   const tiers=fireballTiers(item);
   if(tiers&&!tiers.includes(request.fireballLevel))throw Error('Efeito de Bola de Fogo inválido.');
   const reviewed=reviewedTiers(item),level=request.reviewedLevel??request.friendshipLevel;
+  if(item.getFlag(MODULE_ID,'animatedSpell')&&(!Number.isInteger(level)||request.karmaSpent!==level||request.effectLevel!==level))throw Error('Use o nível gravado na ficha.');
   if(reviewed&&(!reviewed.includes(level)||reviewedRule(item,level).manualOnly))throw Error('Efeito de magia inválido para resolução automática.');
   if(reviewed&&reviewedRule(item,level).variants&&!request.variant)throw Error('Escolha a modalidade da magia.');
-  const adjusted=modulatedLevel(item,level,reviewed);
-  const rule=reviewed?reviewedRule(item,adjusted,request.variant):null;
+  const originalLevel=sungLevel(item,modulatedLevel(item,level,reviewed),reviewed,reviewedRule);
+  const offering=request.offeringId&&reviewed?offeringChoice(item,originalLevel,request.variant,reviewedTiers,reviewedRule):null;
+  if(request.offeringId&&(!offering||offering.id!==request.offeringId||offering.to!==request.offeringLevel))
+    throw Error('A Oferenda mudou ou expirou. Confira o nível antes de evocar novamente.');
+  const adjusted=offering?.to??originalLevel;
+  const rule=reviewed?reviewedRule(item,adjusted,request.variant,offering?.extra):null;
   const sensory=rule?.sensoryLimit?validateSensory(request.sensory,rule.sensoryLimit):null;
   const record=rule?reviewedRecord(rule,request.record?.subject,request.record?.trigger):null;
   validateStoredRouting(item,level??request.effectLevel,request.variant,record);
-  const c=adjustIntensifiedSpell(item,castConfiguration(item,request.fireballLevel??adjusted,request.variant),level);
+  const c=adjustIntensifiedSpell(item,castConfiguration(item,request.fireballLevel??adjusted,request.variant,offering?.extra),level??request.fireballLevel??request.effectLevel);
+  if(rule?.beastGift){
+    const {current,earlier}=rule.beastGift;
+    const picks=Array.isArray(request.beastTiers)?request.beastTiers:[];
+    const extras=earlier.filter(g=>picks.includes(g.level));
+    c.effectNote=[...extras.map(g=>'Nível '+g.level+' · '+g.text),c.effectNote].filter(Boolean).join('. ');
+    c.giftSpeed=Math.max(current.move,...extras.map(g=>g.move));
+  }
+  if(rule?.gloryFx){
+    const s=rule.gloryFx,v=request.variant;
+    const chosen=k=>v===k||v==='both';
+    const score=(value,step,max)=>Math.min(max||Infinity,Math.floor(request.amount/step)*value);
+    let atk=0,damage=0,def=0;
+    if(s.gloryDefStep){
+      if(!Number.isSafeInteger(request.amount)||request.amount<1||request.amount>rule.amountMax)throw Error('Informe a quantidade de oponentes.');
+      atk=score(s.gloryCol,s.gloryColStep,s.gloryColMax);
+      damage=score(s.gloryDmg,s.gloryDmgStep,s.gloryDmgMax);
+      def=score(s.gloryDef,s.gloryDefStep,s.gloryDefMax);
+    }else{
+      atk=(chosen('unarmed')?s.gloryUnarmed||0:0)+(chosen('down')?s.gloryProne||0:0)+(chosen('blind')?s.gloryBlind||0:0);
+      if(chosen('blind'))damage=s.gloryHit||0;
+      if((chosen('unarmed')||chosen('held'))&&s.gloryGrade){
+        const names=s.glorySkills.split(/[,;\n]/).map(x=>x.trim()).filter(Boolean);
+        c.skillDifficulty={value:s.gloryGrade,...(names.length?{names}:{all:true,optional:s.gloryUnarmed!=null?
+          'Glória Heroica · este teste é para desarmar um oponente?':'Glória Heroica · este teste é para se soltar?'})};
+      }
+    }
+    Object.assign(c,{combatModifier:atk,gloryDamage:damage,incomingAttackPenalty:def,
+      effectNote:[rule.variantLabel,'Ataque +'+atk+' · defesa +'+def+' · dano +'+damage+'.',
+        c.skillDifficulty&&(s.glorySkills||'Teste escolhido pela mesa')+' +'+s.gloryGrade+' grau(s).',chosen('held')&&s.gloryHero&&'Pode defender com EH.',s.note].filter(Boolean).join(' ')});
+  }
+  if(rule?.damageCover){
+    c.damageCover=rule.damageCover;
+    c.maxTargets=rule.damageCover.coverMany;
+    if(rule.damageCover.limited&&rule.damageCover.coverEnd)c.tetherRange=rule.damageCover.reach;
+  }
+  if(rule?.unbroken)c.unbroken=rule.unbroken;
+  if(rule?.ironBones)c.ironBones=rule.ironBones;
+  if(rule?.venomWard)c.venomWard=rule.venomWard;
+  if(rule?.primeRoll)c.primeRoll=rule.primeRoll;
+  if(rule?.natureClean)c.natureClean=rule.natureClean;
+  if(rule?.practiceFx||rule?.illusion?.puppet)c.skillDifficulty=rule.skillDifficulty;
+  if(rule?.featFx)c.featFx=rule.featFx;
+  if(rule?.archeryFx)c.archeryFx=rule.archeryFx;
+  if(rule?.mastery){
+    const subject=record?.subject?.trim();
+    const options=item.actor.items.filter(entry=>entry.type==='Combate'&&
+      (entry.id===subject||entry.name.trim().localeCompare(subject,'pt-BR',{sensitivity:'base'})===0));
+    if(options.length!==1)throw Error('Escolha um único ataque da ficha pelo nome ou ID. Para improvisar, indique o modelo.');
+    const weapon=options[0],spec=rule.mastery;
+    c.attackAugment={weaponId:weapon.id,masteryLevel:spec.column,masteryCap:spec.cap,...(spec.damage?{baseDamage:spec.damage}:{})};
+    c.effectNote=weapon.name+' · '+(c.effectNote??'');
+  }
+  if(rule?.spellBoost)c.spellBoost=rule.spellBoost;
+  if(rule?.boostRecover!=null){c.recoverableEF=rule.boostRecover;c.strictTemporaryEF=true;}
+  if(rule?.spellModifier)c.spellModifier={...rule.spellModifier,id:message.id};
+  if(rule?.senseMode==='chain')c.blocksSkills=rule.blocksSkills;
+  if(rule?.timeVault)c.timeVault=rule.timeVault;
+  if(c.attackAugment&&!c.attackAugment.disabled&&rule?.recordSubject==='Elemento escolhido'&&record?.subject){
+    const element=({fogo:'fire','gelo/frio':'cold',gelo:'cold',frio:'cold',eletricidade:'lightning',raio:'lightning',água:'water',agua:'water',terra:'earth',ar:'air',ácido:'acid',acido:'acid',calor:'heat'})[record.subject.trim().toLocaleLowerCase('pt-BR')];
+    if(typeof element==='string')c.attackAugment={...c.attackAugment,element};
+  }
+  if(rule?.confidence){
+    const fold=s=>String(s??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
+    const subject=record?.subject?.trim();
+    const people=new Map();
+    if(subject){
+      for(const person of [...game.actors,...(game.scenes.get(request.sceneId)?.tokens??[]).map(t=>t.actor)]){
+        if(person&&(person.uuid===subject||fold(person.name)===fold(subject)))people.set(person.uuid,person);
+      }
+    }
+    if(people.size===1){
+      c.confidenceActor=people.keys().next().value;
+      c.opposedSkill={confidenceSkill:rule.confidence.skill.trim(),value:rule.confidence.degrees};
+    }else c.effectNote+=' Aplique o ajuste em mesa. Não foi identificada uma ficha única.';
+  }
+  if(rule?.paintProfile)c.paintProfile=rule.paintProfile;
+  if(rule?.objectSpec){
+    c.objectSpec=rule.objectSpec;
+    c.objectName=record?.subject;
+    const labels={karma:'Karma do focus',weight:'Peso (kg)',height:'Altura (m)',count:'Objetos',penalty:'Penalidade'};
+    c.effectNote=[c.effectNote,...Object.entries(c.objectSpec).map(([k,v])=>labels[k]+' '+v)].filter(Boolean).join(' · ');
+  }
+  if(rule?.regeneration?.restoreInjury)c.injury=record?.subject;
   if(rule?.recordSubject==='Elemento da lança'){const element=String(record?.subject??'').trim().toLocaleLowerCase('pt-BR');c.damageElement=({fogo:'fire',água:'water',agua:'water',terra:'earth',ar:'air',gelo:'cold',frio:'cold',raio:'lightning',eletricidade:'lightning',ácido:'acid',acido:'acid'})[element]??c.damageElement;}
-  const delay=preparationSeconds(item,level??request.effectLevel,rule);
+  let seconds=preparationSeconds(item,level??request.effectLevel,rule);
+  if(rule?.militaryBrief?.briefTime!=null){
+    const observed=game.scenes.get(request.sceneId);
+    const count=new Set((request.targets??[]).map(id=>observed?.tokens.get(id)?.actor?.uuid).filter(Boolean)).size;
+    if(!count)throw Error('Marque os indivíduos observados.');
+    seconds=rule.militaryBrief.briefTime*count;
+  }
+  const delay=applySpellModifiers(item,c,seconds,request.spellModifiers);
   if(!resuming&&delay&&!request.kind){
+    if(rule?.curseTiming){
+      const startScene=game.scenes.get(request.sceneId);
+      if(startScene)verifySilenceEvocation(item,startScene,startScene.tokens.get(request.sourceId),delay);
+    }
+    let naturalTarget;
+    if(rule?.natureClean?.stop){
+      const map=game.scenes.get(request.sceneId),evoker=map?.tokens.get(request.sourceId);
+      if(!evoker?.object||evoker.actor?.uuid!==item.actor.uuid)throw Error('Confira o evocador na cena.');
+      const ids=reviewedTargets(rule,evoker.object,(request.targets??[]).map(id=>map.tokens.get(id)?.object),map);
+      naturalTarget=map.tokens.get(ids[0])?.actor;
+    }
     const tagTime=calendarNow(game),clock=tagTime===null?'world':'tagmar';
     const end=(tagTime??game.time.worldTime)+delay;
     await message.update({['flags.'+MODULE_ID+'.castRequest.status']:'preparing',content:'<p>'+esc(item.name)+' · Em preparação por '+preparationLabel(delay)+'. Acompanhe em Efeitos.</p>'});
-    try{await applyMarker(item.actor,item,{effectName:'Em preparação · '+item.name,reviewedLevel:level||1,duration:delay,unit:'seconds',markerKey:'preparo-'+message.id,ritualRequest:message.id,effectNote:'A evocação termina ao fim desta contagem.'},null,null,[],{endsAt:end,clock,indicatorOnly:true});}
+    try{await applyMarker(item.actor,item,{effectName:'Em preparação · '+item.name,reviewedLevel:level||1,duration:delay,unit:'seconds',markerKey:'preparo-'+message.id,ritualRequest:message.id,effectNote:'A evocação termina ao fim desta contagem.'},null,null,[],{endsAt:end,clock,indicatorOnly:true});
+      if(naturalTarget)await stallNatural(naturalTarget,message.id,delay);
+    }
     catch(error){await message.update({['flags.'+MODULE_ID+'.castRequest.status']:'interrupted',content:esc(error.message)});throw error;}
     return;
   }
@@ -1649,15 +2072,44 @@ export async function resolveRequest(message,resuming=false) {
     Object.assign(c,{demonManual:true,shape:'self',targetMode:'self'});
   }
   if(c.climateProtection)configureClimateCast(c,request.temperature);
-  if(c.craftwork)prepareCraftwork(c,request.amount);
+  if(rule?.sutraRecovery)c.attributeRecovery=rule.sutraRecovery;
+  if(rule?.sightFx){
+    if(rule.sightFx.courier||rule.sightFx.truthTest)c.markerKey=message.id;
+    c.sightFx=rule.sightFx.fogRadius?{...rule.sightFx,fogToken:request.sourceId}:
+      rule.sightFx.vigil?{...rule.sightFx,restSeconds:secondsFor(c)}:rule.sightFx;
+    if(rule.skillDifficulty)c.skillDifficulty=rule.skillDifficulty;
+    if(rule.defenseAdjustment!=null)c.defenseAdjustment=rule.defenseAdjustment;
+  }
+  if(rule?.localBond){
+    c.localBond={...rule.localBond,link:message.id,force:c.fa,level:c.reviewedLevel,site:record?.subject||item.name,note:c.effectNote};
+    if(c.localBond.kind==='site')c.markerKey='site-'+message.id;
+  }
+  if(rule?.wonderZone)c.wonderZone=true;
+  if(rule?.conversionField)c.conversionField=rule.conversionField;
+  if(rule?.refugeConstruction)c.skillDifficulty=rule.skillDifficulty;
+  if(['forma-fx-flex','forma-fx-instinct','natural-fx-tree'].includes(rule?.useKey)&&rule.skillDifficulty)c.skillDifficulty=rule.skillDifficulty;
+  if(rule?.shrinkFx)c.shrinkFx=rule.shrinkFx;
+  if(rule?.therian)c.therian=rule.therian;
+  if(rule?.amplifier)c.amplifier=rule.amplifier;
+  if(rule?.soundCreation)c.soundCreation=rule.soundCreation;
+  if(rule?.benchFx){
+    c.benchFx={...rule.benchFx};
+    if(c.benchFx.kind==='master'){
+      if(record?.subject)c.benchFx.skill=record.subject;
+      c.useKey='montagem-'+c.benchFx.skill.trim().toLocaleLowerCase('pt-BR');
+    }
+    if(c.benchFx.kind==='haste')c.useKey='segredo-artifice';
+    if(['criar','reparar'].includes(c.benchFx.kind))c.useKey='materiais-preparados';
+  }
+  if(c.craftwork)prepareCraftwork(c,request.amount,item.actor);
   const receptacle=elementalReceptacleBonus(item,c);
   if(receptacle&&c.damage>0)c.damage+=receptacle.damage;
   let augments=weaponAugments(item);
   const stygianAttack=isStygianTouch(item);
   const reactiveMud=isOrdinaryWeapon(item,augments)&&request.targets?.some(id=>{
     const actor=game.scenes.get(request.sceneId)?.tokens.get(id)?.actor;
-    return hasMudRegeneration(actor)||magmaPower(actor)||specterPhysicalImmune(actor)||spectralOrdinaryImmunity(actor)||dragonOrdinaryImmunity(actor)||isRevenant(actor)||isSpiritFamiliar(actor)||isChronospecter(actor)||isLightningElemental(actor);
-  })||item.type==='Combate'&&request.targets?.some(id=>{const target=game.scenes.get(request.sceneId)?.tokens.get(id)?.actor;return isPlanindea(target)||ghostEHOnly(target)||duneBeastPower(target)||battleBeast(target)||item.system.tipo!=='MAG'&&astralCreature(target);});
+    return negationWard(actor)||hasMudRegeneration(actor)||magmaPower(actor)||specterPhysicalImmune(actor)||spectralOrdinaryImmunity(actor)||dragonOrdinaryImmunity(actor)||isRevenant(actor)||familiarWard(actor)||isChronospecter(actor)||isLightningElemental(actor);
+  })||item.type==='Combate'&&request.targets?.some(id=>{const target=game.scenes.get(request.sceneId)?.tokens.get(id)?.actor;return ritualPaint(target)?.grades||isPlanindea(target)||ghostEHOnly(target)||duneBeastPower(target)||battleBeast(target)||item.system.tipo!=='MAG'&&astralCreature(target);});
   const domeScene=item.type==='Combate'&&request.targets?.length===1?game.scenes.get(request.sceneId):null;
   const domeAttack=!!(domeScene&&crossedDome(domeScene,domeScene.tokens.get(request.sourceId),domeScene.tokens.get(request.targets[0])));
   const gaze=gazeAttack(item,domeScene?.tokens.get(request.targets?.[0])?.actor);
@@ -1665,19 +2117,19 @@ export async function resolveRequest(message,resuming=false) {
   const phase=assertImmaterialAttack(item,domeScene?.tokens.get(request.targets?.[0])?.actor,augments);
   const situational=attackAgainst(item,domeScene?.tokens.get(request.targets?.[0])?.actor,domeScene);
   if(situational.blocked)throw Error('A Postura Imponente impede uma ação ofensiva direta contra este Arauto.');
-  const hunter=!!hunterPrepared(item)||hunterAttackBonus(item,domeScene?.tokens.get(request.targets?.[0])?.actor,domeScene)>0;
-  const surprise=item.type==='Combate'&&!item.flags?.tagmarSync?.healTarget&&!totemPreventsSurprise(domeScene?.tokens.get(request.targets?.[0])?.actor)&&fascinationForAttack(domeScene,domeScene?.tokens.get(request.targets?.[0]));
+  const hunter=!!hunterPrepared(item)||sacredColumn(item)>0||item.type==='Combate'&&(solarPower(item.actor)||hasWind(domeScene))||hunterAttackBonus(item,domeScene?.tokens.get(request.targets?.[0])?.actor,domeScene)>0;
+  const surprise=item.type==='Combate'&&!item.flags?.tagmarSync?.healTarget&&!totemPreventsSurprise(domeScene?.tokens.get(request.targets?.[0])?.actor)&&(fascinationForAttack(domeScene,domeScene?.tokens.get(request.targets?.[0]))||artSurprise(domeScene?.tokens.get(request.targets?.[0])?.actor));
   const enchantmentTarget=item.type==='Combate'&&!item.flags?.tagmarSync?.healTarget&&domeScene?.tokens.get(request.targets?.[0])?.actor;
   const ground=item.type==='Combate'&&!item.flags?.tagmarSync?.healTarget&&!item.flags?.tagmarSync?.healingMode?
     pressureAttack(item,enchantmentTarget,domeScene):null;
   const nilromCombat=item.type==='Combate'&&(nilromRage(item.actor)||Boolean(nilromPower(enchantmentTarget)));
-  const augmented=hasCombatRiteAttack(item)||item.type==='Combate'&&aegisGuarding(domeScene?.tokens.get(request.targets?.[0]),domeScene)||item.type==='Combate'&&(canChargeInfernal(item,c)||!!youthCombat(item.actor).damage)&&!item.flags?.tagmarSync?.healTarget&&item.system.tipo!=='MAG'||nilromCombat||ground?.acrobatics||ground?.bonus||surprise||hasParalyzingSeduction(enchantmentTarget)||odorSurprise(enchantmentTarget)||Boolean(creatureAttackMode(item))||Boolean(isInsanityAttack(item))||Boolean(justiceEnchantment(item))||Boolean(boteForAttack(item,domeScene?.tokens.get(request.targets?.[0])?.actor,domeScene))||(item.type==='Combate'&&(hasHydraArmor(domeScene?.tokens.get(request.targets?.[0])?.actor)||request.targets?.length===1&&sizeDamageGrade(item.actor)))||(item.type==='Combate'&&(wildFrenzyBonus(item)>0||necropotencyAttackBonus(item)>0||matancaWeapon(item)||(weaponEnchantmentsForHit(item).length>0||deathPronouncementForHit(item))||manaEnchantmentBonus(item,'column')>0||manaEnchantmentBonus(item,'damage')>0||lastBattleDamage(item.actor)>0||matancaDamageBonus(item,game.scenes.get(request.sceneId))>0||ancestralHawkDamage(item.actor)!==0))||bloodFuryWeapon(item)||hunter||lycanthropicSilver(enchantmentTarget,item)||!!situational.column||!!phase?.penalty||!!phase?.noCritical||(item.type==='Combate'&&Boolean(gaze.column||prisonShell(domeScene?.tokens.get(request.targets?.[0])?.actor)||prisonFatigue(item.actor)))||(item.type==='Combate'&&request.targets?.length===1&&harmonyDamagePenalty(item.actor)>0)||domeAttack||Boolean(request.targets?.length===1&&leadAttackPenalty(item))||reactiveMud||stygianAttack||augments.length>0||item.type==='Combate'&&request.targets?.some(id=>challengeBonus(item.actor,game.scenes.get(request.sceneId)?.tokens.get(id)?.actor)>0);
+  const augmented=hasCombatRiteAttack(item)||item.type==='Combate'&&aegisGuarding(domeScene?.tokens.get(request.targets?.[0]),domeScene)||item.type==='Combate'&&(canChargeInfernal(item,c)||!!youthCombat(item.actor).damage)&&!item.flags?.tagmarSync?.healTarget&&item.system.tipo!=='MAG'||nilromCombat||ground?.acrobatics||ground?.bonus||surprise||hasFragilePrison(enchantmentTarget)||hasParalyzingSeduction(enchantmentTarget)||odorSurprise(enchantmentTarget)||Boolean(creatureAttackMode(item))||Boolean(isInsanityAttack(item))||Boolean(justiceEnchantment(item))||Boolean(boteForAttack(item,domeScene?.tokens.get(request.targets?.[0])?.actor,domeScene))||(item.type==='Combate'&&(coverFor(domeScene?.tokens.get(request.targets?.[0])?.actor)||bodyWard(domeScene?.tokens.get(request.targets?.[0])?.actor)||boneArmor(domeScene?.tokens.get(request.targets?.[0])?.actor)||hasHydraArmor(domeScene?.tokens.get(request.targets?.[0])?.actor)||request.targets?.length===1&&sizeDamageGrade(item.actor)))||(item.type==='Combate'&&(wildFrenzyBonus(item)>0||wildFrenzyDamage(item)>0||necropotencyAttackBonus(item)>0||matancaWeapon(item)||(weaponEnchantmentsForHit(item).length>0||deathPronouncementForHit(item))||manaEnchantmentBonus(item,'column')>0||manaEnchantmentBonus(item,'damage')>0||lastBattleDamage(item.actor)>0||gloryDamage(item.actor)>0||matancaDamageBonus(item,game.scenes.get(request.sceneId))>0||missionDamage(item)||ancestralHawkDamage(item.actor)!==0))||bloodFuryWeapon(item)||hunter||lycanthropicSilver(enchantmentTarget,item)||!!situational.column||!!phase?.penalty||!!phase?.noCritical||(item.type==='Combate'&&Boolean(gaze.column||prisonShell(domeScene?.tokens.get(request.targets?.[0])?.actor)||prisonFatigue(item.actor)))||(item.type==='Combate'&&request.targets?.length===1&&harmonyDamagePenalty(item.actor)>0)||domeAttack||Boolean(request.targets?.length===1&&leadAttackPenalty(item))||reactiveMud||stygianAttack||augments.length>0||item.type==='Combate'&&request.targets?.some(id=>challengeBonus(item.actor,game.scenes.get(request.sceneId)?.tokens.get(id)?.actor)>0);
   if(augmented&&!c.enabled)Object.assign(c,{enabled:true,resolution:"attack",shape:"targets"});
   if(augmented&&c.resolution==="attack"&&c.shape==="targets"&&request.targets?.length!==1&&creatureAttackMode(item)!=='spines')throw Error("Marque um alvo para usar os reforços do ataque.");
   if(c.attackAugment?.roundOnly&&c.blocksSpells&&game.combat?.started)c.blockCombatRound={combatId:game.combat.id,round:game.combat.round};
   if(c.attackAugment?.perRound){
     if(!Number.isSafeInteger(request.amount)||request.amount<1||request.amount>1000000)throw Error("Informe as rodadas de concentração.");
-    c.attackAugment={...c.attackAugment,column:c.attackAugment.perRound*request.amount};
+    c.attackAugment={...c.attackAugment,column:(c.attackAugment.column??0)+c.attackAugment.perRound*request.amount};
     c.effectNote+=" Bônus preparado: +"+c.attackAugment.column+" colunas.";
   }
   if(c.necropotency){
@@ -1685,24 +2137,27 @@ export async function resolveRequest(message,resuming=false) {
       throw Error('Já existe uma Necropotência vinculada à ficha.');
     c.effectNote+=' Objetivo registrado: '+record.subject+'.';
   }
-  if(c.extendRitual&&record){
-    c.ritualSubject=record.subject;
+  if(c.sightFx?.gemLife&&record)c.ritualSubject=record.subject;
+  if(c.extendRitual&&(record||c.sightFx?.gemLife)){
+    c.ritualSubject=record?.subject;
     const old=item.actor.effects.find(effect=>{
       const state=effect.getFlag(MODULE_ID,'spellTimer');
       return !effect.disabled&&!state?.expired&&state?.useKey===c.useKey;
     })?.getFlag(MODULE_ID,'spellTimer');
     const now=old?.clock==='tagmar'?calendarNow(game):game.time.worldTime;
     if(Number.isFinite(old?.endsAt)&&Number.isFinite(now)&&old.endsAt>now){
-      if(old.ritualSubject?.trim().normalize('NFC').toLocaleLowerCase('pt-BR')!==record.subject.trim().normalize('NFC').toLocaleLowerCase('pt-BR'))
+      if(c.sightFx?.gemLife)c.ritualSubject??=old.ritualSubject;
+      else if(old.ritualSubject?.trim().normalize('NFC').toLocaleLowerCase('pt-BR')!==record.subject.trim().normalize('NFC').toLocaleLowerCase('pt-BR'))
         throw Error('Informe a gema já vinculada para renovar Imperecer.');
+      if(secondsFor(c)+old.endsAt-now>36100*86400)throw Error('A renovação excede o prazo máximo do calendário.');
       c.ritualExtension={seconds:old.endsAt-now,clock:old.clock};
     }
   }
   if(record){
-    if(rule.recordWords||c.curseGroup||item.name.normalize('NFC').toLocaleLowerCase('pt-BR')==='maldições')c.effectNote+=' '+(rule.recordSubject??'Missão')+': '+record.subject;
+    if(rule.localBond?.kind==='task'||rule.recordWords||c.curseGroup||item.name.normalize('NFC').toLocaleLowerCase('pt-BR')==='maldições')c.effectNote+=' '+(rule.recordSubject??'Missão')+': '+record.subject;
     else if(c.effectName)c.effectName+=' · '+record.subject;
     if(c.gemPhase)c.gemName=record.subject.normalize('NFC').toLocaleLowerCase('pt-BR');
-    if(record.trigger)c.effectNote+=' Disparador: '+record.trigger;
+    if(record.trigger&&!rule.matrixFx&&!rule.benchFx&&!rule.matterFx)c.effectNote+=(rule.sightFx?.words?' Lenda: ':' Disparador: ')+record.trigger;
     if(!c.useKey)c.markerKey=message.id;
   }if(!c.enabled)throw Error('A automação desta magia foi desativada.');
   checkGoldenPower(item,c);
@@ -1711,19 +2166,28 @@ export async function resolveRequest(message,resuming=false) {
   if(!source?.actor||source.actor.uuid!==item.actor.uuid)throw Error('Token do evocador não corresponde à ficha.');
   if(beastOutsideLeash(item.actor,source))throw Error('A Fera está inanimada fora do alcance do evocador.');
   ensureGripAllowsAction(item,scene);
-  verifySilenceEvocation(item,scene,source);
+  verifySilenceEvocation(item,scene,source,rule?.curseTiming?delay:undefined);
   if(!['self','point'].includes(c.shape))acceptsTarget(source,source,c.targetFilter);
-  if(c.killFrenzy)c.killFrenzy={...c.killFrenzy,...matancaCast(item,scene)};
+  if(c.killFrenzy)c.killFrenzy={...c.killFrenzy,...matancaCast(item,scene,c.killFrenzy)};
   const darkAugment=darkMagicAugment(item,c,request.darkMagic);
   if(darkAugment&&c.damage>0)c.damage+=darkAugment.damage;
+  if(c.damage>0&&!c.healing&&!c.innatePower)c.damage+=bardDuetBonus(item)?.damage??0;
   if(!['x','y'].every(k=>Number.isFinite(request.origin?.[k]))||!Number.isFinite(request.direction))throw Error('Posição de área inválida.');
   if(!reviewed&&c.shape!=='point'&&(c.effectName||c.repeatRM||c.transform||c.invisible||hasAdjustments(c)||hasBonuses(c))&&(calendarNow(game)===null||secondsFor(c)>365*86400))throw Error('Confira calendário e duração antes de usar a magia.');
+  // Sair pela própria porta usa o vínculo do viajante e não requer uma prévia no mapa do mestre.
+  if(fxEnabled()&&c.mysticPlaneAction?.action==='exit'){
+    await resolveMysticPlane({item,c,scene,source,targetIds:[],record,sender,message});
+    return;
+  }
   if(!canvas.ready||canvas.scene.id!==scene.id)throw Error('O mestre precisa visualizar a cena da magia para esta prévia.');
   const scale=scene.grid.size/scene.grid.distance;
   if(!Number.isFinite(scale)||scale<=0)throw Error('Escala da cena inválida.');
   if(c.illusionLimit){
-    const composed=composeIllusion(item.actor,c.illusionLimit,request.illusionParts,reviewedTiers,reviewedRule,secondsFor);
-    Object.assign(c,{duration:composed.duration,unit:"seconds",scenePointRange:composed.range,illusion:composed.illusion});
+    const composed=composeIllusion(item.actor,c.illusionLimit,request.illusionParts,reviewedTiers,reviewedRule,secondsFor,c.sightFx);
+    if(c.sightFx?.inheritTime!==false)Object.assign(c,{duration:composed.duration,unit:"seconds"});
+    if(c.sightFx?.inheritRange!==false)c.scenePointRange=composed.range;
+    c.illusion=composed.illusion;
+    if(c.sightFx?.inheritRange===false&&Number.isFinite(c.illusion.range))c.illusion.range=c.scenePointRange;
     c.effectNote+=" Componentes: "+composed.note+".";
   }
   const illusionAddon=c.illusionAddon?prepareIllusionAddon(item,c,scene,request.illusionTarget):null;
@@ -1736,7 +2200,11 @@ export async function resolveRequest(message,resuming=false) {
   const autoOpponents=c.targetMode==='opposing-area-lowest';
   const candidates=autoOpponents?canvas.tokens.placeables:[...new Set(request.targets??[])].map(id=>canvas.tokens.get(id));
   if(!autoOpponents&&c.shape==='targets'&&candidates.some(token=>!token?.actor))throw Error('Um alvo ficou sem ficha. Marque novamente os alvos.');
-  const targetIds=reviewed?reviewedTargets(c,source.object,candidates,scene):request.targets;
+  const targetIds=(reviewed||c.fireballLevel&&c.shape==='targets')?reviewedTargets(c,source.object,candidates,scene):request.targets;
+  if(c.solar)c.solar={...c.solar,sceneId:scene.id,sourceId:source.id,targets:scene.tokens.filter(t=>request.terrainKnown?.includes(t.id)&&(sender.isGM||!t.hidden)).map(t=>t.id)};
+  const volley=c.editorVolley?divideVolley(c.editorVolley.count,targetIds,request.volleyExtra):null;
+  if(volley&&new Set(candidates.map(token=>token.actor.uuid)).size!==targetIds.length)
+    throw Error('Marque um token por ficha para distribuir os projéteis.');
   if(item.type==='Tecnica_Combate'&&targetIds?.some(id=>tacticalModifiers(item,scene.tokens.get(id)?.actor).blocked))
     throw Error('O Olhar do Predador impede esta técnica contra o evocador.');
   if(await enforceJusticeAttack(item,request.justiceRestricted,message))return;
@@ -1755,15 +2223,15 @@ export async function resolveRequest(message,resuming=false) {
   validateBeamTargets(c,request.beamTargets,targetIds);
   if(rule?.mysticShield){
     const radius=request.amount;
-    if(!Number.isFinite(radius)||radius<=0||radius>rule.reviewedLevel)throw Error('Raio do Escudo Místico fora do limite deste nível.');
+    if(!Number.isFinite(radius)||radius<=0||radius>(rule.shieldLimit??rule.reviewedLevel))throw Error('Raio do Escudo Místico fora do limite deste nível.');
     c.shieldRadius=radius;
     c.effectNote+=' Raio escolhido: '+radius.toLocaleString('pt-BR')+' m.';
   }
   const baseAnimation=animationConfiguration(item);
-  const animation=c.fireballLevel||c.magmaExplosion?fireballAnimation(item,baseAnimation):reviewed?{...baseAnimation,mode:c.gust?.selectInRay||c.targetMode==='placed-area'||c.targetMode==='source-area'&&c.powerKey?.endsWith('-dust')?'area':c.shape,
+  const animation=c.fireballLevel||c.magmaExplosion?fireballAnimation(item,baseAnimation,c.shape):reviewed?{...baseAnimation,mode:c.gust?.selectInRay||c.targetMode==='placed-area'||c.targetMode==='source-area'&&c.powerKey?.endsWith('-dust')?'area':c.shape,
     ...(c.effectCondition||calendarNow(game)===null?{timeMode:'animation'}:{})}:baseAnimation;
-  const targetedProjectile = baseAnimation.mode === 'projectile' && (c.projectiles || (c.spellAttack && c.resolution === 'attack' && c.targetMode === 'targets'));
-  if(c.summon||c.dimensional)checkDimensionalWards(scene,source.object?.center,request);
+  const targetedProjectile = baseAnimation.mode === 'projectile' && (c.editorVolley || c.projectiles || (c.spellAttack && c.resolution === 'attack' && c.targetMode === 'targets'));
+  if(c.summon||c.dimensional)checkDimensionalWards(scene,source.object?.center,request,c.summon?'summon':'transit');
   if(c.successCooldownDays)checkProjectionCooldown(item.actor);
   if(c.followDarkField)c.darkFieldStart=game.time.worldTime;
   if(c.auraElemental){
@@ -1774,13 +2242,15 @@ export async function resolveRequest(message,resuming=false) {
   if(request.karmaSpent!==undefined&&!c.innatePower&&!c.freeActivation&&c.enchantment!=="break"){
     const karma=await import('/systems/'+game.system.id+'/modules/spellEffectLevels.mjs');
     if((level??c.fireballLevel??request.effectLevel)!==request.effectLevel)throw Error('Nível de efeito inconsistente.');
-    karmaCost=fxKarmaCost(karma,item,request.effectLevel,request.karmaSpent,!!c.sphere);
+    karmaCost=request.mutualId?mutualKarmaCost(karma,item,request.effectLevel,request.karmaSpent,rule,source,request.mutualId)
+      :fxKarmaCost(karma,item,request.effectLevel,request.karmaSpent,!!c.sphere);
     karmaCost.paymentMode=request.paymentMode??karmaCost.paymentMode;
-    const terrainPenalty=pressureSpellColumn(item,scene)+astralGripPenalty(item.actor)+spiritMagicPenalty(item.actor,scene)+totemSpellBonus(item.actor);
+    modifierPayment(c,karmaCost);
+    const terrainPenalty=fusionAdjustment(item.actor)+pressureSpellColumn(item,scene)+(item.type==='Magia'?winterColumn(item.actor,scene):0)+astralGripPenalty(item.actor)+spiritMagicPenalty(item.actor,scene)+totemSpellBonus(item.actor)+(item.type==='Magia'&&!c.nonmagicalPower?manaDomeAdjustment(source):0);
     if(terrainPenalty)karmaCost.force=Math.max(1,karmaCost.force+terrainPenalty);
     if(rule?.fixedForce===undefined)c.fa=karmaCost.force;
   }
-  if(c.karmaInterference?.kind==='theft'&&targetIds.some(id=>{
+  if(c.karmaInterference?.kind==='theft'&&!c.karmaInterference.editable&&targetIds.some(id=>{
     const actor=scene.tokens.get(id)?.actor;
     return !actor?.items.some(item=>item.type==='Magia');
   }))throw Error('Roubar Energia só afeta místicos.');
@@ -1788,7 +2258,7 @@ export async function resolveRequest(message,resuming=false) {
     await message.update({['flags.'+MODULE_ID+'.castRequest.status']:'done',content:'<p>Invocar Espíritos interrompeu a evocação.</p>'});
     return;
   }
-  if(karmaCost&&!c.nonmagicalPower&&!await resistManaDisturbance(item,message)){
+  if(karmaCost&&!c.nonmagicalPower&&!await resistManaDisturbance(item,message,rule?.curseTiming?delay:undefined)){
     await message.update({['flags.'+MODULE_ID+'.castRequest.status']:'done',content:'<p>Roubar Energia interrompeu a evocação.</p>'});
     return;
   }
@@ -1805,7 +2275,11 @@ export async function resolveRequest(message,resuming=false) {
       return;
     }
   }
-  if(c.blindness)c.blindness=prepareBlindness(c.blindness,record,scene,sender);
+  if(c.blindness){
+    c.blindness=prepareBlindness(c.blindness,record,scene,sender);
+    if(c.blindness.edited&&['object','person'].includes(c.blindness.kind)&&!c.blindness.subjectUuid)
+      c.effectNote+=' Sem vínculo automático. A mesa resolve a visão seletiva.';
+  }
   if(c.hunterMode){
     if(!karmaCost||karmaCost.spent!==c.reviewedLevel)throw Error('Gaste exatamente o Karma do nível escolhido para Marca do Caçador.');
     const target=canvas.tokens.get(targetIds[0]);
@@ -1820,7 +2294,7 @@ export async function resolveRequest(message,resuming=false) {
         await applyMarker(item.actor,item,{...c,effectName:'Marca do Caçador · '+weapon.name,
           useKey:'hunter-ready',hunterReady:{...c.hunterProfile,level:c.reviewedLevel,weaponId:weapon.id,force:karmaCost.force,spell:item.uuid}},
           source.object,message.id,message.whisper);
-        result='Arma preparada por 10 rodadas.';
+        result='Arma preparada por '+c.duration+' rodadas.';
       }else result=await activateHunter({item,target,mark,profile:c.hunterProfile,force:karmaCost.force,level:c.reviewedLevel,message,applyMarker});
       await message.update({[flag]:'done',content:'<p>'+esc(result)+' Karma gasto: '+karmaCost.spent+'.</p>'});
     }catch(error){
@@ -1830,12 +2304,12 @@ export async function resolveRequest(message,resuming=false) {
     return;
   }
   if(c.magmaRegeneration){
-    const sourceActor=item.actor, pool=sourceActor.system.ef_npc;
+    const sourceActor=item.actor, pool=sourceActor.system[sourceActor.type==='NPC'?'ef_npc':'ef'];
     if(!magmaPower(sourceActor)||!Number.isSafeInteger(request.amount)||request.amount<1||request.amount>10000||
       !Number.isFinite(pool?.value)||!Number.isFinite(pool?.max)||pool.value<=-16||pool.value>=pool.max)
       throw Error('Informe a perda de EF de uma criatura viva ferida por arma não mágica.');
     await queueMagmaWound({actor:sourceActor,power:item,amount:Math.min(request.amount,pool.max-pool.value),token:source.object,message,applyMarker});
-    await message.update({['flags.'+MODULE_ID+'.castRequest.status']:'done',content:'<p>Regeneração do Magma agendada para daqui a uma rodada.</p>'});
+    await message.update({['flags.'+MODULE_ID+'.castRequest.status']:'done',content:'<p>Regeneração do Magma agendada para daqui a '+magmaWait(item)+' s.</p>'});
     return;
   }
   if(c.mudRegeneration){
@@ -1848,16 +2322,17 @@ export async function resolveRequest(message,resuming=false) {
     if(!karmaCost)throw Error('Confirme o Karma do rito.');
     const fury=c.furor?findFuryForFuror(item.actor,c.furor.furyLevel):item;
     const furyConfig=c.furor?castConfiguration(fury,c.furor.furyLevel):c;
-    const tier=bloodFuryTiers[furyConfig.bloodFury];
+    const tier=typeof furyConfig.bloodFury==='object'?furyConfig.bloodFury:bloodFuryTiers[furyConfig.bloodFury];
+    if(c.furor?.inheritTime===false)Object.assign(furyConfig,{duration:c.duration,unit:c.unit});
     let reserve=0, furor=null;
     if(c.furor){
       if(karmaCost.prepaid||karmaCost.sphereDraw)throw Error('A evocação combinada exige Karma pessoal para os dois ritos.');
       const native=await import('/systems/'+game.system.id+'/modules/spellEffectLevels.mjs');
       reserve=native.spellCastCost(fury,c.furor.furyLevel,c.furor.furyLevel).spent;
       const learned=Number(item.system.nivel),aura=Number(item.actor.system.atributos?.AUR)||0;
-      furor={level:c.furor.level,force:Math.max(0,karmaCost.force),defensePenalty:Math.max(0,learned+aura)};
+      furor={...c.furor,force:Math.max(0,karmaCost.force),defensePenalty:Math.max(0,learned+aura)};
     }
-    const prepared=prepareBloodFury(fury,scene);
+    const prepared=prepareBloodFury(fury,scene,tier?.cost);
     if(!tier)throw Error('Nível de fúria desconhecido.');
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     const card=await itemCard(item);
@@ -1866,9 +2341,9 @@ export async function resolveRequest(message,resuming=false) {
       await payFxKarma(item.actor,karmaCost,prepared.changes,reserve);
       await applyMarker(item.actor,fury,{...furyConfig,markerKey:message.id,
         effectName:furor?furyConfig.effectName+' · Furor Vigoroso '+furor.level:furyConfig.effectName,
-        effectNote:furyConfig.effectNote+' +4 VB.'+(furor?' '+c.effectNote:'')},
+        effectNote:(furyConfig.effectNote??'')+' VB '+(tier.vb??4)+'.'+(furor?' '+c.effectNote:'')},
         source.object,message.id,message.whisper,{bloodFury:{...tier,...prepared.tracking,...(furor?{furor}:{})}});
-      if(furor){
+      if(furor&&furor.fear!==false){
         const fears=await fearEffects(item.actor,Number.MAX_SAFE_INTEGER);
         if(fears.length)await item.actor.deleteEmbeddedDocuments('ActiveEffect',fears);
       }
@@ -1879,7 +2354,7 @@ export async function resolveRequest(message,resuming=false) {
         }catch(error){console.warn(MODULE_ID,'Animação dos ritos de sangue',error);}
       }
       await message.update({[flag]:'done',content:'<section class="tagmar-fx-summary">'+card+
-        '<p>Sacrifício de 2 EF. Duração: 40 rodadas.'+(furor?' Karma dos dois ritos: '+(karmaCost.spent+reserve)+'.':'')+'</p>'+furyControls()+'</section>'});
+        '<p>Sacrifício de '+(tier.cost??2)+' EF. Duração de '+furyConfig.duration+' '+({rounds:'rodadas',days:'dias',hours:'horas',minutes:'minutos',seconds:'segundos',weeks:'semanas'}[furyConfig.unit]??'s')+'.'+(furor?' Karma dos dois ritos: '+(karmaCost.spent+reserve)+'.':'')+'</p>'+furyControls()+'</section>'});
     }catch(error){
       await message.update({[flag]:'interrupted',content:'<p>'+esc(error.message)+'</p>'});
       throw error;
@@ -1889,7 +2364,7 @@ export async function resolveRequest(message,resuming=false) {
   if(c.wildBlessing){
     if(!karmaCost)throw Error('Confirme o Karma de Bênção Selvagem.');
     const tokens=targetIds.map(id=>canvas.tokens.get(id));
-    checkWildBlessing(item.actor,tokens);
+    checkWildBlessing(item.actor,tokens,c.maxTargets??5,c.wildBlessing);
     const whisper=tokens.some(token=>token.document.hidden)?game.users.filter(user=>user.isGM).map(user=>user.id):message.whisper;
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     const card=await itemCard(item);
@@ -1909,7 +2384,7 @@ export async function resolveRequest(message,resuming=false) {
     const tokens=targetIds.map(id=>canvas.tokens.get(id));
     if(new Set(tokens.map(token=>token.actor.uuid)).size!==tokens.length||tokens.some(token=>token.actor.uuid===item.actor.uuid))
       throw Error('Marque fichas de animais distintas do evocador.');
-    verifyDominationTargets(tokens,c.animalDomination,sender);
+    verifyDominationTargets(tokens,c.animalDomination);
     const whisper=tokens.some(token=>token.document.hidden)?game.users.filter(user=>user.isGM).map(user=>user.id):message.whisper;
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     const card=await itemCard(item), affected=[], rows=[];
@@ -1917,15 +2392,17 @@ export async function resolveRequest(message,resuming=false) {
     try{
       await payFxKarma(item.actor,karmaCost);
       for(const token of tokens){
-        const result=await spellResistance(token.actor,karmaCost.force,'Magía',{whisper,token:token});
+        const result=c.animalDomination.editable&&c.resolution==='none'?{success:false,skipped:true}:await spellResistance(token.actor,karmaCost.force,'Magía',{whisper,token:token});
         if(typeof result?.success!=='boolean')throw Error('A RM precisa retornar o resultado.');
         let outcome='Passou na RM.';
         if(!result.success){
           const posture=c.animalDomination.action==='acalmar'?'Acalmado':'Espantado';
           await applyMarker(token.actor,item,{...c,markerKey:message.id,effectName:item.name+' · '+posture},
-            token,message.id,whisper,{animalDomination:{castId:message.id,owner:item.actor.uuid,action:c.animalDomination.action}});
+            token,message.id,whisper,{animalDomination:{castId:message.id,owner:item.actor.uuid,action:c.animalDomination.action,
+              ...(c.animalDomination.editable?{steps:c.animalDomination.steps,breakOnAttack:c.animalDomination.breakOnAttack,together:c.animalDomination.together}:{})}});
           affected.push(token);
-          outcome='Falhou na RM. '+posture+'. <button type="button" data-break-animal-domination="'+esc(token.document.uuid)+'">Registrar ataque</button>';
+          outcome=(result.skipped?'Sem teste. ':result.waived?'Aceitou o efeito sem RM. ':'Falhou na RM. ')+posture+'.'+
+            (c.animalDomination.breakOnAttack===false?'':' <button type="button" data-break-animal-domination="'+esc(token.document.uuid)+'">Registrar ataque</button>');
         }
         rows.push('<p><strong>'+esc(token.name)+'</strong> · '+outcome+'</p>');
       }
@@ -1941,6 +2418,27 @@ export async function resolveRequest(message,resuming=false) {
       await message.update({[flag]:'interrupted',content:'<p>'+esc(error.message)+'</p>'});
       throw error;
     }
+    return;
+  }
+  const fixedTechniques=rule?.techniques?.names?.length?await techniqueGrant(rule.techniques,karmaCost?.force??c.fa,c):null;
+  const grant=fixedTechniques??rule?.abilityGrant;
+  if(grant){
+    const recipients=grant.animals?animalTrainingTargets(item.actor):[item.actor];
+    if(!recipients.length)throw Error('É preciso ter um companheiro vinculado.');
+    const status='flags.'+MODULE_ID+'.castRequest.status';
+    await message.update({[status]:'running'});
+    const applied=[];
+    try{
+      for(const actor of recipients){
+        await grantAbilities({g:grant,ids:fixedTechniques?.ids??request.abilityChoices,actor,item,message,c,token:actor===item.actor?source.object:null,applyMarker,sender});
+        applied.push(actor);
+      }
+      if(karmaCost)await payFxKarma(item.actor,karmaCost);
+    }catch(error){
+      for(const actor of applied)for(const effect of actor.effects.filter(e=>e.getFlag(MODULE_ID,'spellTimer')?.spiritTrainingState?.cast===message.id))await effect.delete();
+      await message.update({[status]:'interrupted'});throw error;
+    }
+    await message.update({[status]:'done',content:'<p>'+esc(item.name)+' · capacidades disponíveis por '+grant.duration+' '+({seconds:'segundo(s)',rounds:'rodada(s)',minutes:'minuto(s)',hours:'hora(s)',days:'dia(s)'}[grant.unit])+'.</p>'});
     return;
   }
   if(c.animalTraining){
@@ -1976,8 +2474,9 @@ export async function resolveRequest(message,resuming=false) {
     if(!karmaCost)throw Error('Confirme o Karma do ritual.');
     const target=canvas.tokens.get(targetIds[0]);
     const plan=validateDeathRite(target?.actor,c.deathRite,request.deathAge,level);
-    validateWrathRevival(target.actor,c.deathRite.kind,item.actor);
-    const pactSoul=await validatePactResurrection(target.actor,c.deathRite.kind,item);
+    const freeReturn=c.deathRite.kind==='martyr'&&c.deathRite.fx;
+    if(!freeReturn)validateWrathRevival(target.actor,c.deathRite.kind,item.actor);
+    const pactSoul=freeReturn?null:await validatePactResurrection(target.actor,c.deathRite.kind,item);
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     await message.update({[flag]:'running'});
     try{
@@ -1998,7 +2497,7 @@ export async function resolveRequest(message,resuming=false) {
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     await message.update({[flag]:'running'});
     try{
-      const outcome=await drainStygianEnergy(item.actor,target.actor);
+      const outcome=await drainStygianEnergy(item.actor,target.actor,c.stygianDrain);
       await message.update({[flag]:'done',content:'<p>'+esc(item.name)+' · '+esc(target.name)+'. '+esc(outcome)+'</p>'});
     }catch(error){
       await message.update({[flag]:'interrupted',content:'<p>Dreno interrompido: '+esc(error.message)+'</p>'});
@@ -2006,15 +2505,15 @@ export async function resolveRequest(message,resuming=false) {
     }
     return;
   }
-  if(c.uncreationLimit){
+  if(c.uncreationLimit||c.undoFx){
     if(!karmaCost)throw Error('Confirme o Karma de Desfazer.');
     const target=canvas.tokens.get(targetIds[0]);
-    const base=await validateUncreation(target,c.uncreationLimit);
+    const base=await validateUncreation(target,c.uncreationLimit,c.undoFx);
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     await message.update({[flag]:'running'});
     try{
       await payFxKarma(item.actor,karmaCost);
-      const outcome=await resolveUncreation({token:target,base,item,level,force:karmaCost.force,message,scene,applyMarker});
+      const outcome=await resolveUncreation({token:target,base,item,level,force:karmaCost.force,message,scene,applyMarker,fx:c.undoFx});
       await message.update({[flag]:'done',content:'<p>'+esc(target.name)+' '+esc(outcome)+' Karma gasto: '+karmaCost.spent+'.</p>'});
     }catch(error){
       await message.update({[flag]:'interrupted',content:'<p>Desfazer foi interrompida: '+esc(error.message)+'</p>'});
@@ -2040,21 +2539,22 @@ export async function resolveRequest(message,resuming=false) {
     if(!karmaCost)throw Error('Confirme o Karma de '+item.name+'.');
     const profile=c.bloodCurse??c.manaBlade;
     const EF=energyKey(item.actor,'EF'),current=item.actor.system[EF].value;
-    if(c.bloodCurse&&(!Number.isFinite(current)||current<1))throw Error('O ritual exige 1 EF disponível.');
+    const sacrifice=c.bloodCurse?.sacrifice??1;
+    if(c.bloodCurse&&(!Number.isFinite(current)||current<sacrifice))throw Error('O ritual exige '+sacrifice+' EF disponível.');
     const eligible=(request.weaponTokens??[]).map(id=>canvas.tokens.get(id)).filter(token=>
       token?.actor&&Math.hypot(token.center.x-source.object.center.x,token.center.y-source.object.center.y)<=2*scale);
     const weapons=resolveWeaponIds(eligible,item.actor,request.weaponEnchantments,profile.weapons);
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     await message.update({[flag]:'running'});
     await payFxKarma(item.actor,karmaCost);
-    if(c.bloodCurse)await item.actor.update({['system.'+EF+'.value']:current-1});
+    if(c.bloodCurse)await item.actor.update({['system.'+EF+'.value']:current-sacrifice});
     await attachWeaponEnchantment(weapons,item,profile,c.bloodCurse?'blood':'mana',c,message,applyMarker);
     if(animation.enabled&&animation.automatic)try{
       await playAnimation(item,{...animation,timeMode:'instant'},{game,canvas,sequencer:globalThis.Sequencer,
         SequenceClass:globalThis.Sequence,sourceToken:source.object});
     }catch(error){console.warn('Visual de '+item.name+' indisponível',error);}
     await message.update({[flag]:'done',content:'<p>'+esc(item.name)+' · '+weapons.map(weapon=>esc(weapon.name)).join(', ')+
-      (c.bloodCurse?'. 1 EF sacrificada.':'.')+' Karma gasto: '+karmaCost.spent+'.</p>'});
+      (c.bloodCurse?'. '+sacrifice+' EF sacrificada.':'.')+' Karma gasto: '+karmaCost.spent+'.</p>'});
     return;
   }
   if(c.bladeEnchantment){
@@ -2087,7 +2587,9 @@ export async function resolveRequest(message,resuming=false) {
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     await message.update({[flag]:'running'});
     try{
-      await createConjuredWeapons(item.actor,item,c,target,message.id,message.whisper,applyMarker,async()=>{if(karmaCost)await payFxKarma(item.actor,karmaCost);},karmaCost?.force??c.fa);
+      const owner=c.armament.natureGear&&c.targetMode!=='self'?target?.actor:item.actor;
+      if(!owner)throw Error('Marque quem recebe o equipamento.');
+      await createConjuredWeapons(owner,item,c,c.armament.natureGear?null:target,message.id,message.whisper,applyMarker,async()=>{if(karmaCost)await payFxKarma(item.actor,karmaCost);},karmaCost?.force??c.fa);
       if((c.manaBlade||c.armament.grip)&&animation.enabled&&animation.automatic)try{
         await playAnimation(item,{...animation,timeMode:'instant'},{game,canvas,sequencer:globalThis.Sequencer,
           SequenceClass:globalThis.Sequence,sourceToken:source.object});
@@ -2113,10 +2615,10 @@ export async function resolveRequest(message,resuming=false) {
       try{
         await payFxKarma(item.actor,karmaCost);
         if(combat)await item.actor.setFlag(MODULE_ID,'challengeBattle',combat.id);
-        const answer=await spellResistance(target.actor,karmaCost.force,'Magía',{whisper:message.whisper,card:message,token:target});
+        const answer=request.variant==='aceita'?{success:false}:await spellResistance(target.actor,karmaCost.force,'Magía',{whisper:message.whisper,card:message,token:target});
         if(typeof answer?.success!=='boolean')throw Error('O sistema não retornou o resultado da RM.');
         const firstCritical=c.challengeCritical?'O primeiro crítico do desafiado torna-se um ataque normal de 100% na EF. A mesa converte o resultado e registra o uso.':'';
-        await applyMarker(item.actor,item,{...c,markerKey:message.id,battleGrant:{...c.battleGrant,opponent:target.actor.uuid,column:c.challengeColumn,refill:c.challengeRefill},
+        await applyMarker(item.actor,item,{...c,markerKey:message.id,battleGrant:{...c.battleGrant,opponent:target.actor.uuid,column:c.challengeColumn,refill:c.challengeRefill,recovery:c.challengeRecovery??20},
           uses:c.challengeCritical?1:undefined,usesKeepEffect:c.challengeCritical,usesExhaustedLabel:'Primeiro crítico já convertido',
           effectNote:c.effectNote+' Oponente: '+target.name+'. '+firstCritical},source.object,message.id,message.whisper);
         if(!answer.success)await applyMarker(target.actor,item,{...c,markerKey:message.id,battleGrant:{...c.battleGrant,kind:'challenged'},
@@ -2134,14 +2636,17 @@ export async function resolveRequest(message,resuming=false) {
       return;
     }
   }
-  if(c.honorOath){
+  if(c.honorOath&&rule?.oathFx){
+    if(!karmaCost)throw Error('Confira o Karma de Honra.');
+    c.honorOathState={force:rule.oathFx.oathForce||karmaCost.force,fx:rule.oathFx};
+  }else if(c.honorOath){
     if(!karmaCost)throw Error('Confirme o Karma de Honra.');
     const window=validateOathEvent(item.actor,level,request.amount,game);
     c.honorOathState={force:karmaCost.force};
     if(window.manualBoundary)c.effectNote+=' Confira o fim deste período no calendário da mesa.';
   }
   if(c.honorBond){
-    c.boundHonorRelic=validateHonorBond(scene.tokens.get(targetIds[0])?.actor,request.honorWeapon,level);
+    c.boundHonorRelic=validateHonorBond(scene.tokens.get(targetIds[0])?.actor,request.honorWeapon,level,c.honorBond);
   }
   if(c.flyingServant){
     if(!karmaCost)throw Error('Confirme o Karma de Servo Voador.');
@@ -2169,6 +2674,7 @@ export async function resolveRequest(message,resuming=false) {
       if(c.insightTests)await applyInsight({item,c:{...c,fa:karmaCost.force},source,target,scene,message,combat,applyMarker});
       else await startPredator({item,c:{...c,fa:karmaCost.force},source,scene,message,applyMarker});
       await message.update({[flag]:'done',content:c.insightTests?'<p>Perspicácia iniciou a análise. Os testes de RM começam no próximo turno do oponente.</p>':
+        c.predatorSight?.deathGaze?'<p>Presença Mortal ativa. Abra a magia novamente para registrar quem encarou o evocador.</p>':
         '<p>Olhar do Predador ativo. Abra a magia novamente para observar uma presa ou registrar quem contemplou sua face.</p>'});
     }catch(error){
       await message.update({[flag]:'interrupted',content:'<p>'+esc(error.message)+'</p>'});
@@ -2179,7 +2685,7 @@ export async function resolveRequest(message,resuming=false) {
   if(c.trueAssimilation){
     if(!karmaCost)throw Error('Confirme o Karma da evocação.');
     const native=await import('/systems/'+game.system.id+'/modules/spellEffectLevels.mjs');
-    const plan=await prepareTrueAssimilation(item,c,request.trueCopy,source,targetIds.map(id=>scene.tokens.get(id)),scene,native);
+    const plan=await prepareTrueAssimilation(item,c,request.trueCopy,source,targetIds.map(id=>scene.tokens.get(id)),scene,native,sender);
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     await message.update({[flag]:'running'});
     try{
@@ -2191,27 +2697,32 @@ export async function resolveRequest(message,resuming=false) {
     }
     return;
   }
+  if(rule?.holdSpell){
+    await retainSpell({item,record,rule,source,message,karma:karmaCost,pay:payFxKarma,applyMarker});
+    return;
+  }
   if(c.spellAssimilation){
     const target=scene.tokens.get(targetIds[0]);
     if(!karmaCost||targetIds.length!==1||!target?.actor||target.actor.uuid===item.actor.uuid||
       !['Personagem','NPC'].includes(target.actor.type)||!Number.isFinite(Number(target.actor.system.rm)))
       throw Error('Marque outra criatura com RM para abrir o elo de Assimilação.');
-    if(assimilationLink(item)||copiedEffects(item.actor).length>=3)
-      throw Error('Já existe um elo ativo ou três magias estão assimiladas.');
+    const rule=c.spellAssimilation,rounds=rule.rounds??7;
+    if(assimilationLink(item)||assimilationEffects(item.actor,rule).length>=(rule.slots??3))
+      throw Error('Já existe um elo ativo ou as vagas de Assimilação estão ocupadas.');
     const blocked=await enforcePeace(scene,source,[target],{spell:true,attack:true,whisper:message.whisper});
     if(blocked.has(target.id))throw Error('A área de paz protege o alvo.');
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     await message.update({[flag]:'running'});
     try{
       await payFxKarma(item.actor,karmaCost);
-      const outcome=await spellResistance(target.actor,c.fa,'Magía',{whisper:message.whisper,card:message,token:target});
+      const outcome=rule.rm===false?{success:false,skipped:true}:await spellResistance(target.actor,rule.force||c.fa,'Magía',{whisper:message.whisper,card:message,token:target});
       if(typeof outcome?.success!=='boolean')throw Error('Atualize o sistema para retornar o resultado da RM.');
       if(!outcome.success)await applyMarker(item.actor,item,{
         effectName:'Assimilação · elo com '+target.name,effectNote:c.effectNote,markerKey:'assimilation-link',
-        reviewedLevel:c.reviewedLevel,duration:7,unit:'rounds',combatLimitRounds:7,
+        reviewedLevel:c.reviewedLevel,duration:rounds,unit:'rounds',combatLimitRounds:rounds,
         assimilationLink:{target:target.uuid,source:source.uuid,level:c.reviewedLevel,rule:c.spellAssimilation}
       },source.object,message.id,message.whisper);
-      await message.update({[flag]:'done',content:'<p>'+esc(target.name)+(outcome.success?': passou na RM.':': falhou na RM. Elo aberto por sete rodadas.')+'</p>'});
+      await message.update({[flag]:'done',content:'<p>'+esc(target.name)+(outcome.success?': passou na RM.':(outcome.skipped?': sem teste.':outcome.waived?': aceitou o efeito.':': falhou na RM.')+' Elo aberto por '+rounds+' rodada(s).')+'</p>'});
     }catch(error){
       await message.update({[flag]:'interrupted',content:'<p>'+esc(error.message)+'</p>'});
       throw error;
@@ -2251,7 +2762,7 @@ export async function resolveRequest(message,resuming=false) {
   }
   if(c.assimilated){
     if(!karmaCost)throw Error('Confirme o Karma da magia.');
-    const memory=validateAssimilation(item.actor,c.reviewedLevel,targetIds.map(id=>scene.tokens.get(id)),request.assimilated);
+    const memory=validateAssimilation(item.actor,c.reviewedLevel,targetIds.map(id=>scene.tokens.get(id)),request.assimilated,c.assimilated,c.minTargets);
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     await message.update({[flag]:'running'});
     try{
@@ -2270,13 +2781,13 @@ export async function resolveRequest(message,resuming=false) {
     if(!karmaCost)throw Error('Confirme o Karma da magia.');
     const target=scene.tokens.get(targetIds[0]);
     if(!target?.actor||!['Personagem','NPC'].includes(target.actor.type))throw Error('Marque a pessoa tocada.');
-    const choices=validateTraining(target.actor,c.reviewedLevel,request.providential);
+    const choices=validateTraining(target.actor,c.reviewedLevel,request.providential,c.sightFx);
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     await message.update({[flag]:'running'});
     try{
       await payFxKarma(item.actor,karmaCost);
       await queueTraining(target.actor,item,c,target,message,choices,applyMarker);
-      await message.update({[flag]:'done',content:'<p><strong>'+esc(item.name)+'</strong> · '+esc(target.name)+' aguarda duas horas de sono. Karma gasto: '+karmaCost.spent+'.</p>'});
+      await message.update({[flag]:'done',content:'<p><strong>'+esc(item.name)+'</strong> · '+esc(target.name)+' aguarda '+(c.sightFx?.sleepSeconds??7200)+' segundos de sono. Karma gasto: '+karmaCost.spent+'.</p>'});
     }catch(error){
       await message.update({[flag]:'interrupted',content:'<p>'+esc(error.message)+' Confira o Karma antes de repetir.</p>'});
       throw error;
@@ -2290,7 +2801,7 @@ export async function resolveRequest(message,resuming=false) {
     if(command){
       if(new Set(tokens.map(token=>token.actor.uuid)).size!==tokens.length||
         tokens.some(token=>!['NPC','Personagem'].includes(token.actor.type)))throw Error('Marque fichas distintas.');
-      assertSleeping(tokens);
+      if(!c.dream.tableSleep)assertSleeping(tokens);
     }
     const recipients=command?[]:await dreamRecipients(request.dreamRecipients,item.actor,sender,c.dream.max);
     const flag='flags.'+MODULE_ID+'.castRequest.status';
@@ -2318,7 +2829,7 @@ export async function resolveRequest(message,resuming=false) {
     await message.update({[flag]:'running'});
     try{
       await payFxKarma(item.actor,karmaCost);
-      const result=await deliverMusic(reached,consent,karmaCost.force,message,record.subject);
+      const result=await deliverMusic(reached,consent,karmaCost.force,message,record.subject,c.sightFx?.musicRM!==false);
       await message.update({[flag]:'done',content:'<p>'+esc(item.name)+' · Karma gasto: '+karmaCost.spent+'.</p>'+result+(reached.length<tokens.length?'<p>A Proteção Mental bloqueou a mensagem de '+(tokens.length-reached.length)+' destinatário(s).</p>':'')});
     }catch(error){
       await message.update({[flag]:'interrupted',content:'<p>'+esc(error.message)+' Confira a entrega e o Karma antes de repetir.</p>'});
@@ -2331,7 +2842,7 @@ export async function resolveRequest(message,resuming=false) {
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     const targets=[...new Map(targetIds.map(id=>scene.tokens.get(id)).filter(token=>token?.actor)
       .map(token=>[token.actor.uuid,token])).values()];
-    if(targets.some(token=>!['NPC','Personagem'].includes(token.actor.type)))throw Error('Marque personagens ou PNJs em cena.');
+    if(!c.militaryBrief?.briefTerm&&targets.some(token=>!['NPC','Personagem'].includes(token.actor.type)))throw Error('Marque personagens ou PNJs em cena.');
     if(c.militaryBrief&&!targets.length)throw Error('Marque os indivíduos observados.');
     await message.update({[flag]:'running'});
     try{
@@ -2342,8 +2853,8 @@ export async function resolveRequest(message,resuming=false) {
         const recipients=[...new Map([source,...targets].map(token=>[token.actor.uuid,token])).values()];
         content='<p>'+esc(item.name)+'</p>'+await applyBattleVision(item,c,scene,recipients,message,applyMarker);
       }else{
-        content='<p><strong>'+esc(item.name)+'</strong> · '+esc(record.subject)+'</p>'+militaryBrief(targets,c.reviewedLevel);
-        if(c.effectCondition)await applyMarker(item.actor,item,{...c,effectNote:c.effectNote+' Fonte: '+record.subject},source.object,message.id,message.whisper);
+        content='<p><strong>'+esc(item.name)+'</strong> · '+esc(record?.subject??targets.map(t=>t.name).join(', '))+'</p>'+militaryBrief(targets,c.reviewedLevel,c.militaryBrief);
+        if(c.effectCondition)await applyMarker(item.actor,item,{...c,effectNote:(c.militaryBrief?.briefCha?'+'+c.militaryBrief.briefCha+' em teste de Carisma que use as informações. ':'' )+c.effectNote+' Fonte: '+(record?.subject??targets.map(t=>t.name).join(', '))},source.object,message.id,message.whisper);
       }
       await message.update({[flag]:'done',content:content+'<p>Karma gasto: '+karmaCost.spent+'.</p>'});
     }catch(error){
@@ -2380,7 +2891,7 @@ export async function resolveRequest(message,resuming=false) {
   const enchantment=c.enchantment?await prepareEnchantment(item,c,scene,targetIds,request.activeEnchantment,
     await import("/systems/"+game.system.id+"/modules/spellEffectLevels.mjs")):null;
   if(enchantment?.cost&&c.enchantment==="break")karmaCost=enchantment.cost;
-  if(c.antiRadius)checkAntimagicSpacing(scene,source.object.center);
+  if(c.antiRadius)checkAntimagicSpacing(scene,source.object.center,c.antiSpacing);
   if(c.resolution==='attack'){
     if(!c.healing){
       verifySeductionAttack(item.actor,targetIds.map(id=>scene.tokens.get(id)));
@@ -2420,7 +2931,7 @@ export async function resolveRequest(message,resuming=false) {
   }
   if(c.hydraArmor){await setHydraHeads(item,request.amount,message);return;}
   if(c.hydraVenom){
-    await resolveHydraVenom({item,target:scene.tokens.get(targetIds[0])?.object,heads:request.amount,message,applyMarker});
+    await resolveHydraVenom({item,settings:c.hydraVenom,target:scene.tokens.get(targetIds[0])?.object,heads:request.amount,message,applyMarker});
     return;
   }
   if(c.creatureRoster){
@@ -2459,7 +2970,7 @@ export async function resolveRequest(message,resuming=false) {
     return;
   }
   if(c.pazuzuMode){await handlePazuzuGrip({item,c,source,target:scene.tokens.get(targetIds[0]),message,applyMarker});return;}
-  if(c.nilromMode){await resolveNilromPower({item,c,source,message,applyMarker});return;}
+  if(c.nilromMode){await resolveNilromPower({item,c,source,target:scene.tokens.get(targetIds[0]),message,applyMarker});return;}
   if(c.creatureGaze){await handleCreatureGaze({item,c,source,scene,targetIds,record,message,applyMarker});return;}
   if(c.creatureRelease){await releaseCreatureGrip(item,scene.tokens.get(targetIds[0]),message);return;}
   if(c.morph){await startMorph({item,c,source,target:scene.tokens.get(targetIds[0]),message,applyMarker});return;}
@@ -2474,7 +2985,8 @@ export async function resolveRequest(message,resuming=false) {
   if(c.wildFrenzy){
     if(!karmaCost)throw Error('Confirme o Karma de Selvageria.');
     const manual=sender.isGM&&Array.isArray(request.terrainKnown)?request.terrainKnown:[];
-    const targets=wildFrenzyTargets(scene,source,manual);
+    const targets=wildFrenzyTargets(scene,source,manual,c.wildFrenzy);
+    if(!targets.length)throw Error('Indique pelo menos um alvo para Selvageria.');
     const whisper=targets.some(token=>token.hidden)?game.users.filter(user=>user.isGM).map(user=>user.id):message.whisper;
     const flag='flags.'+MODULE_ID+'.castRequest.status',card=await itemCard(item);
     await message.update({[flag]:'running',whisper});
@@ -2534,7 +3046,7 @@ export async function resolveRequest(message,resuming=false) {
     return;
   }
   if(c.telekinesis){
-    if(!karmaCost&&!consumePower&&c.lightningPower!=='magnet')throw Error('Confirme o Karma ou a reserva diária de Telecinese.');
+    if(!karmaCost&&!consumePower&&!c.innatePower&&c.lightningPower!=='magnet')throw Error('Confirme o Karma ou a reserva diária de Telecinese.');
     const plan=prepareTelekinesis(c,scene,source,targetIds,request.telekinesisTargets,sender);
     const flag='flags.'+MODULE_ID+'.castRequest.status';
     const card=await itemCard(item);
@@ -2544,7 +3056,7 @@ export async function resolveRequest(message,resuming=false) {
       if(consumePower)await consumePower();
       const force=karmaCost?.force??c.fa;
       const {rows,affected}=await resolveTelekinesis(plan,{item,config:c,source,message,force,applyMarker});
-      const cost=karmaCost?'Karma gasto: '+karmaCost.spent+' · FA: '+force:c.lightningPower==='magnet'?'Magnetismo · poder inato.':'Um uso da reserva diária registrado.';
+      const cost=karmaCost?'Karma gasto: '+karmaCost.spent+' · FA: '+force:c.lightningPower==='magnet'?'Magnetismo · poder inato.':consumePower?'Um uso da reserva registrado.':'Telecinese · poder inato.';
       await message.update({[flag]:'done',content:card+'<h3 class="mediaeval rola">Resumo da magia</h3><p>'+cost+'</p>'+rows.map(row=>'<p>'+esc(row)+'</p>').join('')});
       if(animation.enabled&&affected.length)try{
         await playAnimation(item,{...animation,timeMode:'animation'},{game,canvas,sequencer:globalThis.Sequencer,SequenceClass:globalThis.Sequence,
@@ -2586,7 +3098,7 @@ export async function resolveRequest(message,resuming=false) {
     await message.update({[flag]:'running'});
     try{
       await payFxKarma(item.actor,karmaCost);
-      const rows=await applyDemonControl(plan,item,c,karmaCost.force,message,record.subject,applyMarker);
+      const rows=await applyDemonControl(plan,item,c,karmaCost.force,message,record?.subject,applyMarker);
       await message.update({[flag]:'done',content:'<p><strong>'+esc(item.name)+'</strong> · Karma gasto: '+karmaCost.spent+'.</p>'+rows});
     }catch(error){
       await message.update({[flag]:'interrupted',content:'<p>'+esc(error.message)+' Confira os efeitos e o Karma antes de tentar novamente.</p>'});
@@ -2601,7 +3113,7 @@ export async function resolveRequest(message,resuming=false) {
     await message.update({[flag]:'running'});
     try{
       await payFxKarma(item.actor,karmaCost);
-      const fa=c.banishment.kind==='return'?c.reviewedLevel:karmaCost.force;
+      const fa=c.banishment.force===undefined&&c.banishment.kind==='return'?c.reviewedLevel:c.banishment.force||karmaCost.force;
       const results=c.banishment.kind==='turn'?await resolveTurning(targets,fa,message,{item,config:c,applyMarker}):await resolveBanishment(targets,fa,message);
       await message.update({[flag]:'done',content:'<p><strong>'+esc(item.name)+'</strong> · Karma gasto: '+karmaCost.spent+'.</p>'+results});
     }catch(error){
@@ -2611,15 +3123,18 @@ export async function resolveRequest(message,resuming=false) {
     return;
   }
   if(c.transport){
-    if(!karmaCost&&!c.powerLimit)throw Error('Confirme o Karma do transporte.');
+    if(!karmaCost&&!c.powerLimit&&!c.innatePower)throw Error('Confirme o Karma do transporte.');
     if(request.dimTier!==undefined){
-      const companion=c.transport.kind==='group'&&nativeDimensionalChoice(item,request.dimTier,reviewedTiers);
+      const companion=c.transport.kind==='group'&&(c.transport.combineLevels??[5,7]).includes(request.dimTier)&&nativeDimensionalChoice(item,request.dimTier,reviewedTiers);
       if(!companion)throw Error('O evocador não conhece esse nível de Transporte Dimensional.');
       const native=await import('/systems/'+game.system.id+'/modules/spellEffectLevels.mjs');
-      const limits=fxKarmaLimits(native,item),spent=karmaCost.spent+request.dimTier;
+      const remainder=karmaCost.centerUsed==null?0:Math.max(0,powerDiscount(item)-karmaCost.centerUsed);
+      const limits=fxKarmaLimits(native,item),spent=karmaCost.spent+Math.max(0,request.dimTier-remainder);
       if(request.dimTier>limits.stage||spent>limits.available+limits.sphere)throw Error('Karma insuficiente para combinar as duas magias.');
-      karmaCost={...limits,spent,force:karmaCost.force,sphereDraw:Math.max(0,spent-limits.available)};
-      c.transport={...c.transport,distance:c.transport.distance+reviewedRule(companion,request.dimTier).transport.distance};
+      karmaCost={...limits,spent,force:karmaCost.force,paymentMode:karmaCost.paymentMode,sphereDraw:Math.max(0,spent-limits.available)};
+      const secondary=reviewedRule(companion,request.dimTier).transport;
+      c.transport={...c.transport,distance:c.transport.distance+secondary.distance,
+        limitDistance:c.transport.limitDistance!==false&&secondary.limitDistance!==false};
     }
     const plan=prepareTransport(scene,source,c,request,sender);
     const flag=`flags.${MODULE_ID}.castRequest.status`;
@@ -2749,7 +3264,7 @@ export async function resolveRequest(message,resuming=false) {
     return;
   }
   if(c.hawkBondAction){
-    await resolveHawkBond({item,c,scene,source,targetIds,record,message,applyMarker,sender});
+    await resolveHawkBond({item,c,scene,source,targetIds,record,message,applyMarker,sender,settings:rule?.hawkSettings});
     return;
   }
   if(c.combatBeast){
@@ -2794,6 +3309,10 @@ export async function resolveRequest(message,resuming=false) {
     await invokeSoulRite({item,c,source,scene,record,message,sender,karma:karmaCost,pay:payFxKarma,applyMarker,target:scene.tokens.get(targetIds[0])});
     return;
   }
+  if(rule?.imageBody){
+    await startProjection({item,source,message,c,rule,karma:karmaCost,pay:payFxKarma,applyMarker});
+    return;
+  }
   if(c.temporalTranspose){
     await prepareTypedTransposition({item,c,source,message,karma:karmaCost,pay:payFxKarma,applyMarker});
     return;
@@ -2811,7 +3330,7 @@ export async function resolveRequest(message,resuming=false) {
     return;
   }
   if(c.animalTattoo){
-    await startAnimalTattoo({item,c,source,scene,targetIds,record,message,karma:karmaCost,pay:payFxKarma});
+    await startAnimalTattoo({item,c,applyMarker,source,scene,targetIds,record,message,karma:karmaCost,pay:payFxKarma});
     return;
   }
   if(c.revisedShape){
@@ -2824,6 +3343,21 @@ export async function resolveRequest(message,resuming=false) {
   }
   if(c.deathSonnet){
     await invokeSonnet({item,c,source,scene,record,message,request,karma:karmaCost,pay:payFxKarma,applyMarker,sender});
+    return;
+  }
+  if(c.blessedField){
+    await castBlessedField({item,c,scene,source,request,message,karma:karmaCost,pay:payFxKarma,applyMarker});
+    return;
+  }
+  if(c.divineAura){
+    const selected=Array.isArray(request.terrainKnown)?request.terrainKnown:[];
+    const attackers=scene.tokens.filter(t=>t.actor&&selected.includes(t.id)).map(t=>t.actor.uuid);
+    c.divineAura={...c.divineAura,attackers};
+    c.effectName='Aura Divina · −'+c.divineAura.penalty+' coluna(s)';
+    if(!c.divineAura.all)c.effectNote+=' Atacantes marcados: '+attackers.length+'.';
+  }
+  if(c.manaDome){
+    await invokeManaDome({item,c,source,scene,request,message,karma:karmaCost,pay:payFxKarma,applyMarker});
     return;
   }
   if(c.ancestralTotem){
@@ -2877,16 +3411,40 @@ export async function resolveRequest(message,resuming=false) {
     await resolveStygianAura({item,c,record,scene,source,targetIds,message,sender,applyMarker});
     return;
   }
+  if(rule?.couragePack){
+    await openCouragePack({item,c,rule,source,others:targetIds.map(id=>scene.tokens.get(id)),message,karma:karmaCost,pay:payFxKarma,applyMarker});
+    return;
+  }
+  if(rule?.lifeBond){
+    await openLifeBond({item,c,rule,source,others:targetIds.map(id=>scene.tokens.get(id)),message,karma:karmaCost,pay:payFxKarma,applyMarker});
+    return;
+  }
+  if(rule?.mutualPool){
+    await openMutual({item,c,rule,source,other:scene.tokens.get(targetIds[0]),message,karma:karmaCost,pay:payFxKarma,applyMarker});
+    return;
+  }
+  if(rule?.bardDuet){
+    await singDuet({item,c,profile:rule.bardDuet,source,target:scene.tokens.get(targetIds[0]),message,karma:karmaCost,pay:payFxKarma,sender,applyMarker});
+    return;
+  }
   if(c.mysticDuet){
     await prepareMysticDuet({item,c,source,targets:targetIds.map(id=>scene.tokens.get(id)),message,karma:karmaCost,pay:payFxKarma,sender,applyMarker});
     return;
   }
   if(c.naturalPair){
-    await prepareNaturalPair({item,c,record,message,request,karma:karmaCost,pay:payFxKarma,reviewedTiers});
+    await prepareNaturalPair({item,c,link:rule?.naturalLink,record,message,request,karma:karmaCost,pay:payFxKarma,reviewedTiers});
+    return;
+  }
+  if(rule?.pawn){
+    await openPawn({item,c,rule,source,message,record,amount:request.amount,karma:karmaCost,pay:payFxKarma,applyMarker});
+    return;
+  }
+  if(rule?.offering){
+    await openBloodOffering({item,c,rule,source,message,karma:karmaCost,pay:payFxKarma,applyMarker,resist:spellResistance});
     return;
   }
   if(c.cambuOffer){
-    await openOffering({item,c,message,record,karma:karmaCost,pay:payFxKarma});
+    await openOffering({item,c,message,record,exchange:rule?.exchange,karma:karmaCost,pay:payFxKarma});
     return;
   }
   if(c.familiar){
@@ -2898,7 +3456,7 @@ export async function resolveRequest(message,resuming=false) {
     return;
   }
   if(c.intensify){
-    await prepareIntensify({item,c,record,message,request,karma:karmaCost,pay:payFxKarma,allTiers:reviewedTiers});
+    await prepareIntensify({item,c,record,message,request,karma:karmaCost,pay:payFxKarma,allTiers:other=>fireballTiers(other)??reviewedTiers(other)});
     return;
   }
   if(c.possession){
@@ -2912,15 +3470,15 @@ export async function resolveRequest(message,resuming=false) {
     return;
   }
   if(c.demonFear){
-    await resolveDemonFear({item,c,source,scene,message,applyMarker});
+    await resolveDemonFear({item,c,source,scene,targetIds,message,applyMarker});
     return;
   }
   if(c.animalFusion){
-    await invokeNaturalFusion({item,c,source,scene,record,message,karma:karmaCost,pay:payFxKarma,applyMarker});
+    await invokeNaturalFusion({item,c,source,scene,record,targetIds,message,karma:karmaCost,pay:payFxKarma,applyMarker});
     return;
   }
   if(c.animalMimic){
-    await mimicAnimals({item,c,source,target:scene.tokens.get(targetIds[0]),scene,record,message,sender,karma:karmaCost,pay:payFxKarma,applyMarker});
+    await mimicAnimals({item,c,source,target:c.animalMimic.beast?source:scene.tokens.get(targetIds[0]),scene,record,message,sender,karma:karmaCost,pay:payFxKarma,applyMarker});
     return;
   }
   if(c.animalGrowth){
@@ -3014,7 +3572,7 @@ export async function resolveRequest(message,resuming=false) {
     return;
   }
   if(c.musicSync){
-    await synchronizeMusic({item,c,record,source,target:scene.tokens.get(targetIds[0]),scene,message,karma:karmaCost,pay:payFxKarma});
+    await synchronizeMusic({item,c,settings:rule?.syncFx,record,source,target:scene.tokens.get(targetIds[0]),scene,message,karma:karmaCost,pay:payFxKarma});
     return;
   }
   if(c.reproduceSpell){
@@ -3033,7 +3591,7 @@ export async function resolveRequest(message,resuming=false) {
     await prepareAnalogousMiracle({item,c,record,source,message,karma:karmaCost,pay:payFxKarma,applyMarker});
     return;
   }
-  if(c.persistenceBonus){
+  if(c.persistenceBonus||c.retryFx){
     await resolvePersistence({item,c,record,message,karma:karmaCost,pay:payFxKarma});
     return;
   }
@@ -3047,6 +3605,10 @@ export async function resolveRequest(message,resuming=false) {
   }
   if(c.creatureRepertoire){
     await resolveCreatureRepertoire({item,c,record,scene,source,sender,message});
+    return;
+  }
+  if(c.vitalKit){
+    await resolveVitalKit({item,c,record,token:scene.tokens.get(targetIds[0]),message,karma:karmaCost,pay:payFxKarma,applyMarker});
     return;
   }
   if(c.perfection){
@@ -3084,7 +3646,11 @@ export async function resolveRequest(message,resuming=false) {
   }
   if(c.cruineJudgement||c.fertility){
     const context={item,c,scene,source,ids:targetIds,sender,record,request,message,karma:karmaCost,pay:payFxKarma,applyMarker};
-    if(c.cruineJudgement)await applyCruineVerdict(context);else await applyFertility(context);
+    if(c.cruineJudgement)await applyCruineVerdict(context);else await applyFertility({...context,settings:rule});
+    return;
+  }
+  if(c.imprintFx){
+    await imprintSpell({item,c,target:scene.tokens.get(targetIds[0]),message,record,karma:karmaCost,pay:payFxKarma,applyMarker,reviewedTiers});
     return;
   }
   if(c.ultimateTree){
@@ -3092,7 +3658,7 @@ export async function resolveRequest(message,resuming=false) {
     else await animateFinalTrees({item,c,scene,source,sender,request,targetIds,message,karma:karmaCost,pay:payFxKarma});
     return;
   }
-  if(c.reanimateHours){
+  if(c.reanimateHours||c.reviveFx){
     await reanimateCorpse({item,c,scene,target:scene.tokens.get(targetIds[0]),sender,record,message,karma:karmaCost,pay:payFxKarma});
     return;
   }
@@ -3117,6 +3683,7 @@ export async function resolveRequest(message,resuming=false) {
     return;
   }
   if(c.heroicBlood){
+    if(rule?.bloodFx)c.bloodFx=rule.bloodFx;
     await resolveHeroicBlood({item,c,source,scene,sender,record,message,karma:karmaCost,pay:payFxKarma,applyMarker});
     return;
   }
@@ -3138,6 +3705,10 @@ export async function resolveRequest(message,resuming=false) {
   }
   if(c.badLuck){
     await resolveBadLuck({item,c,target:scene.tokens.get(targetIds[0]),scene,source,message,request,karma:karmaCost,pay:payFxKarma,applyMarker});
+    return;
+  }
+  if(c.memoryLink){
+    await resolveMemoryLink({item,c,target:scene.tokens.get(targetIds[0]),message,karma:karmaCost,pay:payFxKarma,applyMarker});
     return;
   }
   if(c.seduction){
@@ -3164,7 +3735,7 @@ export async function resolveRequest(message,resuming=false) {
     const entry=await resolveNoise({item,c,scene,source,request,record,message,karma:karmaCost,applyMarker,pay:payFxKarma});
     const visual=item.getFlag(MODULE_ID,'jb2aFx')?animation:{...animation,enabled:true,automatic:true,file:'jb2a.soundwave.01.blue'};
     if(entry&&visual.enabled&&visual.automatic)try{
-      const config={...visual,mode:'area',timeMode:'animation',area:visualArea({shape:'circle',distance:entry.kind==='fascination'?8:entry.radius,width:1,angle:360},{origin:entry.origin,direction:0},scene)};
+      const config={...visual,mode:'area',timeMode:'animation',area:visualArea({shape:'circle',distance:entry.radius||8,width:1,angle:360},{origin:entry.origin,direction:0},scene)};
       await playAnimation(item,config,{game,canvas,sequencer:globalThis.Sequencer,SequenceClass:globalThis.Sequence,
         area:config.area,sourceToken:source.object,user:{isGM:true,targets:new Set()}});
     }catch(error){console.warn('Visual sonoro indisponível.',error);}
@@ -3213,11 +3784,11 @@ export async function resolveRequest(message,resuming=false) {
     }
     if(c.preparedSummon)c.summons=await preparedEntries(item.actor,c,request.summonForms,sender);
     if(record)c.summonOrder=record.subject;
-    if(c.chronogenesis)validateCronogenesis(item.actor.uuid,c.chronogenesis.kind);
+    if(c.chronogenesis)validateCronogenesis(item.actor.uuid,c.chronogenesis.kind,c.chronogenesis);
     const physicalCost=c.chronogenesis?cronogenesisPayment(item.actor,c.chronogenesis):null;
     await scheduleSummons(item,c,request,message,sender,karmaCost||physicalCost||consumePower?async(deformed)=>{
-      if(karmaCost)await payFxKarma(item.actor,karmaCost,deformedPayment(deformed));
-      if(physicalCost)await item.actor.update(physicalCost);
+      if(karmaCost)await payFxKarma(item.actor,karmaCost,{...deformedPayment(deformed),...physicalCost});
+      else if(physicalCost)await item.actor.update(physicalCost);
       if(consumePower)await consumePower();
     }:null);
     await processSummonJobs();
@@ -3246,6 +3817,17 @@ export async function resolveRequest(message,resuming=false) {
     }
   }
   if(c.moveCasterDistance){
+    let continuation;
+    if(c.shadowHop==='repeat'){
+      continuation=item.actor.effects.find(e=>{
+        const state=e.getFlag(MODULE_ID,'spellTimer');
+        if(e.disabled||e.isSuppressed||state?.source!==item.uuid||state.expired||state.shadowHop?.level!==c.reviewedLevel)return false;
+        const now=state.clock==='world'?game.time.worldTime:calendarNow(game);
+        return (state.endsAt==null||now!=null&&now<state.endsAt)&&(state.remainingUses==null||state.remainingUses>0);
+      });
+      if(!continuation)throw Error('Não há saltos ativos deste nível. Escolha Evocar e saltar.');
+      c.moveCasterDistance=continuation.getFlag(MODULE_ID,'spellTimer').shadowHop.distance;
+    }
     const position=source.object?.center;
     const {x,y}=request.origin;
     const rect=canvas.dimensions.sceneRect;
@@ -3258,6 +3840,11 @@ export async function resolveRequest(message,resuming=false) {
     try{
       if(karmaCost)await payFxKarma(item.actor,karmaCost);
       await source.update({x:left,y:top},{animate:false});
+      if(continuation){
+        const left=continuation.getFlag(MODULE_ID,'spellTimer').remainingUses;
+        if(left!=null)await continuation.update({['flags.'+MODULE_ID+'.spellTimer.remainingUses']:left-1,
+          ...(left===1?{disabled:true,['flags.'+MODULE_ID+'.spellTimer.expired']:true}:{})});
+      }
       if(consumePower)await consumePower();
       if(c.effectName)await applyMarker(item.actor,item,c,source.object,message.id,message.whisper);
       await message.update({[`flags.${MODULE_ID}.castRequest.status`]:'done',content:`<p>${esc(item.name)}: evocador deslocado até o ponto escolhido.</p>`});
@@ -3304,6 +3891,8 @@ export async function resolveRequest(message,resuming=false) {
     }
     return;
   }
+  if(rule?.climateFx)return climateCast({item,c,source,message,applyMarker,rule,karma:karmaCost,pay:payFxKarma});
+  if(rule?.sanctify)return sanctify({item,c,rule,record,message,source,karma:karmaCost,pay:payFxKarma,applyMarker});
   if(c.spellWall){
     if(!karmaCost)throw Error('Confirme o Karma da muralha.');
     const wall=prepareWall(scene,source,request,c.spellWall,c.range);
@@ -3327,10 +3916,12 @@ export async function resolveRequest(message,resuming=false) {
     }
     const center=source.object?.center,{x,y}=request.origin,rect=canvas.dimensions.sceneRect;
     const range=c.pointRangePerKnown?c.pointRangePerKnown*Number(item.system.nivel):c.scenePointRange;
-    if(range!==undefined&&(!Number.isFinite(range)||!center||(range===1.5?edgeDistance(scene,source,request.origin,{point:true})*scale:Math.hypot(x-center.x,y-center.y))>range*scale+0.001))
+    if(range!==undefined&&(!Number.isFinite(range)||!center||((range===1.5||range===1)?edgeDistance(scene,source,request.origin,{point:true})*scale:Math.hypot(x-center.x,y-center.y))>range*scale+0.001))
       throw Error('O ponto escolhido deve estar a até '+range+' metros do evocador.');
     if(x<rect.x||y<rect.y||x>=rect.right||y>=rect.bottom)
       throw Error('Escolha um ponto dentro da cena.');
+    if(c.powerCenter&&(!Number.isSafeInteger(request.amount)||request.amount<1||request.amount>rule.amountMax))
+      throw Error('Confira o raio do Centro de Poder.');
     const region=c.terrainZone?.kind==='inviolable'?
       prepareInviolable(scene,c.terrainZone,source,request.amount,request.terrainKnown,level,message.whisper):null;
     if(region&&(!karmaCost||karmaCost.sphereDraw||region.expense>karmaCost.available-karmaCost.spent))
@@ -3338,7 +3929,14 @@ export async function resolveRequest(message,resuming=false) {
     const flag=`flags.${MODULE_ID}.castRequest.status`;
     await message.update({[flag]:'running'});
     try{
-      if(karmaCost)await payFxKarma(item.actor,karmaCost,{},region?.expense??0);
+      const expense=rule?.surfaceAura?.gold??(rule?.gardenFx?.charge?rule.gardenPrice:0);
+      const gold=Number(item.actor.system.dinheiro?.mo);
+      if(expense&&!(gold>=expense))throw Error(rule?.surfaceAura?'Ouro insuficiente para o ritual.':'Ouro insuficiente para o plantio.');
+      if(karmaCost)await payFxKarma(item.actor,karmaCost,expense?{'system.dinheiro.mo':gold-expense}:{},region?.expense??0);
+      if(rule?.matterFx?.allowRM&&record?.trigger&&await weaponResists({actor:item.actor,name:record.subject},Number(record.trigger),karmaCost?.force??c.fa,message.whisper)){
+        await message.update({[flag]:'done',content:'<p>RM bem-sucedida. O material resistiu à magia.</p>'});
+        return;
+      }
       const conflicts=[];
       for(const actor of actorSet.values())for(const effect of actor.effects){
         const timer=effect.getFlag(MODULE_ID,'spellTimer'),point=timer?.scenePoint;
@@ -3353,17 +3951,38 @@ export async function resolveRequest(message,resuming=false) {
         return;
       }
       if(!c.effectName){
-        await message.update({[flag]:"done",content:`<p>${esc(item.name)} · ${esc(record?.subject??scene.name)}. Efeito imediato no ponto indicado.</p>`});
+        await message.update({[flag]:"done",content:`<p>${esc(item.name)} · ${esc(record?.subject??scene.name)}. Efeito imediato no ponto indicado.${rule?.gardenFx?' '+esc(rule.note):''}</p>`});
         return;
       }
       const naturalTrap=c.naturalTrap?prepareTrap(scene,{x,y},c.naturalTrap,c.reviewedLevel+Number(item.actor.system.atributos?.AUR??0),message.whisper):null;
       const terrainZone=region?.zone??(c.terrainZone?prepareTerrainZone(scene,{x,y},c.terrainZone,source,request.terrainKnown,karmaCost?.force??c.fa,message.whisper):null);
       if(region)c.effectNote+=' Raio solicitado: '+region.zone.radius+' m. Karma total: '+(karmaCost.spent+region.expense)+'.';
-      await applyMarker(item.actor,item,c,source.object,message.id,message.whisper,{scenePoint:{sceneId:scene.id,x,y},naturalTrap,terrainZone,castKarma:karmaCost?.spent});
+      const powerCenter=c.powerCenter?{...c.powerCenter,id:message.id,radius:request.amount,excluded:[],detected:[],
+        marked:scene.tokens.filter(t=>t.actor&&(!t.hidden||sender.isGM)&&Array.isArray(request.terrainKnown)&&request.terrainKnown.includes(t.id)).map(t=>t.id),
+        whisper:Array.from(message.whisper)}:null;
+      if(powerCenter)c.effectNote+=' Raio escolhido: '+request.amount+' m.';
+      const materialAction=rule?.materialAction&&materialLab()?{...rule.materialAction,id:message.id}:null;
+      if(materialAction)c.markerKey=message.id;
+      const recordedPoint=await applyMarker(item.actor,item,c,source.object,message.id,message.whisper,{
+        materialAction,rockFx:rule?.rockFx,vineOrder:rule?.vineRoll?{id:message.id,force:rule.vineForce||karmaCost?.force||c.fa}:null,scenePoint:{sceneId:scene.id,x,y},surfaceAura:rule?.surfaceAura?{...rule.surfaceAura,id:message.id}:null,powerCenter,naturalTrap,terrainZone,castKarma:karmaCost?.spent,
+        ...(rule?.domeFx?{domeFx:{...rule.domeFx,id:message.id,keys:[],guests:[],task:null,last:''}}:{}),
+        ...(rule?.magnetFx?{magnetFx:{...rule.magnetFx,id:message.id,force:karmaCost?.force??c.fa}}:{})});
       if(consumePower)await consumePower();
+      let wallNotice='';
+      if(materialAction?.block&&recordedPoint)try{
+        await placeCrystalBarrier(scene,item,message.id,materialAction,x,y);
+      }catch(error){
+        wallNotice='<p>Sem bloqueio automático. Posicione a parede pela mesa.</p>';
+        console.warn('Tagmar FX | Parede de Cristal',error);
+      }
+      if(terrainZone?.kind==='hostile'&&terrainZone.editable&&recordedPoint!==false)await startHostileTerrain(scene,item);
+      if(c.shrinkFx&&recordedPoint===false){
+        await message.update({[flag]:'done',content:'<p>Encolhimento anterior mantido. Karma gasto.</p>'});
+        return;
+      }
       if(c.successCooldownDays)await recordProjectionCooldown(item.actor,c.successCooldownDays);
       if(obsoleteRecords.length)await item.actor.deleteEmbeddedDocuments("ActiveEffect",obsoleteRecords);
-      await message.update({[flag]:'done',content:`<p>${esc(item.name)}: ponto registrado na aba Efeitos.</p>`});
+      await message.update({[flag]:'done',content:`<p>${esc(item.name)}: ponto registrado na aba Efeitos.${rule?.ganisWater?' '+esc(c.effectName)+' · '+esc(c.effectNote):rule?.biomeArea||rule?.pointSummary?' '+esc(c.effectName)+' · '+esc(rule.note):rule?.gardenFx||rule?.magnetFx||rule?.domeFx?' '+esc(rule.note):''}</p>`+wallNotice+materialControls(materialAction)+(rule?.vineRoll?'<button type="button" data-vine-order>Rolar RM '+(rule.gateRoll?'de entrada':'da ordem')+'</button>':'')+(rule?.surfaceAura?'<p>'+esc(c.effectName)+' · '+esc(rule.note)+'</p><div data-aura-surface><label>FA contra a superfície <input type="number" value="1" min="1" max="1000"></label><button type="button">Rolar RM da superfície</button></div>':'')+(powerCenter?'<p>'+esc(c.effectNote)+'</p>'+centerCard(powerCenter):'')+(rule?.domeFx?'<button type="button" data-manage-dome>Gerenciar domo</button>':'')+(rule?.magnetFx?'<button type="button" data-fx-attract>Atrair alvos marcados</button>':'')});
     }catch(error){
       await message.update({[flag]:'interrupted',content:`<p>${esc(error.message)} Confira o Karma e a aba Efeitos antes de repetir.</p>`});
       throw error;
@@ -3393,6 +4012,7 @@ export async function resolveRequest(message,resuming=false) {
   const targets=line??(primary?[primary,...nearby]:autoOpponents?targetIds.map(id=>canvas.tokens.get(id)):canvas.tokens.placeables.filter(t=>t.actor&&(c.shape==='self'||acceptsTarget(source,t,c.targetFilter))&&
     (c.shape==='self'?t.id===source.id:c.shape==='targets'?targetIds?.includes(t.id):
       ((c.targetMode!=='source-area'||['Personagem','NPC'].includes(t.actor.type))&&(!c.areaMarked||targetIds.includes(t.id))&&(c.includeCaster||t.id!==source.id)&&(insideArea(t.center,request.origin,request.direction,c,scale)||anchor&&t.id!==anchor.id&&insideArea(t.center,anchor.center,request.direction,c,scale))&&(!anchor||t.id!==anchor.id)))));
+  if(c.sightFx?.veil)c.sightFx={...c.sightFx,veilId:message.id,veilScene:scene.id,veilSource:source.id,veilGroup:targets.length>1};
   if(c.hostileRoar&&![1,-1].includes(source.disposition))throw Error('Defina o lado do evocador e dos inimigos na cena.');
   // Tokens vinculados à mesma ficha compartilham a reserva; não causar dano duplicado.
   const recipients=new Map();
@@ -3414,7 +4034,8 @@ export async function resolveRequest(message,resuming=false) {
     unique=unique.filter(token=>token.id===source.id);
   }
   if(c.posture)c.useKey+='-'+item.actor.uuid;
-  if(c.posture&&(!Number.isInteger(Number(item.actor.system.estagio))||Number(item.actor.system.estagio)<1||
+  const postureForce=c.posture?.useStage===false?c.posture.force:Number(item.actor.system.estagio);
+  if(c.posture&&c.posture.morale!==false&&(!Number.isInteger(postureForce)||postureForce<1||
     unique.some(token=>!Number.isInteger(moraleDefense(token.actor)))))throw Error('Confira o Moral dos alvos e o Estágio do evocador.');
   await validateConjuredTarget(conjuration,source.object,unique,scene);
   if(stygianAttack)validateStygianTarget(source.object,unique,scene);
@@ -3447,10 +4068,10 @@ export async function resolveRequest(message,resuming=false) {
   }
   if(c.targetEFSacrifice&&unique.some(({actor})=>!['Personagem','NPC'].includes(actor.type)||!Number.isFinite(actor.system[energyKey(actor,'EF')]?.value)))
     throw Error('Confira a EF na ficha do alvo.');
-  if(c.mental?.kind==='love'&&c.reviewedLevel===15&&unique.length!==2)throw Error('Marque duas fichas distintas.');
+  if(c.mental?.kind==='love'&&(c.mental.mode?c.mental.mode==='pair':c.reviewedLevel===15)&&unique.length!==2)throw Error('Marque duas fichas distintas.');
   const rayGroups=c.fairyRays?groupFairyRays(c.fairyRays,request.fairyRays,new Map(unique.filter(token=>
     !['Tropa','Veiculo','Inventario'].includes(token.actor.type)&&token.actor.uuid!==item.actor.uuid&&Number.isFinite(Number(token.actor.system.rm))
-  ).map(token=>[token.id,token.actor.uuid]))):null;
+  ).map(token=>[token.id,token.actor.uuid])),c.raySettings?.rayLimit):null;
   if(rayGroups)unique=unique.filter(token=>rayGroups.has(token.id));
   let legionReserve=[];
   if(c.legion){
@@ -3469,12 +4090,14 @@ export async function resolveRequest(message,resuming=false) {
       return;
     }
   }
-  if(c.mysticPrison&&(unique.length!==1||demonRank(unique[0].actor)!==c.mysticPrison.rank))
-    throw Error('Marque um demônio do tipo indicado e que ainda possa receber Pentagrama Místico.');
+  if(c.damageCover&&unique.length>c.damageCover.coverMany)throw Error('Confira o número de protegidos indicado no FX.');
   if(c.tetherKeepAcrossScenes&&unique.some(token=>Math.hypot(token.center.x-source.object.center.x,token.center.y-source.object.center.y)>c.tetherRange*scale))
     throw Error('O alvo já está além do alcance do Vínculo.');
   if(c.onePledge&&!unique.length)throw Error('Este alvo já foi afetado por Piedade.');
-  if(c.restoreConstruct){
+  if(c.restoreConstruct?.edited){
+    if(!unique.length||unique.some(({actor})=>!Number.isFinite(actor?.system?.[actor.type==='NPC'?'ef_npc':'ef']?.max)))
+      throw Error('Marque uma ficha com EF para restaurar.');
+  }else if(c.restoreConstruct){
     const state=summonState(unique[0]?.actor);
     const expected="Compendium."+game.system.id+".criaturas-t3er.Actor."+c.restoreConstruct;
     if(!state?.lastingCreation||state.casterUuid!==item.actor.uuid||state.formUuid!==expected||state.summonTier!==c.reviewedLevel)
@@ -3491,15 +4114,17 @@ export async function resolveRequest(message,resuming=false) {
   if(c.requiresWound&&unique.some(({actor})=>energyEF(actor)>=Number(actor.system[actor.type==="NPC"?"ef_npc":"ef"]?.max)))throw Error("O alvo precisa ter dano na EF e uma ferida exposta.");
   if(c.sharedResistance&&c.minTargets===2&&unique.length!==2)throw Error("Marque duas fichas distintas.");
   if(c.recordTargets)checkTargetRecords(item.actor,c,unique);
+  const plannedCapture=c.soulCapture?.editable&&unique.length===1?
+    await storeSoulCapture({item,actor:unique[0].actor,c,record,message}):null;
   if(c.extendLife&&unique.some(({actor})=>actor.getFlag(MODULE_ID,"lifeExtended")))throw Error("O alvo já recebeu Estender Juventude.");
   const necroOwn=c.necrocontrol?checkNecrocontrol(item,c,unique,targetIds,request.necroCreated):null;
-  if(!necroOwn&&c.controlKind==='undead')checkUndeadControl(item,unique);
+  if(!necroOwn&&c.controlKind==='undead')checkUndeadControl(item,unique,c.commandLink);
   if(c.karmaPerTarget){
-    if(!unique.length||unique.some(({actor})=>Number(actor.system.estagio)!==0))throw Error('Marque somente aldeões sem Estágio.');
-    if(!karmaCost||karmaCost.spent*unique.length>karmaCost.available)throw Error('Karma insuficiente para todos os aldeões marcados.');
+    if(!unique.length)throw Error('Marque pelo menos um alvo.');
+    if(!karmaCost||karmaCost.spent*unique.length>karmaCost.available)throw Error('Karma insuficiente para todos os alvos marcados.');
     karmaCost={...karmaCost,spent:karmaCost.spent*unique.length};
   }
-  const mentalCost=c.mental?.kind==='reminiscence'?energyLoss(item.actor,c.reviewedLevel*3):null;
+  const mentalCost=c.mental?.kind==='reminiscence'?energyLoss(item.actor,c.mental.costEH??c.reviewedLevel*3):null;
   const targetsById=new Map(targets.map(token=>[token.id,token]));
   const strikes=c.beamCount?request.beamTargets.filter(id=>!blockedByPeace.has(id)).map(id=>targetsById.get(id)):unique;
   if(c.projectiles&&unique.length+blockedByPeace.size!==targetIds.length)throw Error('Marque apenas um token por ficha para distribuir os dardos.');
@@ -3572,12 +4197,44 @@ export async function resolveRequest(message,resuming=false) {
   }
   phasePreventDamage(item,c);
   if(c.selfDamage&&typeof item.actor._aplicarDano!=="function")throw Error("Confira a ficha do evocador para aplicar o dano do esforço.");
+  const flashViewers=c.primordialBlind?await chooseFlashViewers(unique,c.primordialBlind):null;
   const previousDistortions=c.distortion?distortionsToReplace(item,c,unique):[];
   const card=await itemCard(item);
   await message.update({[`flags.${MODULE_ID}.castRequest.status`]:'running'});
   const rows=[],affected=[];
   try {
-    if(karmaCost&&!c.sphere)await payFxKarma(item.actor,karmaCost);
+    if(karmaCost&&!c.sphere){
+      const price=rule?.benchFx?.charge?rule.benchFx.gold:rule?.instrumentFx?.charge?rule.instrumentFx.gold:0;
+      const gold=Number(item.actor.system.dinheiro?.mo);
+      if(price&&!(gold>=price))throw Error('Confira o ouro disponível para o ritual.');
+      const extra=price?{'system.dinheiro.mo':gold-price}:{};
+      if(c.paint?.cost){
+        const key=energyKey(item.actor,'EF'),hp=Number(item.actor.system[key]?.value);
+        if(!Number.isFinite(hp)||hp<c.paint.cost)throw Error('Confira a EF disponível para o sacrifício de '+c.paint.cost+'.');
+        extra['system.'+key+'.value']=hp-c.paint.cost;
+      }
+      if(rule?.matrixFx){
+        const f=rule.matrixFx,key=energyKey(item.actor,'EF'),hp=item.actor.system[key]?.value;
+        const donated=f.fixed+Math.ceil(Math.max(0,hp)*f.percent/100);
+        if(!Number.isSafeInteger(donated)||donated>hp)throw Error('Confira a EF disponível para a cópia.');
+        if(donated)extra['system.'+key+'.value']=hp-donated;
+        c.creationHold={matrix:message.id,ef:f.lock?donated:0,die:f.die,collapse:f.collapse};
+        if(!f.replace){delete c.useKey;c.markerKey=message.id}
+      }
+      if(rule?.provisionFx)c.markerKey=message.id;
+      const karmaKey=rule?.provisionFx?.lock?energyKey(item.actor,'Karma'):null;
+      const initial=karmaKey?item.actor.system[karmaKey]?.value:null;
+      await payFxKarma(item.actor,karmaCost,extra);
+      if(karmaKey&&Number.isFinite(initial))c.creationHold={karma:Math.min(karmaCost.spent,Math.max(0,initial-item.actor.system[karmaKey].value))};
+      if((rule?.benchFx?.allowRM||rule?.matterFx?.allowRM)&&record?.trigger&&await weaponResists({actor:item.actor,name:record.subject},Number(record.trigger),karmaCost.force,message.whisper)){
+        await message.update({['flags.'+MODULE_ID+'.castRequest.status']:'done',content:'<p>RM bem-sucedida. O efeito não foi aplicado.</p>'});
+        return;
+      }
+      if(rule?.matrixFx&&record?.trigger&&await weaponResists({actor:item.actor,name:record.subject},Number(record.trigger),karmaCost.force,message.whisper)){
+        await message.update({['flags.'+MODULE_ID+'.castRequest.status']:'done',content:'<p>A matriz resistiu. Nenhuma cópia criada.</p>'});
+        return;
+      }
+    }
     if(previousDistortions.length)await replaceDistortion(previousDistortions,syncTemporaryEH);
     if(c.auraElemental&&await collapseElementalProtection(item.actor,c.protectionPool,{aura:true,whisper:message.whisper})){
       await message.update({['flags.'+MODULE_ID+'.castRequest.status']:'done',content:'<p>Aura Elemental e a proteção anterior entraram em colapso.</p>'});
@@ -3605,10 +4262,10 @@ export async function resolveRequest(message,resuming=false) {
     if(dailyRecord)await item.actor.setFlag(MODULE_ID,"pressagioDaily",dailyRecord);
     if(resourceAction?.spending)await item.actor.update(resourceAction.spending);
     if(c.sacrificeLimits)await item.actor.update(spending);
-    if(c.donorLimit)c.damage+=4*await drawCataclysmKarma(candidates,karmaCost?.force??c.fa,message.whisper);
+    if(c.donorLimit)c.damage+=(c.donorBonus??4)*await drawCataclysmKarma(candidates,karmaCost?.force??c.fa,message.whisper);
     const selfDamage=c.selfDamage?await splitDuetCastLife(item.actor,c.selfDamage):0;
     if(selfDamage)await item.actor._aplicarDano({valor:selfDamage,isCura:false,curaTipo:null,isCritico:false},source.object);
-    if(c.song&&c.duration>20&&unique.length)await applyMarker(item.actor,item,{effectName:"Canção do Sono · concentração",
+    if(c.song&&c.duration>(c.amountMin??20)&&unique.length)await applyMarker(item.actor,item,{effectName:"Canção do Sono · concentração",
       effectNote:"Remova este efeito ao parar de tocar.",songChannel:{id:message.id,sceneId:scene.id},markerKey:message.id,
       reviewedLevel:c.reviewedLevel,duration:c.duration,unit:"rounds"},source.object,message.id,message.whisper,{castKarma:karmaCost?.spent});
     if(c.casterDuration)await applyMarker(item.actor,item,{effectName:item.name+" "+c.reviewedLevel,reviewedLevel:c.reviewedLevel,
@@ -3629,13 +4286,31 @@ export async function resolveRequest(message,resuming=false) {
       }
     }
     const healingOrAttackDie=divineGroundDie(scene,source,item,c);
+    let primeId=request.primeId;
+    const firstAttack=async calculate=>{
+      const original=calculate();
+      if(!primeId)return original;
+      const id=primeId;primeId=undefined;
+      const color=await resolvePrimor(item,id,original.color,message.whisper);
+      return color===original.color?original:calculate(color);
+    };
     const sharedRoll=c.sharedAttackRoll&&strikes.length?await new Roll(healingOrAttackDie).evaluate():null;
     const areaDamage = !c.healing && c.damage>0 && ['circle','cone','line'].includes(c.shape);
     const shields = areaDamage ? sceneShields(scene) : [];
     const impacts = new Map();
-    const reflection=new Map(),directTargets=strikes.length;
+    const reflection=new Map(),directTargets=strikes.length,venomChecked=new Set();
     const originalConfig=c,originalCost=karmaCost;
-    for(const token of strikes){
+    const speed=augments.findLast(a=>a.rule.secondStrike);
+    const attacks=[...strikes],converted=new Set();
+    const canConvert=a=>a.uuid!==item.actor?.uuid&&item.type==='Magia'&&!c.nonmagicalPower&&!c.healing&&karmaCost?.spent>0;
+    let extraIndex=-1;
+    for(const [index,token] of attacks.entries()){
+      const secondStrike=index===extraIndex?speed.rule.secondStrike:null;
+      if(secondStrike){
+        augments=weaponAugments(item);
+        if(!augments.some(a=>a.effect===speed.effect&&a.rule.secondStrike))continue;
+        await consumeAmmoOnce(item);
+      }
       const actor=token.actor,returnedForce=reflection.get(token.id);
       let c=originalConfig,karmaCost=originalCost;
       const shelter=shelterFor(shields,token.center,source.object.center,request.origin);
@@ -3673,7 +4348,7 @@ export async function resolveRequest(message,resuming=false) {
           reflectedDefense=c.resolution==='rm'?attempt.outcome:null;
           if(attempt.returned){
             reflection.set(source.id,attempt.returned);
-            strikes.push(source.object);
+            attacks.push(source.object);
           }
         }
       }
@@ -3687,7 +4362,7 @@ export async function resolveRequest(message,resuming=false) {
           damage:0,applied:true,critical:false,stage:'done',damageApplied:false});
         continue;
       }
-      const soulPlan=c.soulCapture?await storeSoulCapture({item,actor,c,record,message}):null;
+      const soulPlan=c.soulCapture?plannedCapture?.capture.uuid===actor.uuid?plannedCapture:await storeSoulCapture({item,actor,c,record,message}):null;
       const originPower=c.powerAlias?{type:item.type,name:c.powerAlias}:item;
       const braveryProtected=!c.nonmagicalPower&&protectedByBravery(actor,originPower,c.powerLevel??c.reviewedLevel);
       if(await infernalGuard(item,level,token.document,scene,message.id,message.whisper)){
@@ -3695,8 +4370,8 @@ export async function resolveRequest(message,resuming=false) {
         continue;
       }
       const dragonWard=bruteSpellWard(actor,item,c)??dragonSpellWard(actor,item,c,karmaCost)??(dragonOrdinaryImmunity(actor)&&isOrdinaryWeapon(item,augments)?'proteção dracônica a armas comuns':null);
-      const ward=dragonWard??(traditionWard(actor,originPower,c)?'Tradição da Tatuagem':planindeaImmunity(actor,item,c,augments,isOrdinaryWeapon)?'imunidade da Planindea':phaseDamageBlocked(item,actor,c,augments)?'intangibilidade de Esvaecimento':(specterPhysicalImmune(actor)||spectralOrdinaryImmunity(actor))&&isOrdinaryWeapon(item,augments)?'natureza incorpórea':
-        isSpiritFamiliar(actor)&&isOrdinaryWeapon(item,augments)?'imunidade do familiar a armas comuns':
+      const ward=dragonWard??(natureProtection(actor,c,item)?'Naturalizar':traditionWard(actor,originPower,c)?'Tradição da Tatuagem':planindeaImmunity(actor,item,c,augments,isOrdinaryWeapon)?'imunidade da Planindea':phaseDamageBlocked(item,actor,c,augments)?'intangibilidade de Esvaecimento':(specterPhysicalImmune(actor)||spectralOrdinaryImmunity(actor))&&isOrdinaryWeapon(item,augments)?'natureza incorpórea':
+        familiarWard(actor)&&isOrdinaryWeapon(item,augments)?'imunidade do familiar a armas comuns':
         isLightningElemental(actor)&&isOrdinaryWeapon(item,augments)?'imunidade do Paraelemental do Raio a armas comuns':
         isChronospecter(actor)&&isOrdinaryWeapon(item,augments)?'imunidade do Cronoespectro a armas comuns':
         isRevenant(actor)&&isOrdinaryWeapon(item,augments)?'imunidade do Vingador Negro a armas comuns':
@@ -3728,7 +4403,7 @@ export async function resolveRequest(message,resuming=false) {
       }
       if(rayGroups){
         const outcome=await resolveFairyRays({item,token,source:source.object,level,force:karmaCost?.force??c.fa,
-          selected:rayGroups.get(token.id),whisper:message.whisper,
+          selected:rayGroups.get(token.id),settings:c.raySettings,whisper:message.whisper,
           apply:marker=>applyMarker(actor,item,marker,token,message.id,message.whisper)});
         rows.push({name:token.name,tokenUuid:token.document.uuid,actorUuid:actor.uuid,...outcome,
           critical:false,stage:'done',damageApplied:outcome.damage>0});
@@ -3773,15 +4448,19 @@ export async function resolveRequest(message,resuming=false) {
       if(peaceAttack&&!c.healing&&!item.flags?.tagmarSync?.healTarget&&!item.flags?.tagmarSync?.healingMode)
         await breakDomination(actor,message.whisper);
       const auraDistance=c.auraElemental?Math.hypot(token.center.x-request.origin.x,token.center.y-request.origin.y)/scale:0;
-      let damage=c.auraElemental?auraDamageAt(auraDistance,c.distance,c.damage):c.damage,apply=true,description=c.annihilation==='wave'?'Tremor · faça Acrobacia para evitar a queda':'Sem teste',critical=false,karmaCritical=false;
+      const targetDamage=volley?c.damage+(volley.get(token.id)-1)*c.editorVolley.bonus:c.damage;
+      let damage=c.auraElemental?auraDamageAt(auraDistance,c.distance,c.auraElemental.damage??c.damage,c.auraElemental):targetDamage,apply=true,description=c.annihilation==='wave'?'Tremor · faça Acrobacia para evitar a queda':'Sem teste',critical=false,karmaCritical=false;
       const damageAura=c.addAuraToDamage?(Number(item.actor.system.atributos?.AUR)||0):0;
-      const baseDamage=Math.max(0,c.damage+damageAura)+(c.projectiles?(unique.length===1?8:unique.length===2&&token.id===request.extraProjectile?4:0):0);
+      const boost=c.healing||c.nonmagicalPower?{column:0,damage:0}:spellAttackBoost(item);
+      if(c.resolution!=='attack'&&damage>0)damage+=boost.damage;
+      const baseDamage=Math.max(0,targetDamage+damageAura+(targetDamage>0?boost.damage:0))+(c.projectiles?(unique.length===1?8:unique.length===2&&token.id===request.extraProjectile?4:0):0);
       const furyBonus=bloodFuryAttackBonus(item,actor,scene);
-      const nilromColumn=item.type==='Combate'&&nilromRage(item.actor)?3:0;
+      const furyHit=bloodFuryWeapon(item),furyDamage=bloodFuryAttackBonus(item,actor,scene,true);
+      const nilromColumn=item.type==='Combate'?nilromOption(item.actor,'column'):0;
       const frenzyBonus=wildFrenzyBonus(item);
-      const missionBonus=necropotencyAttackBonus(item);
+      const missionBonus=necropotencyAttackBonus(item)+missionDamage(item);
       const youthDamage=item.type==='Combate'&&item.system.tipo&&item.system.tipo!=='MAG'?youthCombat(item.actor).damage:0;
-      const manaColumn=manaEnchantmentBonus(item,'column'),manaDamage=manaEnchantmentBonus(item,'damage')+(item.type==='Combate'?lastBattleDamage(item.actor):0)+youthDamage;
+      const manaColumn=manaEnchantmentBonus(item,'column'),manaDamage=manaEnchantmentBonus(item,'damage')+(item.type==='Combate'?lastBattleDamage(item.actor)+gloryDamage(item.actor):0)+youthDamage;
       const creatureMode=creatureAttackMode(item),bote=boteForAttack(item,actor,scene),insanity=Boolean(isInsanityAttack(item));
       const pronouncement=deathPronouncementForHit(item,actor);
       const curseForHit=weaponEnchantmentsForHit(item)[0];
@@ -3805,8 +4484,8 @@ export async function resolveRequest(message,resuming=false) {
           result.damage>0?'Cura de '+result.percent+'%':'Nenhuma EH recuperada.';
       }
       if(typeof actor._aplicarDano!=='function')throw Error(`Ficha incompatível: ${token.name}`);
-      const resistanceMode=(necroOwn&&!necroOwn.has(token.id))||c.assembly?'rm':c.resolution;
-      if(necroOwn?.has(token.id))description='Criação do evocador · controle sem RM';
+      const resistanceMode=(necroOwn&&!necroOwn.has(token.id))||(c.assembly&&c.assembly.ask!==false)?'rm':c.resolution;
+      if(necroOwn?.has(token.id))description=c.necrocontrol.editable?'Controle sem RM':'Criação do evocador · controle sem RM';
       if(!c.areaNoRM&&['rm','rf'].includes(resistanceMode)&&!(c.skipRMUnstaged&&Number(actor.system.estagio)===0)){
         const resistance=resistanceMode.toUpperCase();
         if(!Number.isFinite(Number(actor.system[resistanceMode])))throw Error(resistance+' não configurada: '+token.name);
@@ -3833,13 +4512,15 @@ export async function resolveRequest(message,resuming=false) {
             effectNote:'Contra esta pessoa, Empatia, Persuasão e Negociação têm dois níveis a mais de dificuldade. Liderança fica indisponível.',
             opposedSkill:{empathy:true,value:-2}},token,message.id,message.whisper);
         }
-        apply=!outcome.success;damage=outcome.success?(c.repeatRM&&c.repeatDamage?0:Math.ceil(c.damage*c.resistedDamage/100)):c.damage;
+        apply=!outcome.success;damage=outcome.success?(c.repeatRM&&c.repeatDamage?0:Math.ceil(targetDamage*c.resistedDamage/100)):targetDamage;
         description=(returnedForce?'Magia refletida · ':'')+(outcome.success?`Passou na ${resistance}`:outcome.waived?'Aceitou o efeito (sem RM)':`Falhou na ${resistance}`);
+        if(outcome.success&&!outcome.waived&&!repeated&&!reflectedDefense&&resistanceMode==='rm'&&canConvert(actor)&&['targets','touch-choice'].includes(c.targetMode))
+          description+=await convertIncoming(actor,'direct',karmaCost.spent,converted);
         if(outcome.success&&resistanceMode==='rm'&&item.type==='Magia'&&['targets','touch-choice'].includes(c.targetMode)&&!c.nonmagicalPower&&astralCreature(actor))
           await astralConvert(actor,karmaCost?.spent,applyMarker,message.whisper);
         if(repeated)description='Bis · efeito anterior ainda ativo, sem nova RM';
-        if(c.posture){
-          const moral=await resistPosture(actor,Number(item.actor.system.estagio),message.whisper);
+        if(c.posture&&c.posture.morale!==false){
+          const moral=await resistPosture(actor,postureForce,message.whisper);
           apply=!outcome.success&&!moral.success;
           description+=' · '+(moral.success?'Passou no Moral':'Falhou no Moral');
         }
@@ -3854,12 +4535,15 @@ export async function resolveRequest(message,resuming=false) {
         if(directionalGaze.blocked)throw Error("O Olhar assustador impede atacar este evocador.");
         const fromItem=item.type==='Combate';
         const wildColumn=fromItem||drainWeapon||annihilationWeapon?0:wildWardPenalty(item.actor,actor,{technique:item.type==='Tecnica_Combate'})+wildExhaustion(item.actor,item.type==='Tecnica_Combate'?'technique':'attack');
-        const targetPenalties=item.incomingAttackPenalties?.(actor) ?? [];
+        const targetPenalties=item.incomingAttackPenalties?.(actor,{originToken:source,targetToken:token.document,ranged:c.useType!=='melee'&&c.range!==1}) ?? [];
+        const wind=windAttack(scene,source,token.document,{ranged:fromItem?c.useType==='ranged'||['CLD','PmA','PpA','PpB'].includes(item.system.tipo):c.range!==1,
+          magical:!fromItem||!!conjuration||!!augments.length||item.system.tipo==='MAG'||!!item.system.bonus_magico});
+        if(wind.penalty)targetPenalties.push({name:'Aeromanipulação',value:-wind.penalty,degree:false});
         const targetColumn=targetPenalties.reduce((sum,entry)=>sum+entry.value,0);
-        const challenge=challengeBonus(item.actor,actor)+targetColumn;
+        const challenge=challengeBonus(item.actor,actor)+targetColumn+boost.column;
         const defense=!fromItem&&c.defense?Number(actor.system.d_ativa?.valor):0;
         if(!Number.isFinite(defense))throw Error(`Defesa não configurada: ${token.name}`);
-        const roll=(!returnedForce&&sharedRoll)||await new Roll(returnedForce?'1d20':healingOrAttackDie).evaluate();
+        const roll=(!returnedForce&&!secondStrike&&sharedRoll)||await new Roll(returnedForce?'1d20':healingOrAttackDie).evaluate();
         let result;
         if(returnedForce){
           result={...attackResult(game.tagmar.tabela_resol,returnedForce+targetColumn,roll.total,baseDamage),total:returnedForce+targetColumn};
@@ -3869,8 +4553,8 @@ export async function resolveRequest(message,resuming=false) {
           result=itemAttackResult(drainWeapon,actor,game.tagmar.tabela_resol,roll.total,challenge,{columnLimit:force,damagePenalty:25});
         }else if(c.fireballLevel||c.spellAttack){
           const column=annihilationWeapon?itemAttackColumn(annihilationWeapon,actor):fromItem?itemAttackColumn(item,actor):c.columnFromKnown?Number(item.system.nivel):karmaCost?.force??(c.innatePower?c.fa:undefined)??(c.fireballLevel??Number(item.system.nivel))+Number(item.actor.system.atributos?.AUR??0)+Number(item.system.total?.valorKarma??0);
-          const effectiveColumn=column+(receptacle?.column??0)+wildColumn+frenzyBonus+missionBonus+(darkAugment?.column??0)+challenge+directionalGaze.column+terrainBonus-(fromItem?0:roarAttackPenalty(item.actor));
-          result={...attackResult(game.tagmar.tabela_resol,effectiveColumn,roll.total,baseDamage),total:effectiveColumn};
+          const effectiveColumn=column+(c.intensifiedColumn??0)+(receptacle?.column??0)+wildColumn+frenzyBonus+missionBonus+(darkAugment?.column??0)+challenge+directionalGaze.column+terrainBonus-(fromItem?0:roarAttackPenalty(item.actor));
+          result=await firstAttack(color=>({...attackResult(game.tagmar.tabela_resol,effectiveColumn,roll.total,baseDamage,color),total:effectiveColumn}));
           if(result.color==='branco')Object.assign(result,{percent:0,damage:0});
           if(c.legion&&!result.critical&&result.percent>0)result.damage=Math.max(0,result.damage+(Number(item.actor.system.atributos?.AUR)||0));
           if(c.damageDegree&&!result.critical&&result.percent>0){
@@ -3883,7 +4567,7 @@ export async function resolveRequest(message,resuming=false) {
             karmaCritical=true;
             Object.assign(result,{color:'roxo',critical:false,percent:125,damage:Math.ceil(baseDamage*1.25)});
           }
-        }else result=fromItem?itemAttackResult(item,actor,game.tagmar.tabela_resol,roll.total,attackColumnAddition(augments)+manaColumn+furyBonus+nilromColumn+frenzyBonus+challenge+directionalGaze.column+terrainBonus+situational.column+(bote?.bonus??0)+medusaGripColumn(item,actor)+houndAttackColumn(source,item,token.document)+hunterAttackBonus(item,actor,scene)-(physicalPhase?.penalty??0),{additionalPenalty:physicalPhase?.penalty??0}):attackResult(game.tagmar.tabela_resol,c.column-defense+(receptacle?.column??0)+wildColumn+frenzyBonus+missionBonus+(darkAugment?.column??0)+challenge+directionalGaze.column+terrainBonus,roll.total,c.damage);
+        }else result=await firstAttack(primeColor=>fromItem?itemAttackResult(item,actor,game.tagmar.tabela_resol,roll.total,(secondStrike?.column??0)+attackColumnAddition(augments)+manaColumn+furyBonus+nilromColumn+frenzyBonus+challenge+directionalGaze.column+terrainBonus+situational.column+(bote?.bonus??0)+medusaGripColumn(item,actor)+houndAttackColumn(source,item,token.document)+sacredColumn(item)+hunterAttackBonus(item,actor,scene)-(physicalPhase?.penalty??0),{primeColor,secondStrike,mastery:augments.findLast(a=>a.rule.masteryLevel!=null)?.rule,additionalPenalty:physicalPhase?.penalty??0,baseDamageOverride:augments.findLast(a=>a.rule.baseDamage!==undefined)?.rule.baseDamage}):attackResult(game.tagmar.tabela_resol,c.column-defense+(receptacle?.column??0)+wildColumn+frenzyBonus+missionBonus+(darkAugment?.column??0)+challenge+directionalGaze.column+terrainBonus,roll.total,c.damage,primeColor));
         if(fromItem&&hasCombatRiteAttack(item)){
           riteDecision=await chooseCombatRiteAttack(item,scene,token,result,message);
           adjustCombatRiteResult(item,result,riteDecision);
@@ -3893,17 +4577,40 @@ export async function resolveRequest(message,resuming=false) {
         if(fromItem)await finishSerenityAttack(item,result);
         bruteOrdinaryCritical(actor,result,Number((fromItem?item.system.dano?.d100:c.fixedBreath?.[100]??baseDamage))||0);
         if(c.fixedBreath&&!result.critical&&result.percent>0)result.damage=c.fixedBreath[result.percent]??result.damage;
-        applySizeDamage(item,result,astralCreature(actor)?-1:0);
-        if(!result.critical&&result.percent>0)result.damage+=(fromItem?furyBonus:0)+frenzyBonus+missionBonus+killFrenzyDamage+manaDamage;
-        if(fromItem)result.damage+=martyrDamageOn(item,actor,scene,result);
+        const bondDegree=!c.healing&&!c.objectDamage&&!c.karmaDamage?vitalDegrees(actor):0;
+        if(bondDegree&&!result.critical&&result.percent>0){
+          const old=result.percent;
+          result.percent=Math.max(0,old-25*bondDegree);
+          result.damage=Math.ceil(result.damage*result.percent/old);
+          result.color=['branco','amarelo','laranja','vermelho','azul','roxo'][result.percent/25]??result.color;
+        }
+        const steelGrades=!c.healing&&!c.objectDamage&&!c.karmaDamage?ritualPaint(actor)?.grades??0:0;
+        applySizeDamage(item,result,(astralCreature(actor)?-1:0)-steelGrades);
+        if(steelGrades&&(item.type!=='Combate'||item.system.tipo==='MAG')&&!result.critical&&result.percent>0){
+          const old=result.percent;
+          result.percent=Math.max(0,old-25*steelGrades);
+          result.damage=Math.ceil(result.damage*result.percent/old);
+        }
+        if(!result.critical&&result.percent>0)result.damage+=(fromItem?furyDamage:0)+wildFrenzyDamage(item)+missionBonus+killFrenzyDamage+manaDamage;
+        if(fromItem){
+          if(!result.critical)result.damage+=solarDamage(item.actor,result.percent);
+          result.damage+=martyrDamageOn(item,actor,scene,result);
+        }
         if(!result.critical&&result.percent>0)result.damage=Math.max(0,result.damage+ancestralHawkDamage(item.actor));
         if(fromItem&&augments.length){result.damage+=attackDamageAddition(augments,item,result);await spendAttackAugments(augments);}
+        if(!c.healing&&fxEnabled())fluidHit(actor,item,result,
+          augments.findLast(({rule})=>rule.element)?.rule.element||c.damageElement||weaponDamageType(item,augments),
+          Number(fromItem?item.system.dano?.d100:baseDamage)||0,augments);
         const suppressedCritical=result.color==="cinza"&&immaterialCritical(item.actor,actor);
         if(suppressedCritical)Object.assign(result,{critical:false,percent:0,damage:0});
         damage=result.damage;critical=result.critical;apply=!critical&&result.percent>0;
         description=critical?(result.color==='verde'?'Falha crítica: resolver pela regra específica':'Crítico: resolver pela regra específica'):`${result.color} — ${result.percent}%`;
         if(wildFrenzyMagic(item)&&result.percent>0)description+=' · dano mágico';
         if(suppressedCritical)description="A forma imaterial ignora os efeitos da tabela de crítico.";
+        if(wind.blocked){
+          damage=0;critical=false;apply=false;description='Projétil desviado pelo vento';
+          Object.assign(result,{damage:0,critical:false,percent:0,color:'branco'});
+        }else if(wind.penalty)description+=' · vento −'+wind.penalty;
         const spit=conjuration?.attack.spit;
         if(spit&&result.color!=='verde'&&(critical||result.percent>0)&&await resistSpit(actor,spit.force,message.whisper)){
           conjurationResisted=true;
@@ -3919,17 +4626,28 @@ export async function resolveRequest(message,resuming=false) {
           if(targetPenalties.length) result.targetPenalties=targetPenalties;
           attack={roll,result};
       }
+      if(item.type==='Magia'&&!critical&&!c.healing&&damage>0){
+        const adjusted=winterDamage(item.actor,scene,c.damageElement,damage);
+        if(adjusted!==damage){damage=adjusted;description+=' · Inverno';}
+      }
       const silver=attack&&!c.healing&&lycanthropicSilver(actor,item);
       const revisedBefore=attack&&transformationState(token.document)?.body?.shapeConcentration?trackWoundBefore(actor):null;
       const silverBefore=silver&&!critical&&damage>0?trackWoundBefore(actor):null;
       if(attack&&!critical&&damage>0){
-        if(silver){damage+=10;description+=' · +10 da prata';}
+        if(silver?.damage){damage+=silver.damage;description+=' · +'+silver.damage+' da prata';}
         damage=bruteReduce(actor,exhaustedAttackDamage(item.actor,damage));
-        if(shapePotionArmor(token.document))damage=Math.ceil(damage*.75);
+        damage=shapePotionDamage(token.document,damage);
         attack.result.damage=damage;
       }
       if(attack&&!c.healing){
+        if(speed&&index===0&&directTargets===1){
+          if(attack.result.color==='verde'){if(speed.rule.secondStrike.breakOnFail!==false)await speed.effect.update({disabled:true,['flags.'+MODULE_ID+'.spellTimer.expired']:true});
+          }else if(!returnedForce){extraIndex=attacks.length;attacks.push(token)}
+        }
+        if(secondStrike)attack.result.secondStrike=secondStrike;
         await endSeductionForAttack([token]);
+        await breakPrisonOnAttack(actor);
+        await endArtForAttack(actor);
         if(odorSurprise(actor)&&!totemPreventsSurprise(actor))await ChatMessage.create({whisper:[...message.whisper],content:'<p><strong>Odor Irresistível.</strong> O alvo está em surpresa parcial.</p>'});
       }
       if(attack&&!c.healing&&await endFascinationForAttack(scene,[token]))
@@ -3961,6 +4679,13 @@ export async function resolveRequest(message,resuming=false) {
           description+=' · bloqueio de Égide';
         }
       }
+      if(c.posture?.morale&&resistanceMode==='none'){
+        const moral=await resistPosture(actor,postureForce,message.whisper);
+        apply=!moral.success;
+        description=moral.success?'Passou no Moral':'Falhou no Moral';
+      }
+      if(rule?.dustResult==='object')description='Desintegração em mesa · '+record.subject+' · '+rule.note;
+      if(rule?.dustResult==='marked')description+=' · '+(apply?'Desintegração em mesa':'Alvo preservado')+' · '+rule.note;
       const shellDamage=attack&&!critical&&!c.objectDamage?reduceHydraDamage(actor,damage):damage;
       const hydraCovered=shellDamage<damage;
       if(hydraCovered){
@@ -3971,14 +4696,38 @@ export async function resolveRequest(message,resuming=false) {
       const row={name:token.name,tokenUuid:token.document.uuid,actorUuid:actor.uuid,description,damage,applied:false,critical,stage:'applying',damageApplied:false};
       rows.push(row);
       await message.update({[`flags.${MODULE_ID}.castResults`]:rows});
-      const hitType=c.damageElement||weaponDamageType(item,augments);
+      const barrier=attack&&!c.objectDamage&&!c.karmaDamage&&!c.spiritDrain&&isOrdinaryWeapon(item,augments)&&negationWard(actor);
+      const neg=barrier?.getFlag?.(MODULE_ID,'spellTimer')?.negation;
+      const broken=neg&&critical&&attack.result.color==='cinza';
+      if(broken&&neg.breaks)await barrier.delete();
+      if(neg&&!critical&&damage>0){
+        const blocked=Math.min(damage,neg.reduction);
+        damage-=blocked;row.damage=damage;
+        row.description+=' · Negação Mística reduziu '+blocked;
+        Object.assign(attack.result,{damage,absorbed:blocked});
+      }
+      const hitType=augments.findLast(({rule})=>rule.element)?.rule.element||c.damageElement||weaponDamageType(item,augments);
+      if(fxEnabled()&&damage>0&&!critical&&!c.healing){
+        const heated=heatDamage(scene,source,token.document,hitType,damage,item.type==='Magia'||!!conjuration||!!augments.length);
+        if(heated!==damage){
+          row.description+=' · calor '+damage+' → '+heated;
+          row.damage=damage=heated;
+          if(attack)attack.result.damage=heated;
+        }
+      }
       const hitTraits=[...(c.damageTraits??[]),...weaponTraits(item),...(c.fireballLevel?['indirect']:[])];
       if(damage>0&&!critical&&!c.objectDamage&&!c.karmaDamage&&!c.spiritDrain){
-        const reduced=await absorbElement(actor,hitType,damage,[...hitTraits,...(c.directEF?['directEF']:[])]);
+        const marked=Math.min(damage,markReduction(actor,item,c,hitType));
+        if(marked>0){
+          damage-=marked;row.damage=damage;
+          row.description+=' · Marca Antimagia reduziu '+marked;
+          if(attack)Object.assign(attack.result,{damage,absorbed:marked});
+        }
+        const reduced=await absorbElement(actor,hitType,damage,[...hitTraits,...(c.directEF?['directEF']:[])],attack?.result.percent??0);
         if(reduced.absorbed){
           damage=reduced.damage;row.damage=damage;
           row.description+=" · "+reduced.absorbed+" absorvidos pela proteção";
-          if(attack)Object.assign(attack.result,{damage,absorbed:reduced.absorbed});
+          if(attack)Object.assign(attack.result,{damage,absorbed:(attack.result.absorbed??0)+reduced.absorbed});
         }
       }
       const magma=attack&&!critical?magmaPower(actor):undefined;
@@ -3986,12 +4735,24 @@ export async function resolveRequest(message,resuming=false) {
       const mudRecovery=magma?0:wound;
       const huntEffect=attack?hunterPrepared(item):null;
       const nilromTarget=Boolean(nilromPower(actor));
-      const previousEF=hasCombatRiteAttack(item)||c.chimeraAcid||duneBeastPower(actor)||isHound(actor)||nilromTarget||insanity||bote||creatureMode||conjuration?.attack.spit||pronouncement||curseForHit||killFrenzyWeapon||furyBonus||huntEffect||c.legion||c.afterHit||c.impactWeight||c.primordialStun?energyEF(actor):null;
+      const projectionAtRisk=damage>0&&actor.effects.some(e=>{
+        const v=e.getFlag(MODULE_ID,'spellTimer')?.sightFx;
+        return !e.disabled&&(v?.breakOnHurt||v?.breakOnEF||v?.fullHit);
+      });
+      const convertHit=damage>0&&c.resolution==='attack'&&canConvert(actor)&&conversionReady(actor,'indirect');
+      const previousEF=convertHit||projectionAtRisk||hasCombatRiteAttack(item)||c.chimeraAcid||duneBeastPower(actor)||isHound(actor)||nilromTarget||insanity||bote||creatureMode||conjuration?.attack.spit||pronouncement||curseForHit||killFrenzyWeapon||furyHit||huntEffect||c.legion||c.afterHit||c.impactWeight||c.primordialStun?energyEF(actor):null;
       const heroKey=actor.type==='NPC'?'eh_npc':'eh';
-      const previousEH=duneBeastPower(actor)||isHound(actor)||insanity||bote||creatureMode||conjuration?.attack.spit||pronouncement||curseForHit||killFrenzyWeapon||furyBonus||huntEffect||c.legion?Number(actor.system[heroKey]?.value):null;
+      const previousEH=convertHit||projectionAtRisk||duneBeastPower(actor)||isHound(actor)||insanity||bote||creatureMode||conjuration?.attack.spit||pronouncement||curseForHit||killFrenzyWeapon||furyHit||huntEffect||c.legion?Number(actor.system[heroKey]?.value):null;
       if(damage>0&&!critical&&c.objectDamage)row.description+=" · "+damage+" de dano aos equipamentos";
       if(damage>0&&!critical&&!c.objectDamage){
-        if(c.spiritDrain){
+        if(neg){
+          const pool=await negationPool(actor,damage,neg.pool),key=pool+(actor.type==='NPC'?'_npc':'');
+          const current=Number(actor.system[key]?.value);
+          if(!Number.isFinite(current))throw Error('Confira a reserva selecionada.');
+          row.damage=Math.min(Math.max(0,current),damage);
+          row.description+=' · '+row.damage+' de '+(pool==='eh'?'EH':'Karma')+(damage>row.damage?' · saldo para a mesa: '+(damage-row.damage):'');
+          if(row.damage)await actor.update({['system.'+key+'.value']:current-row.damage});
+        }else if(c.spiritDrain){
           const karmaKey=actor.type==='NPC'?'karma_npc':'karma';
           const reserve=Number(actor.system[karmaKey]?.value??0);
           const key=reserve>0?karmaKey:heroKey;
@@ -4024,15 +4785,17 @@ export async function resolveRequest(message,resuming=false) {
         }else{
           const suffix=actor.type==="NPC"?"_npc":"";
           const eh=Number(actor.system["eh"+suffix]?.value);
-          const overflow=eh>0&&attack&&(augments.some(({rule})=>rule.overflow)||furyBonus&&furorOverflow(item.actor))?Math.max(0,damage-eh):0;
+          const overflow=eh>0&&attack&&(augments.some(({rule})=>rule.overflow)||furyHit&&furorOverflow(item.actor))?Math.max(0,damage-eh):0;
           await actor._aplicarDano({valor:damage,resolvedDamageType:hitType,isCura:false,curaTipo:null,isCritico:false},token);
           if(overflow)await actor.update(applyAmuletLoss(actor,{["system.ef"+suffix+".value"]:actor.system["ef"+suffix].value-overflow}));
           if(magma&&wound){
             await queueMagmaWound({actor,power:magma,amount:wound,token,message,applyMarker});
-            row.description+=' · regenera '+wound+' EF após uma rodada';
+            row.description+=' · regenera '+wound+' EF após '+magmaWait(magma)+' s';
           }
         }
         row.damageApplied=true;
+        if(convertHit&&(energyEF(actor)<previousEF||Number(actor.system[heroKey]?.value)<previousEH))
+          row.description+=await convertIncoming(actor,'indirect',karmaCost.spent,converted);
         await message.update({[`flags.${MODULE_ID}.castResults`]:rows});
       }
       if(revisedBefore&&row.damageApplied)await checkShapeConcentration(token,revisedBefore,attack.result);
@@ -4041,23 +4804,27 @@ export async function resolveRequest(message,resuming=false) {
         const reaction=await nilromAfterHit(item,source,token.document,previousEF,message,applyMarker);
         if(reaction)row.description+=' · '+reaction;
       }
+      if(conjuration?.attack.claw&&attack){
+        if(!critical&&row.damageApplied)row.description+=await clawHit(item,token,previousEF,previousEH,attack.result.percent,battleInScene(scene)?.id,message,applyMarker);
+        if(conjuration.attack.projectile&&conjuration.attack.claw.regrowTurns)row.description+=' · Regeneração em '+conjuration.attack.claw.regrowTurns+' rodada(s).';
+      }
       if(conjuration?.attack.spit&&attack&&!critical&&row.damageApplied){
         const pierced=await spitAfterHit({source:source.object,target:token,scene,damage:row.damage,
-          result:attack.result,beforeEF:previousEF,beforeEH:previousEH,force:conjuration.attack.spit.force,message});
-        if(pierced!==null)row.description+=' · +3 EF por perfuração';
+          result:attack.result,beforeEF:previousEF,beforeEH:previousEH,force:conjuration.attack.spit.force,shot:conjuration.attack.spit,message});
+        if(pierced!==null&&conjuration.attack.spit.pierceEF!==0)row.description+=' · +'+(conjuration.attack.spit.pierceEF??3)+' EF por perfuração';
       }
       if(stygianAttack&&attack&&!critical&&attack.result.percent>0)
-        row.description+=' · '+await resolveStygianHit(item,token,message,applyMarker);
+        row.description+=' · '+await resolveStygianHit(item,token,message,applyMarker,reviewedRule);
       if(c.legion?.chain&&attack&&!critical&&damage>0&&qualifiesForLegionChain({percent:attack.result.percent,
         bodyBefore:previousEF,bodyAfter:energyEF(actor),heroBefore:previousEH,heroAfter:Number(actor.system[heroKey]?.value)})){
         const next=legionReserve.shift();
         if(next){
           const blocked=await enforcePeace(scene,source,[next.document],{attack:true,whisper:message.whisper});
           if(blocked.has(next.id))blockedByPeace.add(next.id);
-          else strikes.push(next);
+          else attacks.push(next);
         }else row.description+=' · Pode escolher mais um alvo dentro do alcance';
       }
-      if(apply&&c.lifeDrain)await transferLife(item,c,actor,source.object,row,message);
+      if(apply&&c.lifeDrain)await transferLife(item,c,actor,source.object,row,message,token);
       if(apply&&c.vitalResource)await deliverVitality(actor,token,c,resourceAction.amount,row);
       if(c.impactWeight&&attack&&!critical&&damage>0)await resolveShockImpact(actor,c,attack,previousEF,row,message.whisper);
       if(karmaCritical){
@@ -4070,6 +4837,7 @@ export async function resolveRequest(message,resuming=false) {
         },token,message.id,message.whisper);
       }
       if(attack?.result.percent>=100&&row.damageApplied&&!serenityKeepsFocus(actor,attack.result,previousEF,energyEF(actor)))await interruptNoise(actor,scene);
+      if(projectionAtRisk&&row.damageApplied)await endProjectionOnHit(actor,previousEF,previousEH,attack?.result?.percent);
       if(insanity&&attack&&row.damageApplied)await insanityHit({weapon:item,token,beforeEF:previousEF,beforeEH:previousEH,
         percent:attack.result.percent,message,applyMarker});
       if(bote&&attack&&row.damageApplied)await resolveBoteHit(bote,token,scene,{
@@ -4082,7 +4850,7 @@ export async function resolveRequest(message,resuming=false) {
       if(attack&&isHound(actor))await reactHoundHit(source,token,previousEF,previousEH,attack.result);
       if(attack&&row.damageApplied&&duneBeastPower(actor))await endDuneGripFromHit(token,previousEF,previousEH,attack.result);
       if(c.chimeraAcid&&attack&&row.damageApplied)
-        await chimeraAcid({actor,token,item,result:attack.result,beforeEF:previousEF,applyMarker,message});
+        await chimeraAcid({actor,token,item,fx:c.chimeraAcid,result:attack.result,beforeEF:previousEF,applyMarker,message});
       if(pronouncement&&attack&&row.damageApplied&&await applyDeathPronouncement({
         weapon:item,target:token,beforeEF:previousEF,beforeEH:previousEH,result:attack.result,message,applyMarker
       }))row.description+=' · Morte Anunciada ativada';
@@ -4093,7 +4861,7 @@ export async function resolveRequest(message,resuming=false) {
         weapon:item,source:source.object,target:token,scene,result:attack.result,beforeEF:previousEF,
         beforeEH:previousEH,requestId:message.id,whisper:message.whisper,applyMarker
       })) row.description+=' · Matança concedeu um bônus';
-      if(furyBonus&&attack){
+      if(furyHit&&attack){
         await recordBloodFuryAttack(item,token,scene,attack.result,previousEF,previousEH);
         if(attack.result.color==='cinza'){
           const outcome=await bloodFuryKnockdown(item,actor,scene);
@@ -4107,7 +4875,16 @@ export async function resolveRequest(message,resuming=false) {
       if(c.afterHit&&attack)await resolveAfterHit(source,item,c,token,previousEF,attack.result,damage,message,applyMarker,karmaCost);
       if(c.primordialStun&&attack&&!critical&&damage>0&&(attack.result.percent>=100||energyEF(actor)<previousEF)){
         const result=await spellResistance(actor,karmaCost?.spent??c.reviewedLevel,"Magía",{whisper:message.whisper,card:message});
+        row.stunResisted=result?.success;
         if(result?.success===false)await applyMarker(actor,item,{reviewedLevel:c.reviewedLevel,effectName:item.name+" · atordoamento",duration:c.primordialStun,unit:"rounds",conditionStatus:"stunned",effectNote:"Sem ações durante o atordoamento."},token,message.id,message.whisper);
+      }
+      if(flashViewers?.has(token.id)){
+        const test=await spellResistance(actor,karmaCost?.spent??c.reviewedLevel,'Magía',{whisper:message.whisper,card:message,token});
+        row.flashResisted=test?.success;
+        if(test?.success===false)await applyMarker(actor,item,{reviewedLevel:c.reviewedLevel,markerKey:'primordial-flash',
+          effectName:item.name+' · cegueira',duration:c.primordialBlind,unit:'rounds',conditionStatus:'blind',
+          effectNote:'Cegueira causada pelo clarão.'},token,message.id,message.whisper);
+        row.description+=test?.success?' · resistiu ao clarão':' · cegueira por '+c.primordialBlind+' rodada(s)';
       }
       if(apply&&c.baseDamageEFPercent){
         const attr=actor.type==='NPC'?'ef_npc':'ef';
@@ -4146,7 +4923,7 @@ export async function resolveRequest(message,resuming=false) {
         if(zero&&after===0&&(loss>0||zero.withoutEH)){
           await applyMarker(actor,item,{
             reviewedLevel:c.reviewedLevel,markerKey:'eh-depleted',effectName:zero.label,effectNote:zero.note,
-            duration:zero.duration,unit:zero.unit,effectCondition:zero.condition
+            duration:zero.duration,unit:zero.unit,effectCondition:zero.condition,wakeByDamage:zero.wakeByDamage,conditionStatus:zero.conditionStatus
           },token,message.id,message.whisper);
         }
       }
@@ -4164,6 +4941,22 @@ export async function resolveRequest(message,resuming=false) {
         const goal=c.stabilizeEF===-1?1:Math.ceil(ef.max*c.stabilizeEF);
         healing=c.stabilizeEF===1||ef.value<0?{EF:Math.max(0,goal-ef.value)}:null;
         if(!healing)row.description='EF estável; confira as demais curas do ritual';
+      }
+      if(apply&&Number.isFinite(rule?.regeneration?.criticalHours)){
+        const treated=await treatCritical(actor,{hours:rule.regeneration.criticalHours});
+        row.description=treated+' consequência(s) de crítico com prazo reduzido.';
+        if(c.injury&&rule.instant){
+          await treatCritical(actor,{injury:c.injury});
+          await actor.setFlag(MODULE_ID,'regenerations.'+message.id,{injury:c.injury,completedAt:game.time.worldTime});
+        }
+      }
+      if(apply&&Number.isFinite(rule?.cureVenomRank)){
+        const poisons=actor.effects.filter(e=>{
+          const timer=e.getFlag(MODULE_ID,'spellTimer'),rank=timer?.venomRank;
+          return !e.disabled&&!timer?.expired&&(rank>0||e.statuses?.has('poisoned'))&&
+            (rank>0&&rank<=rule.cureVenomRank||record?.subject&&e.name.toLocaleLowerCase('pt-BR')===record.subject.toLocaleLowerCase('pt-BR'));
+        });
+        if(poisons.length)await actor.deleteEmbeddedDocuments('ActiveEffect',poisons.map(e=>e.id));
       }
       if(apply&&c.cureDisease){
         const diseases=actor.effects.filter(effect=>{
@@ -4187,6 +4980,10 @@ export async function resolveRequest(message,resuming=false) {
           const basis=c.healingMissing?Math.max(0,max+temporaryResourceRemaining(actor,attr)-before):max;
           const proposed=Math.floor(healingScale*(typeof grant==='number'?grant:basis*grant.fraction));
           const magicEF=attr==='EF'&&item.type==='Magia'&&!c.nonmagicalPower;
+          if(magicEF&&activeOffering(actor)?.getFlag(MODULE_ID,'spellTimer')?.offering?.block){
+            row.description='Oferenda impediu a recuperação de EF.';
+            continue;
+          }
           const amount=magicEF?(chronospecterBlocksHealing(actor,item)?0:allowedSacrificeSpellHealing(actor,proposed)):proposed;
           if(amount<=0)continue;
           if(attr==='KARMA'){
@@ -4217,18 +5014,27 @@ export async function resolveRequest(message,resuming=false) {
           row.description+=`; transformado em ${form.name}`;
         }
         if(c.restoreConstruct){
-          const energy=actor.system.ef_npc;
-          await actor.update({"system.ef_npc.value":energy.max});
+          const key=actor.type==='NPC'?'ef_npc':'ef',energy=actor.system[key],amount=c.restoreConstruct.amount;
+          const next=amount>0?Math.min(energy.max,Number(energy.value)+amount):energy.max;
+          await actor.update({['system.'+key+'.value']:next});
           row.description="Criação reanimada; a ordem anterior continua válida";
         }
         let applied;
         const retreat=c.roarFrenzy&&Number(actor.system.estagio)>0&&Number(actor.system.estagio)<=c.roarFrenzy.retreat;
         if(retreat)row.description+=' · recua de medo';
-        const markerConfig=soulPlan?{...c,capturedCivilizedSoul:soulPlan.capture,blocksWeaponAttacks:true,blocksSpells:true,blocksMovement:true,blocksTraining:true}:returnedForce?{...c,fa:returnedForce}:c.distortion?distortionMarker(c,actor,source,scene):sensory?sensoryMarker(c,sensory):retreat?{...c,effectNote:c.effectNote+' Este alvo recua de medo.'}:excessEH>0?{...c,temporaryEH:excessEH,bonuses:[...c.bonuses,{attribute:'EH',value:excessEH}]}:c;
+        let markerConfig=soulPlan?{...c,capturedCivilizedSoul:soulPlan.capture,...(c.soulCapture?.editable?{}:{blocksWeaponAttacks:true,blocksSpells:true,blocksMovement:true,blocksTraining:true})}:returnedForce?{...c,fa:returnedForce}:c.distortion?distortionMarker(c,actor,source,scene):sensory?sensoryMarker(c,sensory):retreat?{...c,effectNote:c.effectNote+' Este alvo recua de medo.'}:excessEH>0?{...c,temporaryEH:excessEH,bonuses:[...c.bonuses,{attribute:'EH',value:excessEH}]}:c;
+        if(c.rope?.constrain){
+          const peer=c.sharedResistance||c.resolution==='none'?unique.find(t=>t.id!==token.id):null;
+          markerConfig={...markerConfig,ropeLink:{token:token.id,peer:peer?.id??null,scene:scene.id,id:message.id,
+            x:token.center.x,y:token.center.y,length:c.rope.length}};
+        }
         if(c.degenerationOnset)await applyDegenerationOnset(actor,item,c,token,message,applyMarker);
         if(c.ferventBlood)await registerRestorationLocks(actor,item,token,message.id,message.whisper,applyMarker,c.reviewedLevel);
-        if(c.casterEffect){
+        if(c.furyTouch){
+          applied=await applyFuryTouch(actor,item,markerConfig,token,message,applyMarker,{source,castKarma:karmaCost?.spent});
+        }else if(c.casterEffect){
           const marker={...c,effectName:c.effectName+" · "+token.name};
+          if(c.sightFx?.focus)marker.sightFx={...c.sightFx,opponent:actor.uuid};
           if(c.markProfile){
             marker.useKey=c.markProfile.kind+'-mark-'+actor.uuid;
             marker.trackMark=makeTrackMark(c.markProfile,scene,source,token.document);
@@ -4238,10 +5044,21 @@ export async function resolveRequest(message,resuming=false) {
             marker.trackMark={sceneId:scene.id,sourceId:source.id,targetId:token.id,range:c.markRange,bearing:c.markBearing};
           }
           applied=await applyMarker(item.actor,item,marker,source.object,message.id,message.whisper,{source,castKarma:karmaCost?.spent});
-        }else applied=resourceAction?.keepOldSphere?false:await applyMarker(c.transform?token.document.actor:actor,item,c.animalArmor?animalArmor(c,actor,item.actor):c.heroicPercent?scaleHeroicReserve(actor,c):mentalMarker(c.auraElemental?{...markerConfig,protectionPool:null}:markerConfig,token,unique,mental),token,message.id,message.whisper,{areaId:isRecurringArea(c)?message.id:null,source,castKarma:karmaCost?.spent,animalBond:animalBondState(c,actor,item.actor,message.whisper),enmityPartner:c.enmity?unique.find(t=>t.actor.uuid!==actor.uuid)?.actor.uuid:null,...((c.wardRadius||c.antiRadius)?{scenePoint:{sceneId:scene.id,...source.object.center}}:{})});
-        if(c.mental?.kind==='reminiscence'&&mental[token.id]&&applied)await applyMarker(actor,item,{
+        }else applied=resourceAction?.keepOldSphere?false:await applyMarker(c.transform?token.document.actor:actor,item,c.animalArmor?animalArmor(c,actor,item.actor):c.heroicPercent?scaleHeroicReserve(actor,c):mentalMarker(c.auraElemental?{...markerConfig,protectionPool:null}:markerConfig,token,unique,mental),token,message.id,message.whisper,{areaId:isRecurringArea(c)?message.id:null,source,castKarma:karmaCost?.spent,animalBond:animalBondState(c,actor,item.actor,message.whisper),enmityPartner:c.enmity?unique.find(t=>t.actor.uuid!==actor.uuid)?.actor.uuid:null,...((c.wardRadius||c.antiRadius)?{scenePoint:{sceneId:scene.id,x:source.object.center.x,y:source.object.center.y}}:{})});
+        if(applied&&apply&&c.solar){
+          const light=actor.effects.find(e=>e.origin===item.uuid&&e.getFlag(MODULE_ID,'spellTimer')?.solar);
+          if(light)await solarPulse(light);
+        }
+        if(applied&&apply&&c.venomWard)await retestPoisons(actor,message.whisper);
+        if(applied&&apply&&c.resolution==='rm'&&fxEnabled())
+          await echoLinkedSpell({actor,item,c:markerConfig,message,applyMarker,targets:unique});
+        if(applied&&c.craftwork?.materialId){
+          const combined=actor.effects.get(c.craftwork.materialId);
+          if(combined?.getFlag(MODULE_ID,'spellTimer')?.useKey==='materiais-preparados')await combined.delete();
+        }
+        if(c.mental?.kind==='reminiscence'&&c.mental.traumaTurns!==0&&mental[token.id]&&applied)await applyMarker(actor,item,{
           reviewedLevel:c.reviewedLevel,effectName:item.name+' · Incapaz de combater',markerKey:'reminiscence-trauma',
-          duration:5,unit:'rounds',blocksWeaponAttacks:true,effectNote:'Abandona o que fazia e tenta fugir das lembranças.'
+          duration:c.mental.traumaTurns??5,unit:'rounds',blocksWeaponAttacks:true,effectNote:'Abandona o que fazia e tenta fugir das lembranças.'
         },token,message.id,message.whisper);
         if(soulPlan&&applied)await soulPlan.commit();
         if(sensory&&applied)await resolveSensoryNausea(actor,item,c,sensory,token,message,applyMarker);
@@ -4264,6 +5081,11 @@ export async function resolveRequest(message,resuming=false) {
       }else if(c.repeatRM&&!c.entryOnlyRM&&(c.rmSuccess==='turn'||isRecurringArea(c))){
         await applyMarker(actor,item,c,token,message.id,message.whisper,{areaId:isRecurringArea(c)?message.id:null,success:true});
       }
+      if(fxEnabled()&&item.type==='Magia'&&!c.nonmagicalPower&&
+         !c.healing&&['attack','rm','rf'].includes(c.resolution)&&!venomChecked.has(actor.uuid)){
+        venomChecked.add(actor.uuid);
+        row.description+=await venomReaction(actor,source,message);
+      }
       const sphereCanCharge=canChargeInfernal(item,c);
       const sphereCritical=sphereCanCharge&&attack?.result.critical&&attack.result.color==='cinza';
       if(sphereCanCharge&&apply&&(attack?.result.percent>=25||c.resolution==='rm')){
@@ -4274,7 +5096,7 @@ export async function resolveRequest(message,resuming=false) {
       await message.update({[`flags.${MODULE_ID}.castResults`]:rows});
       if(attack){
         if(targetedProjectile && baseAnimation.enabled && baseAnimation.automatic){
-          let count = 1;
+          let count = volley?.get(token.id)??1;
           if (c.projectiles && targetIds.length === 1) count = 3;
           if (c.projectiles && targetIds.length === 2 && token.id === request.extraProjectile) count = 2;
           const projectile = {...baseAnimation, scale:baseAnimation.scale*Math.sqrt(count)};
@@ -4283,7 +5105,15 @@ export async function resolveRequest(message,resuming=false) {
             sourceToken:source.object,targets:[token],missed}).catch(error=>console.warn('Tagmar FX | projétil de '+item.name,error));
         }
         const riteCritical=ritualCriticalMetadata(item,scene,attack.result,riteDecision,message,source,token.document);
-        const chat=await attackToChat(item,token,attack.roll,attack.result,{whisper:message.whisper,damageApplied:row.damageApplied,requestId:message.id,riteCritical,hunterCritical:huntEffect&&attack.result.color==='cinza'?{effect:huntEffect.id,weapon:item.uuid,source:source.uuid,target:token.document.uuid}:null,useNativeCard:!riteDecision&&!riteCritical&&!attack.result.absorbed&&!silver&&!sphereCritical&&!nilromTarget&&!nilromColumn&&!returnedForce&&!insanity&&!bote&&!creatureMode&&!hasHydraArmor(actor)&&!isHound(actor)&&!ancestralHawkDamage(item.actor)&&!conjuration?.attack.spit&&!manaColumn&&!manaDamage&&!darkAugment&&!pronouncement&&!curseForHit&&!killFrenzyDamage&&!killFrenzyWeapon&&!missionBonus&&!frenzyBonus&&!furyBonus&&!hunterAttackBonus(item,actor,scene)&&!sensoryDamage&&!harmonyDamagePenalty(item.actor)&&!mudRecovery&&!c.fireballLevel&&!c.spellAttack&&!augments.length&&!attackAgainst(item,actor,scene).column&&!gazeAttack(item,actor).column&&!immaterialAttack(item,actor,augments)&&!conjurationResisted,objectDamage:c.objectDamage,criticalKind:c.criticalKind,bloodFuryCritical:(ancestralHawkDamage(item.actor)||isHound(actor)||silver||sphereCritical||nilromTarget||frenzyBonus||furyBonus||missionBonus||killFrenzyDamage||killFrenzyWeapon||insanity||bote||creatureMode||pronouncement||curseForHit||manaDamage||conjuration?.attack.spit)&&(item.type==='Combate'||c.fireballLevel||c.spellAttack)&&attack.result.critical?{weaponUuid:item.uuid,combatId:battleInScene(scene)?.id??null,bonus:furyBonus+frenzyBonus+missionBonus+killFrenzyDamage+manaDamage+(silver?10:0)+ancestralHawkDamage(item.actor),...(isHound(actor)?{cerberus:true,weaponType:item.type==='Magia'?'MAG':item.system.tipo}:{}),...(silver?{lycanSilver:true}:{}),...(killFrenzyWeapon?{matancaSource:source.uuid}:{}),...(nilromTarget?{nilromSource:source.uuid}:{}),...(insanity?{insanity:true}:{}),...(bote?{bote:bote.effect.uuid}:{}),...(creatureMode?{creatureAfters:true}:{}),...(sphereCritical?{infernalSource:source.uuid,infernalSphereId:infernalEffect(item.actor)?.id}:{}),...(pronouncement?{pronouncement:true}:{}),...(curseForHit?{curseForHit}:{}),...(conjuration?.attack.spit?{spit:{source:source.uuid,force:conjuration.attack.spit.force}}:{}),damage:Object.fromEntries([25,50,75,100].map(percent=>[percent,item.type==='Combate'?item.system.dano?.['d'+percent]:Math.ceil(baseDamage*percent/100)]))}:null,criticalWeaponType:(drainWeapon??annihilationWeapon)?.system.tipo,damageElement:hitType,damageTraits:hitTraits,criticalOnlyEH:c.periodicDamageMode==='eh-only',criticalDamageBase:!c.objectDamage&&!c.karmaDamage&&(c.fireballLevel||c.spellAttack)?baseDamage:0});
+        const labCritical=fxEnabled()&&attack.result.color==='cinza'&&critical&&!c.healing&&!c.karmaDamage&&!c.objectDamage;
+        const criticalField=labCritical?(value,percent)=>{
+          const total=value+(item.type==='Combate'?solarDamage(item.actor,percent):0);
+          return heatDamage(scene,source,token.document,hitType,total,item.type==='Magia'||!!conjuration||!!augments.length);
+        }:null;
+        const criticalAfter=labCritical&&['decay','cold','acid','infernal'].includes(c.afterHit?.kind)?{
+          source:source.uuid,item:item.uuid,afterHit:c.afterHit,reviewedLevel:c.reviewedLevel,fa:karmaCost?.force??c.fa,damage:c.damage
+        }:null;
+        const chat=await attackToChat(item,token,attack.roll,attack.result,{criticalField,criticalAfter,negatedCritical:!!(broken&&neg.critical),markShield:critical?markReduction(actor,item,c,hitType):0,whisper:message.whisper,damageApplied:row.damageApplied,requestId:message.id,riteCritical,hunterCritical:huntEffect&&attack.result.color==='cinza'?{effect:huntEffect.id,weapon:item.uuid,source:source.uuid,target:token.document.uuid}:null,useNativeCard:!attack.result.targetPenalties?.some(p=>p.divineAura||p.blessedField)&&!(ritualPaint(actor)?.grades&&!attack.result.critical)&&!riteDecision&&!riteCritical&&!attack.result.absorbed&&!silver&&!sphereCritical&&!nilromTarget&&!nilromColumn&&!returnedForce&&!insanity&&!bote&&!creatureMode&&!coverFor(actor)&&!bodyWard(actor)&&!boneArmor(actor)&&!hasHydraArmor(actor)&&!isHound(actor)&&!ancestralHawkDamage(item.actor)&&!conjuration?.attack.claw&&!conjuration?.attack.spit&&!manaColumn&&!manaDamage&&!darkAugment&&!pronouncement&&!curseForHit&&!killFrenzyDamage&&!killFrenzyWeapon&&!missionBonus&&!frenzyBonus&&!furyHit&&!hunterAttackBonus(item,actor,scene)&&!sensoryDamage&&!harmonyDamagePenalty(item.actor)&&!mudRecovery&&!c.fireballLevel&&!c.spellAttack&&!augments.length&&!attackAgainst(item,actor,scene).column&&!gazeAttack(item,actor).column&&!immaterialAttack(item,actor,augments)&&!conjurationResisted,objectDamage:c.objectDamage,criticalKind:c.criticalKind,bloodFuryCritical:(coverFor(actor)||bodyWard(actor)||boneArmor(actor)||ancestralHawkDamage(item.actor)||isHound(actor)||silver||sphereCritical||nilromTarget||frenzyBonus||furyHit||missionBonus||killFrenzyDamage||killFrenzyWeapon||insanity||bote||creatureMode||pronouncement||curseForHit||manaDamage||conjuration?.attack.claw||conjuration?.attack.spit)&&(item.type==='Combate'||c.fireballLevel||c.spellAttack)&&attack.result.critical?{weaponUuid:item.uuid,combatId:battleInScene(scene)?.id??null,bonus:furyDamage+frenzyBonus+missionBonus+killFrenzyDamage+manaDamage+(silver?10:0)+ancestralHawkDamage(item.actor),...(isHound(actor)?{cerberus:true,weaponType:item.type==='Magia'?'MAG':item.system.tipo}:{}),...(silver?{lycanSilver:true}:{}),...(killFrenzyWeapon?{matancaSource:source.uuid}:{}),...(nilromTarget?{nilromSource:source.uuid}:{}),...(insanity?{insanity:true}:{}),...(bote?{bote:bote.effect.uuid}:{}),...(creatureMode?{creatureAfters:true}:{}),...(sphereCritical?{infernalSource:source.uuid,infernalSphereId:infernalEffect(item.actor)?.id}:{}),...(pronouncement?{pronouncement:true}:{}),...(curseForHit?{curseForHit}:{}),...(conjuration?.attack.claw?{claw:true}:{}),...(conjuration?.attack.spit?{spit:{...conjuration.attack.spit,source:source.uuid,force:conjuration.attack.spit.force}}:{}),damage:Object.fromEntries([25,50,75,100].map(percent=>[percent,item.type==='Combate'?item.system.dano?.['d'+percent]:Math.ceil(baseDamage*percent/100)]))}:null,criticalWeaponType:(drainWeapon??annihilationWeapon)?.system.tipo,damageElement:hitType,damageTraits:hitTraits,criticalOnlyEH:c.periodicDamageMode==='eh-only',criticalDamageBase:!c.objectDamage&&!c.karmaDamage?(augments.findLast(a=>a.rule.baseDamage!==undefined)?.rule.baseDamage??(c.fireballLevel||c.spellAttack?baseDamage:0)):0});
         if(!c.fireballLevel&&item.type==='Combate'&&!item.getFlag(MODULE_ID,'jb2aFx')){
           const sourceToken=source.object??canvas.tokens.placeables.find(t=>t.id===source.id);
           void playAttackVisual(item,{color:attack.result.color,target:token,source:sourceToken},
@@ -4304,7 +5134,7 @@ export async function resolveRequest(message,resuming=false) {
     if(c.physicalRounds==='point'&&affected.length)
       await applyMarker(item.actor,item,{
         effectName:'Apontar Sufocante · concentração',effectNote:'Remova ao deixar de apontar ou perder a concentração.',
-        reviewedLevel:level,duration:c.duration,unit:'rounds',markerKey:message.id,pointChannel:message.id
+        reviewedLevel:level,duration:c.duration,unit:c.unit,markerKey:message.id,pointChannel:message.id
       },source.object,message.id,message.whisper);
     if(c.physicalRounds)for(const token of affected){
       const effect=token.actor.effects.find(entry=>entry.getFlag(MODULE_ID,'spellTimer')?.physicalRounds?.castId===message.id);
@@ -4331,7 +5161,13 @@ export async function resolveRequest(message,resuming=false) {
         }
       }catch(error){ui.notifications.warn(`Magia resolvida; visual não aplicado: ${error.message}`);}
     }
-    if(c.resolution==='rm'&&!c.areaNoRM&&rows.length&&!(c.skipRMUnstaged&&strikes.every(({actor})=>Number(actor.system.estagio)===0))){
+    if(!rule?.dustResult&&c.resolution==='rm'&&!c.areaNoRM&&rows.length&&!(c.skipRMUnstaged&&strikes.every(({actor})=>Number(actor.system.estagio)===0))){
+      // A resistência usa o próprio cartão. Preserve o controle da missão aceita.
+      if(c.localBond?.kind==='task'&&unique.some(t=>t.actor.effects.some(e=>!e.disabled&&e.getFlag(MODULE_ID,'spellTimer')?.localBond?.link===message.id))){
+        await ChatMessage.create({user:sender.id,speaker:ChatMessage.getSpeaker({actor:item.actor,token:source}),whisper:message.whisper,
+          content:'<p>'+esc(item.name)+' · '+esc(c.effectNote)+'</p>'+bondActions(c.localBond),
+          flags:{[MODULE_ID]:{castRequest:{...request,status:'done'},sourceRequestId:message.id}}});
+      }
       // A resistência já publicou o cartão original dos alvos que rolaram.
       await rememberBardCast(message,{resolved:true});
       try{await observeReproducibleCast(message,{resolved:true});}
@@ -4344,11 +5180,13 @@ export async function resolveRequest(message,resuming=false) {
       if(blockedByPeace.size)await ChatMessage.create({user:sender.id,whisper:message.whisper,
         content:'<p>A Área de Paz protegeu '+blockedByPeace.size+' alvo(s).</p>'});
       await completeNaturalPair(message,{resolved:true});
+      await consumeOffering(message,item);
+      await consumeSpellModifiers(message,item);
       await finishIntensification(message,item,{resolved:true});
-      await message.delete();
+      await removeResolvedRequest(message);
       return;
     }
-    const summary=`<section class="tagmar-fx-summary">${card}${c.divination?divinationBrief(rule,record,esc):''}${!c.divination&&record&&!c.effectName?`<p>${esc(rule.recordSubject)}: ${esc(record.subject)}</p>`:''}<hr>${selfDamage?`<p>Evocador: ${selfDamage} de dano pelo esforço.</p>`:''}${blockedByPeace.size?'<p>A Área de Paz protegeu '+blockedByPeace.size+' alvo(s).</p>':''}<h3 class="mediaeval rola">${reviewed?'Resumo da magia':'Resumo do ataque'}</h3>${karmaCost?`<p>Karma gasto: ${karmaCost.spent}${karmaCost.seedDraw?' ('+karmaCost.seedDraw+' da Muda)':''}${karmaSurcharge(item.actor,karmaCost.effectLevel)?' + '+karmaSurcharge(item.actor,karmaCost.effectLevel)+' de interferência':''}${karmaCost.sphereDraw?` (${karmaCost.sphereDraw} da Esfera Karmática)`:""}${c.annihilation||c.spiritDrain?'':' · FA: '+karmaCost.force}</p>`:''}${rows.map(r=>`<p class="mediaeval"><strong>${targetName(r.name,r.tokenUuid)}</strong>: ${summaryResult(r)}${r.damage>0&&!c.karmaDamage&&!c.spiritDrain?`; dano ${r.damage}`:''}${r.extraEF?`; +${r.extraEF} direto na EF`:''}${r.critical&&c.baseDamageEFPercent?`; se o crítico atingir, aplique também ${Math.ceil(c.damage*c.baseDamageEFPercent/100)} diretamente na EF`:''}${r.applied&&(c.effectName||c.repeatRM||c.transform||hasAdjustments(c)||hasBonuses(c))?`; duração registrada em Efeitos: ${esc(c.effectName||item.name)}${c.repeatRM&&!c.entryOnlyRM?' (nova RM no início do próximo turno)':''}`:''}.</p>`).join('')||'<p>Nenhum alvo elegível para esta configuração.</p>'}<p class="mediaeval">Resultados comuns já aplicados. ${rows.some(r=>r.critical)?'Críticos têm resolução individual no chat; sua aplicação é manual, pelos cartões de ataque.'+(stygianAttack?' Se acertar, aplique também Toque Pirético e Dreno de Energia Vital.':''):''}</p></section>`;
+    const summary=`<section class="tagmar-fx-summary"${c.timeVault?' data-time-distortion':''}>${card}${bondActions(c.localBond)}${offering?'<p>Oferenda · nível '+level+' → '+adjusted+'.</p>':''}${c.divination?divinationBrief(rule,record,esc):''}${rule?.refugeCover?'<button type="button" data-refuge-observer>Aplicar camuflagem ao próximo teste do observador</button>':''}${!c.divination&&record&&!c.effectName?`<p>${esc(rule.recordSubject)}: ${esc(record.subject)}</p>`:''}<hr>${selfDamage?`<p>Evocador: ${selfDamage} de dano pelo esforço.</p>`:''}${blockedByPeace.size?'<p>A Área de Paz protegeu '+blockedByPeace.size+' alvo(s).</p>':''}<h3 class="mediaeval rola">${reviewed?'Resumo da magia':'Resumo do ataque'}</h3>${karmaCost?`<p>Karma gasto: ${karmaCost.spent}${karmaCost.seedDraw?' ('+karmaCost.seedDraw+' da Muda)':''}${karmaSurcharge(item.actor,karmaCost.effectLevel)?' + '+karmaSurcharge(item.actor,karmaCost.effectLevel)+' de interferência':''}${karmaCost.sphereDraw?` (${karmaCost.sphereDraw} da Esfera Karmática)`:""}${c.annihilation||c.spiritDrain?'':' · FA: '+karmaCost.force}</p>`:''}${rows.map(r=>`<p class="mediaeval"><strong>${targetName(r.name,r.tokenUuid)}</strong>: ${summaryResult(r)}${r.damage>0&&!c.karmaDamage&&!c.spiritDrain?`; dano ${r.damage}`:''}${r.extraEF?`; +${r.extraEF} direto na EF`:''}${r.critical&&c.baseDamageEFPercent?`; se o crítico atingir, aplique também ${Math.ceil(c.damage*c.baseDamageEFPercent/100)} diretamente na EF`:''}${r.applied&&(c.effectName||c.repeatRM||c.transform||hasAdjustments(c)||hasBonuses(c))?`; duração registrada em Efeitos: ${esc(c.effectName||item.name)}${c.repeatRM&&!c.entryOnlyRM?' (nova RM no início do próximo turno)':''}`:''}.</p>`).join('')||'<p>Nenhum alvo elegível para esta configuração.</p>'}<p class="mediaeval">Resultados comuns já aplicados. ${rows.some(r=>r.critical)?'Críticos têm resolução individual no chat; sua aplicação é manual, pelos cartões de ataque.'+(stygianAttack?' Se acertar, aplique também Toque Pirético e Dreno de Energia Vital.':''):''}</p></section>`;
     // Primeiro conserva o registro concluído. Só remove a solicitação inicial
     // depois de salvar o resumo com o mesmo registro no fim do chat.
     await message.update({[`flags.${MODULE_ID}.castRequest.status`]:'done',content:summary});
@@ -4356,12 +5194,149 @@ export async function resolveRequest(message,resuming=false) {
       const finalMessage=await ChatMessage.create({user:sender.id,
         speaker:ChatMessage.getSpeaker({actor:item.actor,token:source}),whisper:message.whisper,
         content:summary,flags:{[MODULE_ID]:{castRequest:{...request,status:'done'},castResults:rows,sourceRequestId:message.id}}});
-      if(finalMessage?.id&&message.delete)await message.delete();
+      if(finalMessage?.id&&message.delete)await removeResolvedRequest(message);
     }catch(error){ui.notifications.warn(`Resultados aplicados; o resumo foi mantido na mensagem inicial: ${error.message}`);}
   }catch(error){
     await message.update({[`flags.${MODULE_ID}.castRequest.status`]:'interrupted',content:`<h3>${esc(item.name)} — interrompida</h3><p>${esc(error.message)}</p>${rows.map(r=>`<p>${esc(r.name)}: ${r.stage==='done'?'resolvido':(r.damageApplied||r.ehLost)?'dano aplicado; confira o efeito':r.healed?'cura iniciada; confira a ficha antes de repetir':'aplicação iniciada; confira a ficha antes de repetir'} (dano previsto: ${r.damage}).</p>`).join('')}<p>Não repetir o uso inteiro. Confira estes alvos antes de continuar manualmente.</p>`});
     throw error;
   }
+}
+
+function linkedCover(req,cast){
+  const scene=game.scenes.get(req?.sceneId);
+  if(!scene||!cast||!Array.isArray(req.targets))return [];
+  return [...new Set(req.targets.flatMap(id=>{
+    const actor=scene.tokens.get(id)?.actor;
+    return actor?.effects?.filter(e=>{
+      const t=e.getFlag(MODULE_ID,'spellTimer');
+      return t?.damageCover?.cast===cast&&t.source===req.itemUuid&&!e.disabled&&!t.expired;
+    })??[];
+  }))];
+}
+
+async function endCover(req,cast,sender){
+  if(req?.status!=='done'||!req.itemUuid||!sender)return;
+  const caster=fromUuidSync(req.itemUuid)?.actor;
+  if(!caster||!sender.isGM&&!caster.testUserPermission(sender,'OWNER'))return;
+  for(const e of linkedCover(req,cast))if(e.getFlag(MODULE_ID,'spellTimer').damageCover.owner===caster.uuid)
+    await e.update({disabled:true,['flags.'+MODULE_ID+'.spellTimer.expired']:true});
+}
+export function renderCoverEnd(message,html){
+  const req=message.getFlag(MODULE_ID,'castRequest'),body=html.querySelector('.message-content');
+  if(req?.status!=='done'||!req.itemUuid||!body||message.isContentVisible===false||body.querySelector('[data-end-cover]'))return;
+  const cast=message.getFlag(MODULE_ID,'sourceRequestId')??message.id;
+  if(!req.targets?.length||!linkedCover(req,cast).length||!fromUuidSync(req.itemUuid)?.actor?.isOwner)return;
+  const button=document.createElement('button');
+  button.type='button';button.dataset.endCover=cast;button.textContent='Encerrar Cobertura';
+  button.onclick=async()=>{
+    if(button.disabled)return;
+    button.disabled=true;
+    try{
+      if(!primaryGM())throw Error('É necessário um mestre conectado para encerrar o vínculo.');
+      if(game.user.isGM)await endCover(req,cast,game.user);
+      else if(linkedCover(req,cast).length)await ChatMessage.create({whisper:[...new Set([game.user.id,primaryGM().id])],
+        content:'Encerrar Cobertura',flags:{[MODULE_ID]:{stopCover:message.id}}});
+      button.remove();
+    }catch(error){button.disabled=false;ui.notifications.warn(error.message)}
+  };
+  body.append(button);
+}
+export function renderMatrixCopy(message,html){
+  const req=message.getFlag(MODULE_ID,'castRequest'),body=html.querySelector('.message-content');
+  if(req?.status!=='done'||!req.itemUuid||!body||message.isContentVisible===false||body.querySelector('[data-matrix-copy]'))return;
+  const cast=message.getFlag(MODULE_ID,'sourceRequestId')??message.id;
+  const actor=fromUuidSync(req.itemUuid)?.parent;
+  if(!actor?.isOwner||!actor.effects)return;
+  const find=()=>actor.effects.find(e=>{
+    const t=e.getFlag(MODULE_ID,'spellTimer');
+    if(t?.creationHold?.matrix!==cast||t.source!==req.itemUuid||e.disabled||t.expired||e.isSuppressed)return false;
+    const now=t.clock==='world'?game.time.worldTime:calendarNow(game);
+    return !Number.isFinite(t.endsAt)||now<t.endsAt;
+  });
+  const effect=find();
+  if(!effect)return;
+  const hold=effect.getFlag(MODULE_ID,'spellTimer').creationHold;
+  const block=document.createElement('div');
+  block.dataset.matrixCopy=cast;
+  body.append(block);
+  let busy=false;
+  const add=(label,rollDie)=>{
+    const button=document.createElement('button');
+    button.type='button';button.textContent=label;
+    button.addEventListener('click',async()=>{
+      if(busy)return;
+      busy=true;
+      try{
+        const current=find();
+        if(!current){block.remove();return}
+        if(rollDie){
+          const roll=await new Roll('1d'+hold.die).evaluate();
+          const collapse=roll.total<=hold.collapse;
+          await roll.toMessage({speaker:ChatMessage.getSpeaker({actor}),whisper:message.whisper,
+            flavor:'Materializar · '+esc(current.name)+(collapse?' · a cópia entrou em colapso.':' · a cópia permanece.')});
+          if(!collapse)return;
+        }
+        if(find()?.id===current.id)await current.delete();
+        block.remove();
+      }catch(error){ui.notifications.warn(error.message)}
+      finally{busy=false}
+    });
+    block.append(button);
+  };
+  if(hold.collapse)add('Usar cópia · 1d'+hold.die,true);
+  add('Encerrar cópia',false);
+}
+
+function renderTimeVault(message,html){
+  const req=message.getFlag(MODULE_ID,'castRequest'),body=html.querySelector('.message-content');
+  if(!body?.querySelector('[data-time-distortion]')||req?.status!=='done'||!req.itemUuid||message.isContentVisible===false)return;
+  const actor=fromUuidSync(req.itemUuid)?.parent;
+  if(!actor?.isOwner||!actor.effects)return;
+  const cast=message.getFlag(MODULE_ID,'sourceRequestId')??message.id;
+  const find=()=>actor.effects.find(e=>{
+    const t=e.getFlag(MODULE_ID,'spellTimer');
+    if(t?.timeVault?.cast!==cast||t.source!==req.itemUuid||t.expired||e.disabled||e.isSuppressed)return false;
+    const now=t.clock==='world'?game.time.worldTime:calendarNow(game);
+    return !Number.isFinite(t.endsAt)||!Number.isFinite(now)||now<t.endsAt;
+  });
+  const initial=find();
+  if(!initial)return;
+  const box=document.createElement('details');
+  box.dataset.timeVault=cast;
+  const title=document.createElement('summary'),content=document.createElement('div');
+  box.append(title,content);body.append(box);
+  let busy=false;
+  const change=async(add,index,previous)=>{
+    if(busy)return;
+    busy=true;
+    try{
+      const effect=find(),t=effect?.getFlag(MODULE_ID,'spellTimer'),vault=t?.timeVault;
+      if(!vault||!actor.isOwner)return;
+      const entries=[...vault.entries];
+      if(JSON.stringify(entries)!==previous)return ui.notifications.warn('A lista mudou. Confira os encantos.');
+      if(index!=null)entries.splice(index,1);
+      else if(add&&entries.length<vault.capacity)entries.push(add.slice(0,120));
+      else return;
+      await effect.update({['flags.'+MODULE_ID+'.spellTimer.timeVault.entries']:entries});
+    }finally{busy=false;draw()}
+  };
+  function draw(){
+    content.replaceChildren();
+    const timer=find()?.getFlag(MODULE_ID,'spellTimer'),vault=timer?.timeVault;
+    if(!vault){title.textContent='Distorção encerrada';return}
+    const {entries,capacity}=vault,previous=JSON.stringify(entries);
+    title.textContent='Encantos capturados · '+entries.length+'/'+capacity;
+    const note=document.createElement('p');note.textContent=timer.note;content.append(note);
+    entries.forEach((name,i)=>{
+      const b=document.createElement('button');b.type='button';b.textContent='Liberar vaga · '+name;
+      b.onclick=()=>change(null,i,previous);content.append(b);
+    });
+    if(entries.length>=capacity)return;
+    const input=document.createElement('input');input.type='text';input.maxLength=120;input.placeholder='Encanto, nível e ordem original';
+    const b=document.createElement('button');b.type='button';b.textContent='Registrar captura';
+    b.onclick=()=>change(input.value.trim(),null,previous);content.append(input,b);
+  }
+  box.ontoggle=draw;draw();
 }
 
 function renderSpellCard(message, html) {
@@ -4399,16 +5374,83 @@ function renderSpellCard(message, html) {
   body.append(wrapper);
 }
 
+const materialLab=()=>fxEnabled();
+function materialControls(spec){
+  if(!materialLab()||!spec)return '';
+  if(spec.skill)return '<button type="button" data-fx-material>Testar '+esc(spec.skill)+' · '+esc(spec.difficulty)+'</button>';
+  if(!spec.limit)return '';
+  return '<label>Dano de um golpe <input data-fx-impact type="number" min="0" step="1"></label><button type="button" data-fx-material>Verificar a parede</button><p data-fx-result></p>';
+}
+async function removeCrystalBarrier(effect){
+  if(!materialLab()||primaryGM()?.id!==game.user.id)return;
+  const t=effect.getFlag(MODULE_ID,'spellTimer'),m=t?.materialAction;
+  if(!m?.block||!m.id)return;
+  const scene=game.scenes.get(t.scenePoint?.sceneId);
+  const wall=scene?.walls.find(w=>w.getFlag(MODULE_ID,'crystalCast')===m.id&&w.getFlag(MODULE_ID,'crystalOwner')===effect.uuid);
+  if(wall)await wall.delete();
+}
+async function placeCrystalBarrier(scene,item,id,spec,x,y){
+  const mark=item.actor.effects.find(e=>!e.disabled&&e.getFlag(MODULE_ID,'spellTimer')?.materialAction?.id===id);
+  if(!mark)return;
+  const half=spec.width*scene.grid.size/(2*scene.grid.distance),a=spec.angle*Math.PI/180;
+  const dx=Math.cos(a)*half,dy=Math.sin(a)*half;
+  const c=[x-dx,y-dy,x+dx,y+dy].map(Math.round);
+  if(c[0]===c[2]&&c[1]===c[3])throw Error('Parede menor que um pixel.');
+  const [wall]=await scene.createEmbeddedDocuments('Wall',[{c,move:CONST.WALL_MOVEMENT_TYPES.NORMAL,sight:0,light:0,sound:0,
+    flags:{[MODULE_ID]:{crystalCast:id,crystalOwner:mark.uuid}}}]);
+  if(!wall)throw Error('Não foi possível criar a parede na cena.');
+  if(mark.disabled||!item.actor.effects.has(mark.id))await wall.delete();
+}
+function bindMaterialControls(html,message){
+  if(!materialLab())return;
+  for(const button of html.querySelectorAll('[data-fx-material]')){
+    const impact=html.querySelector('[data-fx-impact]'),result=html.querySelector('[data-fx-result]');
+    if(!game.user.isGM){impact?.closest('label')?.remove();button.remove();continue}
+    button.addEventListener('click',async()=>{
+      if(!game.user.isGM||button.disabled)return;
+      button.disabled=true;
+      try{
+        const req=message.getFlag(MODULE_ID,'castRequest');
+        const item=req?.status==='done'&&req.itemUuid?await fromUuid(req.itemUuid):null;
+        const effect=item?.actor?.effects.find(e=>!e.disabled&&!e.isSuppressed&&e.getFlag(MODULE_ID,'spellTimer')?.materialAction?.id===message.id);
+        const t=effect?.getFlag(MODULE_ID,'spellTimer'),time=t?.clock==='world'?game.time.worldTime:calendarNow(game);
+        if(!t||t.expired||Number.isFinite(t.endsAt)&&(time==null||t.endsAt<=time))throw Error('A magia já terminou.');
+        const spec=t.materialAction;
+        if(spec.skill){
+          const targets=Array.from(game.user.targets);
+          if(targets.length!==1||!targets[0].actor)throw Error('Marque uma ficha para o teste.');
+          const key=v=>v.trim().normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+          const skill=targets[0].actor.items.find(i=>i.type==='Habilidade'&&key(i.name)===key(spec.skill));
+          if(!skill)throw Error('A ficha marcada não tem '+spec.skill+'. A mesa pode resolver o teste manualmente.');
+          await skill.rollHabilidade();
+        }else if(spec.limit){
+          const points=impact?.valueAsNumber;
+          if(!Number.isSafeInteger(points)||points<0)throw Error('Informe o dano deste golpe.');
+          if(points<spec.limit)result.textContent='Golpe absorvido. A parede continua intacta.';
+          else {
+            await effect.update({disabled:true,['flags.'+MODULE_ID+'.spellTimer.expired']:true});
+            result.textContent='A parede foi quebrada.';
+          }
+        }
+      }catch(error){ui.notifications.warn(error.message)}finally{button.disabled=false}
+    });
+  }
+}
 export function registerCasts() {
+  if(materialLab()){
+    Hooks.on('deleteActiveEffect',removeCrystalBarrier);
+    Hooks.on('updateActiveEffect',effect=>{if(effect.disabled||effect.getFlag(MODULE_ID,'spellTimer')?.expired)return removeCrystalBarrier(effect)});
+  }
   registerJusticeRecovery();
   const enqueue=task=>{
     processing=processing.then(task).catch(error=>{console.error('Tagmar FX | RM por turno',error);ui.notifications.error(error.message);});
     return processing;
   };
   registerResistanceAreas(enqueue,applyMarker);
+  registerHealingCombat(enqueue,()=>primaryGM()?.id===game.user.id);
   registerTethers(enqueue);
   registerPlantEffects(enqueue,()=>primaryGM()?.id===game.user.id);
-  registerSleepRules(enqueue,()=>primaryGM()?.id===game.user.id);
+  registerSleepRules(enqueue,()=>primaryGM()?.id===game.user.id,applyMarker);
   registerCombatSpellLimits(enqueue,()=>primaryGM()?.id===game.user.id);
   registerFields(enqueue,()=>primaryGM()?.id===game.user.id);
   registerArmorRepair(enqueue,()=>primaryGM()?.id===game.user.id,syncTemporaryEH);
@@ -4424,6 +5466,67 @@ export function registerCasts() {
   registerRunes(enqueue,()=>primaryGM()?.id===game.user.id);
   registerMartyrdom(enqueue,()=>primaryGM()?.id===game.user.id);
   registerHolyIcons(enqueue,()=>primaryGM()?.id===game.user.id,applyMarker);
+  Hooks.on('renderChatMessageHTML',(message,html)=>{
+    if(!fxEnabled())return;
+    for(const button of html.querySelectorAll('[data-refuge-observer]')){
+      if(!game.user.isGM){button.remove();continue}
+      button.addEventListener('click',async()=>{
+        button.disabled=true;
+        try{
+          const req=message.getFlag(MODULE_ID,'castRequest');
+          if(req?.status!=='done'||req.sceneId!==canvas.scene.id||!req.itemUuid)throw Error('Abra a cena do abrigo.');
+          const item=await fromUuid(req.itemUuid),targets=[...game.user.targets];
+          const cover=item?.actor&&reviewedRule(item,req.reviewedLevel,req.variant)?.refugeCover;
+          if(!cover||targets.length!==1||!targets[0].actor)throw Error('Marque um observador para detectar o abrigo.');
+          const t=targets[0],note='Dificultar '+cover.names.join(' ou ')+' em '+cover.difficulty+' grau(s) no próximo teste de detecção.';
+          if(!await foundry.applications.api.DialogV2.confirm({window:{title:'Camuflagem do abrigo'},content:'<p>'+esc(t.name)+' · '+esc(note)+'</p>'}))return;
+          await applyMarker(t.actor,item,{reviewedLevel:req.reviewedLevel,effectName:'Abrigo · camuflagem',effectCondition:'Até testar detecção',
+            uses:1,useKey:'abrigo-observador',effectNote:note,skillDifficulty:{names:cover.names,value:-cover.difficulty,limited:true,optional:'Está tentando detectar o abrigo?'}},
+            t,message.id,message.whisper);
+          ui.notifications.info('Camuflagem aplicada ao observador.');
+        }catch(error){ui.notifications.warn(error.message)}finally{button.disabled=false}
+      });
+    }
+    bindMaterialControls(html,message);
+    if(fxEnabled())for(const button of html.querySelectorAll('[data-vine-order]')){
+      if(!game.user.isGM){button.remove();continue}
+      button.addEventListener('click',async()=>{
+        if(button.disabled||!game.user.isGM)return;
+        button.disabled=true;
+        try{
+          const targets=Array.from(game.user.targets);
+          if(targets.length!==1||!targets[0].actor)throw Error('Marque uma ficha para verificar a ordem.');
+          const req=message.getFlag(MODULE_ID,'castRequest');
+          const item=req?.status==='done'&&req.itemUuid?await fromUuid(req.itemUuid):null;
+          const effect=item?.actor?.effects.find(e=>!e.disabled&&!e.isSuppressed&&e.getFlag(MODULE_ID,'spellTimer')?.vineOrder?.id===message.id);
+          const t=effect?.getFlag(MODULE_ID,'spellTimer'),time=t?.clock==='world'?game.time.worldTime:calendarNow(game);
+          if(!t||t.expired||Number.isFinite(t.endsAt)&&(time==null||t.endsAt<=time))throw Error('O vínculo com a região terminou.');
+          await targets[0].actor._rollResistencia(t.vineOrder.force,'Magía',{whisper:Array.from(message.whisper)});
+        }catch(error){ui.notifications.warn(error.message)}finally{button.disabled=false}
+      });
+    }
+    for(const box of html.querySelectorAll('[data-aura-surface]')){
+      if(!game.user.isGM){box.remove();continue}
+      const button=box.querySelector('button');
+      button.addEventListener('click',async()=>{
+        const force=box.querySelector('input').valueAsNumber;
+        if(!Number.isSafeInteger(force)||force<1||force>1000)return ui.notifications.warn('Confira a FA.');
+        const req=message.getFlag(MODULE_ID,'castRequest'),item=req?.itemUuid?await fromUuid(req.itemUuid):null;
+        const effect=item?.actor?.effects.find(e=>!e.disabled&&e.getFlag(MODULE_ID,'spellTimer')?.surfaceAura?.id===message.id);
+        const t=effect?.getFlag(MODULE_ID,'spellTimer'),time=t?.clock==='world'?game.time.worldTime:calendarNow(game);
+        if(!t||t.expired||time==null||t.endsAt<=time)return ui.notifications.warn('A aura já terminou.');
+        button.disabled=true;
+        try{
+          const surface=item.actor.clone({name:'Aura Mágica · superfície'});
+          surface.system.rm=t.surfaceAura.rm;
+          await surface._rollResistencia(force,'Magía',{whisper:Array.from(message.whisper)});
+        }finally{button.disabled=false}
+      });
+    }
+  });
+  registerCenters(enqueue,()=>primaryGM()?.id===game.user.id);
+  registerBlessedFields(enqueue,()=>primaryGM()?.id===game.user.id,applyMarker);
+  registerManaDomes(enqueue,()=>primaryGM()?.id===game.user.id,applyMarker);
   registerAncestralTotems(enqueue,()=>primaryGM()?.id===game.user.id,applyMarker);
   registerDeathSonnet(enqueue,()=>primaryGM()?.id===game.user.id,applyMarker);
   registerLycanthropy(enqueue,()=>primaryGM()?.id===game.user.id,applyMarker);
@@ -4433,11 +5536,15 @@ export function registerCasts() {
   registerUncreation(enqueue,primaryGM);
   registerSummonJobs(enqueue);
   registerPotions(enqueue,primaryGM);
+  registerVeilPreviews();
   registerIllusionRanges(enqueue,primaryGM);
   registerPortals(enqueue,primaryGM);
+  registerReturnAnchors(enqueue,primaryGM);
+  registerMagnetism();
   registerDepartures();
   registerDemonicPrison(enqueue,primaryGM,applyMarker);
   registerBattleGrants(enqueue,()=>primaryGM()?.id===game.user.id);
+  registerObjectFocus(enqueue,()=>primaryGM()?.id===game.user.id);
   registerWarPaint(enqueue,()=>primaryGM()?.id===game.user.id,applyMarker);
   registerBloodDonors();
   registerReanimated(enqueue,()=>primaryGM()?.id===game.user.id);
@@ -4462,8 +5569,10 @@ export function registerCasts() {
   registerProvidential(enqueue,primaryGM);
   registerBattleVisions(enqueue,primaryGM);
   registerPotionIncense(enqueue,primaryGM,applyMarker);
-  game.modules.get(MODULE_ID).api={...game.modules.get(MODULE_ID).api,handleItemUse,influenceSkillForRoll,bloodFuryEFMinimum:actor=>Math.min(bloodFuryEFMinimum(actor),wildFrenzyEFMinimum(actor),nilromRage(actor)?-10:0),providentialTraining,providentialColor,providentialNotes,blocksProvidentialKarma,blocksSleepRecovery,perceptionCheckModifier,wakeFromDamage,absorbElement,absorbBark,weaponDamageType,weaponTraits,
-    getSpellEffectLevels:item=>ancestralLevels(item)??copiedLevels(item)??(isInnatePower(item)||isInnateField(item)||(isFreeActivation(item)&&!canChooseFreeSpellTier(item))?null:fireballTiers(item)??reviewedTiers(item)??fieldTiers(item)),
+  game.modules.get(MODULE_ID).api={...game.modules.get(MODULE_ID).api,redirectCoverage,protectBodyDamage,venomRF,choosePrimor,resolvePrimor,handleItemUse,horrorRest,
+    guardsCriticalConsequences:actor=>guardsCriticalConsequences(actor)||Boolean(ritualPaint(actor,'vital')?.fury&&bloodFuryEffect(actor)),
+    influenceSkillForRoll,bloodFuryEFMinimum:actor=>Math.min(lastBattleFloor(actor),-(ritualPaint(actor)?.floor??0),bloodFuryEFMinimum(actor),wildFrenzyEFMinimum(actor),-nilromOption(actor,'negative')),providentialTraining,providentialColor,providentialNotes,blocksProvidentialKarma,blocksSleepRecovery,perceptionCheckModifier,wakeFromDamage,absorbElement,absorbBark,weaponDamageType,weaponTraits,
+    getSpellEffectLevels:item=>(ancestralLevels(item)??copiedLevels(item))?.filter(level=>level>=spellStartLevel(item))??(isInnatePower(item)||isInnateField(item)||(isFreeActivation(item)&&!canChooseFreeSpellTier(item))?null:fireballTiers(item)??reviewedTiers(item)??fieldTiers(item)),
     getKarmaSphereBalance:(item,level)=>{
       if(fireballTiers(item)?.includes(level))return sphereBalance(activeKarmaSphere(item.actor)?.getFlag(MODULE_ID,"spellTimer"));
       if(!reviewedTiers(item)?.includes(level))return 0;
@@ -4484,6 +5593,8 @@ export function registerCasts() {
   registerPersistentTerrain(enqueue,()=>primaryGM()?.id===game.user.id,applyMarker);
   registerShadowPrisons(enqueue,primaryGM,applyMarker);
   registerInviolableMovement(enqueue,primaryGM);
+  bindSacred();
+  bindClimate();
   registerSpellWalls(enqueue,primaryGM);
   Hooks.on('deleteActiveEffect',effect=>{
     const state=effect.getFlag(MODULE_ID,'spellTimer');
@@ -4502,11 +5613,19 @@ export function registerCasts() {
   };
   const restoreShape=effect=>{
     const state=effect.getFlag(MODULE_ID,'spellTimer');
+    if(primaryGM()?.id===game.user.id&&state?.shrunk&&!state.shrunk.restored)enqueue(()=>releaseShrink(effect));
     if(primaryGM()?.id===game.user.id&&state?.sizePotion)enqueue(()=>clearSizePotion(effect,effect.getFlag(MODULE_ID,'spellTimer')??state));
   };
   Hooks.on('deleteActiveEffect',effect=>{
     if(primaryGM()?.id!==game.user.id)return;
     const id=effect.getFlag(MODULE_ID,'spellTimer')?.ritualRequest,message=id&&game.messages.get(id);
+    const held=message?.getFlag(MODULE_ID,'castRequest');
+    if(held?.status==='preparing')enqueue(async()=>{
+      const map=game.scenes.get(held.sceneId);
+      for(const key of held.targets?.length?held.targets:[held.sourceId]){
+        for(const e of map?.tokens.get(key)?.actor?.effects??[])if(e.getFlag(MODULE_ID,'spellTimer')?.natureDelay?.id===id)await releaseNatural(e,true);
+      }
+    });
     if(message?.getFlag(MODULE_ID,'castRequest')?.status==='preparing')message.update({['flags.'+MODULE_ID+'.castRequest.status']:'cancelled',content:'<p>Preparação cancelada.</p>'}).catch(console.error);
   });
   Hooks.on('deleteActiveEffect',restoreShape);
@@ -4527,6 +5646,7 @@ export function registerCasts() {
   registerSilenceAreas(enqueue,primaryGM);
   registerNoise(enqueue,primaryGM,applyMarker);
   registerMysticDuet(enqueue,primaryGM);
+  registerBardDuet(enqueue,primaryGM,applyMarker);
   registerReciprocity(enqueue,primaryGM);
   registerMortalBond(enqueue,()=>primaryGM()?.id===game.user.id);
   registerGrief(enqueue,()=>primaryGM()?.id===game.user.id,applyMarker);
@@ -4541,6 +5661,7 @@ export function registerCasts() {
   registerCampfires(enqueue,()=>primaryGM()?.id===game.user.id);
   registerGoldenElementals(enqueue,()=>primaryGM()?.id===game.user.id);
   registerGhostDragons(enqueue,()=>primaryGM()?.id===game.user.id,applyMarker);
+  registerNatureProtection();
   registerNecroDragonDisease();
   registerDeformedUndead(enqueue,()=>primaryGM()?.id===game.user.id);
   registerGuideServants(enqueue,()=>primaryGM()?.id===game.user.id);
@@ -4587,6 +5708,7 @@ export function registerCasts() {
   registerWarBlessings(enqueue,primaryGM);
   registerOdor(enqueue,primaryGM,applyMarker);
   registerEsplendor(enqueue,primaryGM);
+  registerImprints(enqueue,primaryGM);
   registerBorrowing(enqueue,primaryGM);
   registerMysticChord(()=>primaryGM()?.id===game.user.id);
   registerCanidVision();
@@ -4597,6 +5719,20 @@ export function registerCasts() {
   registerCopiedSpells(enqueue,primaryGM);
   registerPredatorVision();
   Hooks.on('renderChatMessageHTML', renderSpellCard);
+  Hooks.on('renderChatMessageHTML', renderTimeVault);
+  Hooks.on('renderChatMessageHTML', renderMatrixCopy);
+  Hooks.on('renderChatMessageHTML', renderCoverEnd);
+  Hooks.on('createChatMessage',message=>{
+    const id=message.getFlag(MODULE_ID,'stopCover');
+    if(!id||primaryGM()?.id!==game.user.id)return;
+    void enqueue(async()=>{
+      const card=game.messages.get(id),req=card?.getFlag(MODULE_ID,'castRequest');
+      const sender=game.users.get(message.author?.id??message.user?.id);
+      if(!req||!sender)return;
+      await endCover(req,card.getFlag(MODULE_ID,'sourceRequestId')??id,sender);
+      await message.update({content:'Cobertura encerrada.'});
+    });
+  });
   Hooks.on('renderChatMessageHTML',(message,html)=>renderHunterCritical(message,html,enqueue,applyMarker));
   Hooks.on("combatTurnChange",(combat,previous,current)=>{
     if(primaryGM()?.id===game.user.id){
@@ -4605,6 +5741,8 @@ export function registerCasts() {
       void enqueue(()=>advanceInsight(combat,before,after));
     }
   });
+  registerLinks(enqueue,primaryGM,applyMarker);
+  registerConversion(enqueue,()=>primaryGM()?.id===game.user.id);
   registerMemoryEffects(enqueue,()=>primaryGM()?.id===game.user.id);
   registerSensoryEffects(enqueue,()=>primaryGM()?.id===game.user.id);
   Hooks.on('updateActor',(actor,changes)=>{
@@ -4615,7 +5753,11 @@ export function registerCasts() {
   Hooks.on('deleteActiveEffect',effect=>{
     if(primaryGM()?.id===game.user.id)void enqueue(()=>endPointConcentration(effect));
   });
-  const expire=()=>enqueue(expireMarkers);
+  for(const hook of ['deleteActiveEffect','updateActiveEffect'])Hooks.on(hook,e=>{
+    if(primaryGM()?.id===game.user.id&&e.getFlag(MODULE_ID,'spellTimer')?.venomWard&&(hook==='deleteActiveEffect'||e.disabled))
+      void enqueue(()=>resumePoisons(e.parent));
+  });
+  const expire=()=>enqueue(()=>expireMarkers());
   Hooks.on("updateActor",actor=>{
     if(primaryGM()?.id===game.user.id&&actor.effects.some(e=>!e.disabled&&e.getFlag(MODULE_ID,"spellTimer")?.affliction?.infection)&&
       energyEF(actor)>=Number(actor.system[actor.type==="NPC"?"ef_npc":"ef"]?.max))expire();

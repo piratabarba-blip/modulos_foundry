@@ -8,11 +8,36 @@ const fold=value=>String(value).normalize('NFD').replace(/\p{M}/gu,'').trim().to
 const escape=value=>foundry.utils.escapeHTML(String(value));
 export const craftSkills=['Carpintaria','Trabalho em Metal','Trabalhos Manuais'];
 
-export function prepareCraftwork(c,minutes){
+function activeBench(effect){
+  const t=timer(effect);
+  if(!t?.benchFx||t.expired||effect.disabled||effect.isSuppressed)return false;
+  if(!Number.isFinite(t.endsAt))return true;
+  const now=t.clock==='world'?game.time.worldTime:calendarNow(game);
+  return Number.isFinite(now)&&now<t.endsAt;
+}
+
+export function prepareCraftwork(c,minutes,actor){
   if(!Number.isSafeInteger(minutes)||minutes<1||minutes>500000)
     throw Error('Informe o tempo original em minutos inteiros.');
-  if(!craftSkills.includes(c.craftwork.skill))throw Error('Escolha uma habilidade de fabricação.');
-  c.duration=Math.ceil(minutes*60/c.craftwork.divisor);
+  if(!c.craftwork.skill?.trim()||!(c.craftwork.divisor>0))throw Error('Confira a habilidade e o divisor do tempo de trabalho.');
+  const active=actor?.effects?.filter(activeBench)??[];
+  const material=c.craftwork.pair&&active.find(e=>timer(e).useKey==='materiais-preparados');
+  const haste=c.craftwork.haste&&active.find(e=>timer(e).benchFx.kind==='haste');
+  let seconds=minutes*60/c.craftwork.divisor;
+  if(material){
+    const bonus=timer(material).benchFx;
+    seconds/=bonus.speed;
+    c.craftwork={...c.craftwork,materialId:material.id};
+    c.effectNote+=' Manipular Materiais: ×'+bonus.speed+'.';
+  }
+  if(haste){
+    const h=timer(haste),now=h.clock==='world'?game.time.worldTime:calendarNow(game);
+    const speed=h.benchFx.speed;
+    // A aceleração só cobre a parte da tarefa que cabe no prazo restante.
+    seconds-=Math.min(seconds/speed,Math.max(0,h.endsAt-now))*(speed-1);
+    c.effectNote+=' Segredo de Artífice: ×'+speed+' enquanto houver tempo.';
+  }
+  c.duration=Math.max(1,Math.ceil(seconds));
   c.unit='seconds';
   c.craftwork={...c.craftwork,seconds:c.duration};
   c.effectNote+=' '+c.craftwork.skill+' · tempo de trabalho: '+c.duration+' segundos.';
@@ -21,8 +46,8 @@ export function prepareCraftwork(c,minutes){
 export function craftColor(raw,work){
   const index=colorOrder.indexOf(raw);
   if(index<0)return raw;
-  if(work.shift&&raw==='verde')return raw;
-  const adjusted=work.shift?Math.min(7,index+work.shift):Math.max(index,work.minimum??0);
+  if(work.shift&&raw==='verde'&&!work.minimum)return raw;
+  const adjusted=Math.min(7,Math.max(index+(index===0?0:work.shift??0),work.minimum??0));
   return colorOrder[adjusted];
 }
 
@@ -52,9 +77,9 @@ export function registerCraftwork(){
     return adjusted;
   };
   proto.habToChat=function(raw,...args){return single.call(this,adjust(this,raw),...args);};
-  proto.habToChat2=function(count,total,table,remainder){
+  proto.habToChat2=function(count,total,table,remainder,...rest){
     if(contexts.has(key(this)))table=table.map(row=>row.map((cell,index)=>index===0?cell:adjustColorOnly(this,cell)));
-    return multiple.call(this,count,total,table,remainder);
+    return multiple.call(this,count,total,table,remainder,...rest);
   };
   function adjustColorOnly(item,color){
     return craftColor(color,contexts.get(key(item)).work);
@@ -73,14 +98,23 @@ export function registerCraftwork(){
     if(unrelated.length)await this.actor.deleteEmbeddedDocuments('ActiveEffect',unrelated.map(effect=>effect.id));
     const effect=effects.filter(effect=>!timer(effect).craftwork.completed&&fold(timer(effect).craftwork.skill)===kind)
       .sort((a,b)=>timer(b).reviewedTier-timer(a).reviewedTier)[0];
-    if(!effect)return roll.apply(this,args);
+    const assembly=this.actor.effects.find(e=>activeBench(e)&&timer(e).benchFx.kind==='master'&&fold(timer(e).benchFx.skill)===kind);
+    if(!effect&&!assembly)return roll.apply(this,args);
     const index=key(this);
     if(contexts.has(index))throw Error('A rolagem de fabricação anterior ainda está em andamento.');
-    const work=timer(effect).craftwork,context={work,best:-1};
+    const base=effect?timer(effect).craftwork:{};
+    const work=assembly?{...base,shift:(base.shift??0)+timer(assembly).benchFx.shift}:base;
+    const context={work,best:-1};
     contexts.set(index,context);
     try{
       const result=await roll.apply(this,args);
       if(context.best<0)return result;
+      if(assembly&&this.actor.effects.has(assembly.id)){
+        const left=(timer(assembly).remainingUses??1)-1;
+        if(left>0)await assembly.update({[root+'.remainingUses']:left});
+        else await assembly.delete();
+      }
+      if(!effect||!this.actor.effects.has(effect.id))return result;
       const masterpiece=work.masterpiece&&context.best>0;
       const message=masterpiece?'Obra-prima. ':work.masterpiece?'Falha. ':'';
       const difficulty=work.required?' Dificuldade exigida: '+work.required+'.':'';

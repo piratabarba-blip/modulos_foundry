@@ -39,12 +39,12 @@ export function breathTargets(dose,recipe,original,request,sender){
     throw Error('Abra a cena do usuário e selecione seu token.');
   const targets=ids.map(id=>scene.tokens.get(id)?.object);
   if(ids.length>recipe.maxTargets)throw Error('Esta dose permite até '+recipe.maxTargets+' alvo(s).');
-  if(targets.some(t=>!t?.actor||t.actor.uuid===dose.actor.uuid||t.document.hidden&&!sender.isGM||distance(t.center,source.center)>4*scale+0.001))
-    throw Error('Escolha criaturas visíveis a até 4 metros do usuário.');
+  if(targets.some(t=>!t?.actor||t.actor.uuid===dose.actor.uuid||t.document.hidden&&!sender.isGM||!recipe.unlimitedRange&&distance(t.center,source.center)>(recipe.range??4)*scale+0.001))
+    throw Error('Escolha criaturas visíveis a até '+(recipe.range??4)+' metros do usuário.');
   if(new Set(targets.map(token=>token.actor.uuid)).size!==targets.length)throw Error('Marque um token por ficha.');
-  if(targets.some(a=>targets.some(b=>distance(a.center,b.center)>3*scale+0.001))||
-     arc(targets.map(t=>Math.atan2(t.center.y-source.center.y,t.center.x-source.center.x)))>Math.PI+0.001)
-    throw Error('Os alvos devem estar do mesmo lado e a até 3 metros uns dos outros.');
+  if(targets.some(a=>targets.some(b=>distance(a.center,b.center)>(recipe.spacing??3)*scale+0.001))||
+     recipe.halfCircle!==false&&arc(targets.map(t=>Math.atan2(t.center.y-source.center.y,t.center.x-source.center.x)))>Math.PI+0.001)
+    throw Error('Confira a posição dos alvos e o espaçamento de '+(recipe.spacing??3)+' m da rajada.');
   return {source,targets};
 }
 

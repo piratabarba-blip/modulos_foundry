@@ -32,7 +32,8 @@ function marks(actor){
 export function metalClimbBonus(item){
   if(item?.type!=='Habilidade'||!['escalar','escalar superficies'].includes(normalize(item.name))&&
       item.getFlag(MODULE_ID,'requiresAnchoring')!==true)return 0;
-  return marks(item.actor).some(effect=>timer(effect)[key].climb)?3:0;
+  const mark=marks(item.actor).find(effect=>timer(effect)[key].climb);
+  return mark?(timer(mark)[key].climbAdjustment??3):0;
 }
 
 async function weaponAttack(name,actor){
@@ -55,7 +56,7 @@ async function refreshFullArmor(actor,item,c,token,message,applyMarker){
   if(!(left>0))return;
   await applyMarker(actor,item,{...c,effectName:'Membros Metálicos · corpo inteiro',markerKey:'metal-body',
     useKey:'membros-metalicos-corpo',duration:left,unit:'seconds',resourceMode:'bonuses',
-    bonuses:[{attribute:'AGI',value:-3}],blocksSpells:false},token,message.id,message.whisper);
+    bonuses:[{attribute:'AGI',value:c.metalLimbs?.metalAgility??-3}],blocksSpells:false},token,message.id,message.whisper);
 }
 
 export async function resolveMetalLimbs({item,c,scene,source,ids,sender,record,message,karma,pay,applyMarker}){
@@ -65,12 +66,12 @@ export async function resolveMetalLimbs({item,c,scene,source,ids,sender,record,m
     if(!effects.length)throw Error('A ficha não tem nenhum Membro Metálico ativo.');
     await message.update({[status]:'running'});
     for(const effect of effects){
-      const state=timer(effect),seconds=Math.min(15,state.endsAt-clock(state));
+      const state=timer(effect),seconds=Math.min(15*(rule.releaseTurns??1),state.endsAt-clock(state));
       if(seconds>0)await effect.update({[track+'.endsAt']:clock(state)+seconds,
         'duration.startTime':game.time.worldTime,'duration.seconds':seconds});
     }
     await refreshFullArmor(actor,item,c,source.object,message,applyMarker);
-    await message.update({[status]:'done',content:'<p>A transformação será encerrada em uma rodada.</p>'});
+    await message.update({[status]:'done',content:'<p>A transformação será encerrada em até '+(rule.releaseTurns??1)+' rodada(s).</p>'});
     return;
   }
   if(marks(actor).some(effect=>timer(effect).blocksSpells))throw Error('Encerre primeiro os membros superiores transformados.');
@@ -82,12 +83,16 @@ export async function resolveMetalLimbs({item,c,scene,source,ids,sender,record,m
   const [part,form]=subject.split(' · '),armor=level===10;
   const current=marks(target);
   if(armor&&current.some(effect=>timer(effect)[key].part===part))throw Error(part+' já está metalizado.');
-  const block=/^(?:Dedos|Mãos?|Braços?|Membros)/u.test(part);
-  const data={...c,blocksSpells:block,temporaryEF:armor?50:0,strictTemporaryEF:armor,
-    ...(armor?{resourceMode:'bonuses',bonuses:[{attribute:'EF',value:50}]}:{}),
+  const block=rule.releaseTurns==null&&/^(?:Dedos|Mãos?|Braços?|Membros)/u.test(part);
+  const data={...c,blocksSpells:block,temporaryEF:armor?(rule.metalEF??50):0,strictTemporaryEF:armor,
+    ...(armor?{resourceMode:'bonuses',bonuses:[{attribute:'EF',value:rule.metalEF??50}]}:{}),
     effectName:'Membros Metálicos · '+part,markerKey:message.id,useKey:armor?'metal-limb-'+normalize(part):'metal-limb-shape',
-    effectNote:armor?'+50 EF pelo membro ou região metalizada.':'Articulação limitada. As formas de arma são mundanas.'};
+    effectNote:armor?'+'+(rule.metalEF??50)+' EF pelo membro ou região metalizada.':'Articulação limitada. As formas de arma são mundanas.'};
   const attack=form&&form!=='Objeto de precisão'?await weaponAttack(form,target):null;
+  if(attack&&rule.metalReach!=null){
+    attack.range=rule.metalReach;
+    attack.damage=attack.damage.map((base,i)=>Math.max(0,base+rule['metal'+[100,75,50,25][i]]));
+  }
   if(rule.resist&&target.uuid!==actor.uuid&&typeof target._rollResistencia!=='function')
     throw Error('Confira a RM da ficha tocada.');
   await message.update({[status]:'running'});
@@ -113,11 +118,11 @@ export async function resolveMetalLimbs({item,c,scene,source,ids,sender,record,m
   }
   const marker=target.effects.find(effect=>timer(effect)?.markerKey===message.id&&effect.origin===item.uuid);
   if(!marker)throw Error('A transformação foi aplicada sem o marcador esperado.');
-  await marker.update({[track+'.'+key]:{part,level,climb:level===1&&part==='Dedos'}});
+  await marker.update({[track+'.'+key]:{part,level,climbAdjustment:rule.climbAdjustment??3,climb:level===1&&part==='Dedos'}});
   if(!armor){
     const others=current.filter(effect=>effect.id!==marker.id&&timer(effect)[key].level!==10&&target.effects.has(effect.id));
     if(others.length){await target.deleteEmbeddedDocuments('ActiveEffect',others.map(effect=>effect.id));await pruneConjuredWeapons(target);}
   }
   await refreshFullArmor(target,item,c,token.object,message,applyMarker);
-  await message.update({[status]:'done',content:'<p>'+esc(token.name)+' · '+esc(subject)+' por dez rodadas.</p>'});
+  await message.update({[status]:'done',content:'<p>'+esc(token.name)+' · '+esc(subject)+' por '+c.duration+' rodadas.</p>'});
 }

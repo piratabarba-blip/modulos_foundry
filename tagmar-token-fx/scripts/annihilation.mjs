@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {weaponMeleeReach} from './ganis-weapon.mjs';
 
 const meleeGroups=new Set(['CI','CL','EL','CmE','CmM','EM','PmL','CpE','CpM','EP','PP']);
@@ -23,8 +24,6 @@ export function assertMeleeReach(source,target,scale,reach){
 }
 
 export function annihilationAttack(actor,mode,weaponId,source,target,scale){
-  const deity=String(actor.system.deus?.value??actor.system.deus??'').trim().toLocaleLowerCase('pt-BR');
-  if(deity!=='crezir')throw Error('Aniquilação exige um sacerdote com Crezir como divindade na ficha.');
   if(mode==='wave')return null;
   let weapon;
   if(mode==='armed'){
@@ -33,6 +32,7 @@ export function annihilationAttack(actor,mode,weaponId,source,target,scale){
     weapon=actor.items.find(item=>item.type==='Combate'&&item.system.tipo==='CD'&&item.name.trim().toLocaleLowerCase('pt-BR')==='combate desarmado');
     weapon??={type:'Combate',actor,system:{tipo:'CD',nivel:actor.system.grupos?.CD??0,bonus:'AGI',bonus_magico:0,def_l:3,def_m:-1,def_p:-4}};
   }
-  assertMeleeReach(source,target,scale,Math.min(8,mode==='armed'?weaponMeleeReach(weapon):2));
+  if(!fxEnabled())
+    assertMeleeReach(source,target,scale,Math.min(8,mode==='armed'?weaponMeleeReach(weapon):2));
   return weapon;
 }

@@ -56,7 +56,7 @@ export async function reconcileResistanceAreas(scene,applyMarker){
     const origin=c.followDarkField?(sourceDoc?center(sourceDoc):null):area.origin;
     if(c.followDarkField&&(!origin||!sourceDoc.actor?.effects.some(e=>!e.disabled&&timer(e)?.darkFieldOrigin===area.id)))area.endsAt=now;
     const eligible=origin?docs(scene.tokens).filter(t=>t.actor&&(c.includeCaster||t.id!==source.id)&&
-      (!c.followDarkField||['Personagem','NPC'].includes(t.actor.type)&&(c.auraElemental||validLivingTarget(t.actor)))&&
+      (!c.followDarkField||['Personagem','NPC'].includes(t.actor.type)&&(c.auraElemental||!c.livingOnly||validLivingTarget(t.actor)))&&
       acceptsTarget(source,t,c.targetFilter)&&insideArea(center(t),origin,area.direction,c,scale)):[];
     const ids=now<area.endsAt?eligible.map(t=>t.id):[];
     for(const id of area.inside.filter(id=>!ids.includes(id))){
@@ -111,10 +111,11 @@ export async function reconcileResistanceAreas(scene,applyMarker){
         if(!aura&&!result.success&&c.damage>0&&c.followDarkField)await fieldDamage(actor,c.damage,'direct-ef');
         else if(!aura&&!result.success&&c.damage>0&&c.periodicDamageMode)await fieldDamage(actor,c.damage,c.periodicDamageMode);
         else if(!aura&&!result.success&&c.damage>0)await actor._aplicarDano({valor:c.damage,isCura:false,curaTipo:null,isCritico:false},token.object??{document:token,center:center(token)});
-        if(!result.success||!c.entryOnlyRM)await applyMarker(actor,item,c,{id:token.id,document:token},area.id,whisper,{areaId:area.id,endsAt:area.endsAt,clock:area.clock??"tagmar",success:result.success});
+        const recipientConfig=c.auraElemental?{...c,protectionPool:null}:c;
+        if(!result.success||!c.entryOnlyRM)await applyMarker(actor,item,recipientConfig,{id:token.id,document:token},area.id,whisper,{areaId:area.id,endsAt:area.endsAt,clock:area.clock??"tagmar",success:result.success});
         const esc=foundry.utils.escapeHTML;
         await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor,token}),whisper,
-          content:`<p><strong>${esc(area.name)}</strong> — ${esc(token.name??actor.name)} entrou na área: ${aura?'dano elemental '+aura.damage+(aura.absorbed?' ('+aura.absorbed+' absorvido).':'.'):c.areaNoRM?'entrou no campo de drenagem.':result.success?'passou na RM.':c.entryOnlyRM?'falhou na RM; efeito registrado na ficha.':`falhou na RM; dano ${c.damage}, penalidades temporárias aplicadas.`}</p>`});
+          content:`<p><strong>${esc(area.name)}</strong> — ${esc(token.name??actor.name)} entrou na área: ${aura?'dano elemental '+aura.damage+(aura.absorbed?' ('+aura.absorbed+' absorvido).':'.'):c.areaNoRM?(c.wonderZone?'ilusão aplicada sem RM.':'entrou no campo de drenagem.'):result.success?'passou na RM.':c.entryOnlyRM?'falhou na RM; efeito registrado na ficha.':`falhou na RM; dano ${c.damage}, penalidades temporárias aplicadas.`}</p>`});
       }catch(error){console.error('Tagmar FX | entrada na área',error);ui.notifications.error(`Confira manualmente a entrada de ${actor.name}: ${error.message}`);}
     }
   }

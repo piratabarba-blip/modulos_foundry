@@ -11,25 +11,21 @@ function active(effect){
   return now===null||now<state.endsAt;
 }
 
-export function verifyDominationTargets(targets,profile,sender){
-  if(targets.length<1||targets.length>profile.count)
-    throw Error('Marque de 1 a '+profile.count+' animais elegíveis.');
-  for(const {actor} of targets){
-    const {categoryCode:category}=actor.flags?.tagmarSync??{};
-    const stage=Number(actor.system.estagio);
-    if(actor.type!=='NPC'||!Number.isSafeInteger(stage)||stage<0||stage>profile.stage||
-      actor.statuses.has(CONFIG.specialStatusEffects?.DEFEATED??'dead')||actor.system.ef_npc?.value<0)
-      throw Error(actor.name+' precisa ser uma criatura viva de Estágio até '+profile.stage+'.');
-    if(!category&&sender.isGM)continue;
-    if(!profile.categories.includes(category))
-      throw Error(actor.name+' não pertence a uma categoria permitida para este efeito.');
-  }
+export function verifyDominationTargets(targets,profile){
+  if(!targets.length||targets.length>profile.count||targets.some(token=>!token?.actor))
+    throw Error('Marque de 1 a '+profile.count+' alvos com ficha.');
+}
+
+export function dominationSteps(item,targets=game.user.targets){
+  if(item.type!=='Habilidade'||item.name.trim().normalize('NFC').toLocaleLowerCase('pt-BR')!=='lidar com animais'||!targets?.size)return 0;
+  return Math.min(...Array.from(targets,t=>Math.max(0,...(t.actor?.effects.filter(e=>active(e)&&timer(e).animalDomination.owner===item.actor?.uuid)
+    .map(e=>timer(e).animalDomination.steps??0)??[]))));
 }
 
 export function dominationSkillNote(item){
   if(item.type!=='Habilidade'||item.name.normalize('NFC').toLocaleLowerCase('pt-BR')!=='lidar com animais')return '';
   const advised=[...game.user.targets].filter(token=>token.actor?.effects.some(effect=>
-    active(effect)&&timer(effect).animalDomination.owner===item.actor?.uuid));
+    active(effect)&&timer(effect).animalDomination.steps==null&&timer(effect).animalDomination.owner===item.actor?.uuid));
   if(!advised.length)return '';
   return '<p><strong>Dominação Animal</strong> · reduza a dificuldade em um nível para '+advised.map(t=>escape(t.name)).join(', ')+'.</p>';
 }
@@ -41,10 +37,12 @@ function allActors(){
 }
 
 export async function breakDomination(actor,whisper=[]){
-  const casts=new Set(actor?.effects.filter(active).map(effect=>timer(effect).animalDomination.castId)??[]);
+  const affected=actor?.effects.filter(active).map(e=>timer(e).animalDomination).filter(a=>a.breakOnAttack!==false)??[];
+  const casts=new Set(affected.map(a=>a.castId));
+  const groups=new Set(affected.filter(a=>a.together!==false).map(a=>a.castId));
   if(!casts.size)return;
   for(const member of allActors()){
-    const ids=member.effects.filter(effect=>active(effect)&&casts.has(timer(effect).animalDomination.castId)).map(effect=>effect.id);
+    const ids=member.effects.filter(effect=>active(effect)&&(member.uuid===actor.uuid?casts:groups).has(timer(effect).animalDomination.castId)).map(effect=>effect.id);
     if(ids.length)await member.deleteEmbeddedDocuments('ActiveEffect',ids);
   }
   await ChatMessage.create({whisper,content:'<p>O ataque rompeu Dominação Animal. A mesa decide se Nil impõe um castigo.</p>'});

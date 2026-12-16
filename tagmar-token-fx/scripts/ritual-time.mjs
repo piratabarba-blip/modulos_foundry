@@ -1,10 +1,14 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {textOf} from './catalogue-spell-text.mjs';
 
 const sorcererPotions=new Set(['da comunicação','da juventude','da maldição','da metamorfose','da restauração','da restauração (cr)','da viagem','das emoções','de projeção astral','de voo','do duplo','do hálito de dragão','do sono','do tamanho','do vigor','pele casca-rocha','pele cascarocha'].map(n=>'poção '+n));
 export function preparationSeconds(item,level,rule={}){
   if(item?.type!=='Magia')return 0;
-  if(rule?.antiSubject)return 0;
-  if(Number.isSafeInteger(rule?.preparationTime)&&rule.preparationTime>0)return rule.preparationTime;
+  const fx=item.flags?.['tagmar-token-fx'];
+  if(fx?.copiedSpell&&Number.isSafeInteger(fx.replayTime)&&fx.replayTime>=0)return fx.replayTime;
+  if(rule?.antiSubject&&!rule.curseTiming)return 0;
+  if(fxEnabled() && rule?.tattooTradition?.seconds!=null)return 0;
+  if(Number.isSafeInteger(rule?.preparationTime)&&(rule.preparationTime>0||rule.preparationTime===0&&(rule.curseTiming===true||rule.storageAction||rule.runes||rule.recordGroup==='encantamento'||rule.recordSubject==='Ilusão armazenada')))return rule.preparationTime;
   const plain=textOf(item.system.efeito?.trim()||item.system.descricao).join(' ').replace(/&([aeiou])(?:acute|circ|tilde|grave);/gi,'$1').replace(/&ccedil;/gi,'c').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
   const note=(rule?.note??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
   const header=plain.match(/evocacao\s*:\s*([^:]{0,75})/i)?.[1]??'';

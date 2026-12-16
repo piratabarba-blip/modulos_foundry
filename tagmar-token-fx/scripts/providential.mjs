@@ -21,6 +21,17 @@ const escape=value=>foundry.utils.escapeHTML(String(value));
 const labels={1:'Bônus de +1',2:'Bônus de +2',4:'Tarefa aperfeiçoada ou aprimoramento',
   6:'Uma graduação provisória',8:'Subir um resultado de ataque'};
 
+function instructionOptions(level,fx){
+  if(fx?.instructions==null)return {tiers:level===10?[1,2,4,6,8]:[level],count:level===10?2:1};
+  const tiers=[fx.lessonBonus&&1,fx.lessonExtra&&2,fx.lessonDetail&&4,fx.lessonRank&&6,fx.lessonStep&&8].filter(Boolean);
+  return {tiers,count:fx.instructions};
+}
+function lessonLabel(tier,f){
+  if(f?.instructions==null)return labels[tier];
+  return ({1:'Bônus de +'+f.bonusFirst,2:'Bônus de +'+f.bonusExtra,6:'Graduação provisória '+f.trainedRank,
+    8:'Subir '+f.colorSteps+' cor(es) no ataque'})[tier]??labels[tier];
+}
+
 const eligible=item=>categories.includes(item.type)&&
   (item.type!=='Combate'||item.system.tipo&&!['MAG','CURA'].includes(item.system.tipo)&&!item.flags?.tagmarSync?.healingMode);
 const checks=(item,tier)=>eligible(item)&&(tier===6?Number(item.system.nivel)===0:
@@ -30,9 +41,9 @@ export function providentialFields(rule,item){
   if(!rule.providential)return '';
   const recipient=[...game.user.targets][0]?.actor??item.actor;
   const items=recipient.items.filter(eligible).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
-  const tiers=rule.reviewedLevel===10?[1,2,4,6,8]:[rule.reviewedLevel];
-  const selections=Array.from({length:rule.reviewedLevel===10?2:1},(_,i)=>{
-    const inputs=tiers.map(tier=>'<optgroup label="'+escape(labels[tier])+'">'+items.filter(doc=>checks(doc,tier))
+  const {tiers,count}=instructionOptions(rule.reviewedLevel,rule.sightFx);
+  const selections=Array.from({length:count},(_,i)=>{
+    const inputs=tiers.map(tier=>'<optgroup label="'+escape(lessonLabel(tier,rule.sightFx))+'">'+items.filter(doc=>checks(doc,tier))
       .map(doc=>'<option value="'+tier+':'+escape(doc.id)+'">'+escape(doc.name)+'</option>').join('')+'</optgroup>').join('');
     return '<label>Instrução '+(i+1)+' para '+escape(recipient.name)+'<select data-providential-choice><option value="">Escolha</option>'+inputs+
       '</select></label><label data-providential-details-row hidden>Qual tarefa ou aprimoramento?<input maxlength="180" data-providential-details></label>';
@@ -46,8 +57,8 @@ export function readProvidentialFields(row){
   return choices.map((field,i)=>({value:field.value,details:details[i].value.trim()}));
 }
 
-export function validateTraining(actor,level,input){
-  const tiers=level===10?[1,2,4,6,8]:[level],count=level===10?2:1;
+export function validateTraining(actor,level,input,fx){
+  const {tiers,count}=instructionOptions(level,fx);
   if(!Array.isArray(input)||input.length!==count)throw Error('Escolha '+count+' instrução(ões) para o sonho.');
   return input.map(row=>{
     const [tierText,id]=String(row?.value??'').split(':');
@@ -63,12 +74,13 @@ export async function queueTraining(actor,item,c,token,message,choices,applyMark
   const clock=calendarNow(game)===null?'world':'tagmar';
   const began=asleep(actor)?timestamp({clock}):null;
   await applyMarker(actor,item,{...c,markerKey:'providential',effectName:'Sonho Providencial · Aguardando descanso',
-    effectCondition:'Duas horas de sono e despertar',effectNote:'Durante o sono que prepara as instruções, não se recupera Karma.'},
+    effectCondition:'Aguardar '+(c.sightFx?.sleepSeconds??deadline)+' s de sono e o despertar',
+    effectNote:c.sightFx?.suspendKarma===false?'Preparando as instruções.':'Durante o sono que prepara as instruções, não se recupera Karma.'},
     token.object,message.id,message.whisper,{clock,providential:{phase:'waiting',began,choices}});
 }
 
 export function blocksProvidentialKarma(actor){
-  return asleep(actor)&&actor.effects.some(effect=>!effect.disabled&&state(effect)?.providential?.phase==='waiting');
+  return asleep(actor)&&actor.effects.some(effect=>!effect.disabled&&!state(effect)?.expired&&state(effect)?.sightFx?.suspendKarma!==false&&state(effect)?.providential?.phase==='waiting');
 }
 
 import {griefAttack} from './lagrimas-de-nil.mjs';
@@ -98,12 +110,19 @@ export function providentialTraining(item,target=undefined){
   result.step=pact.step;
   for(const effect of item.actor.effects){
     const at=state(effect);
-    if(effect.disabled||at?.expired||at?.providential?.phase!=='active'||timestamp(at)>=at.endsAt)continue;
+    if(effect.disabled||at?.expired||effect.isSuppressed||Number.isFinite(at?.endsAt)&&timestamp(at)>=at.endsAt)continue;
+    if(at?.solar&&item.type==='Tecnica_Combate')result.bonus+=at.solar.solarTech;
+    const f=at?.sightFx;
+    if(f?.counterUses&&at.counterReady&&at.remainingUses>0&&item.type==='Tecnica_Combate'&&Number(item.system.nivel)>0&&
+      f.techniques.split(',').some(name=>name.trim().localeCompare(item.name,'pt-BR',{sensitivity:'base'})===0))result.bonus+=f.counterBonus;
+    if(at?.providential?.phase!=='active')continue;
     for(const choice of at.providential.choices.filter(row=>row.id===item.id)){
-      if([1,2].includes(choice.tier))result.bonus+=choice.tier;
+      if([1,2].includes(choice.tier))result.bonus+=choice.tier===1?(f?.bonusFirst??1):(f?.bonusExtra??2);
       else if(choice.tier===4)result.details.push(choice.details);
-      else if(choice.tier===6)result.trained=true;
-      else if(choice.tier===8)result.step++;
+      else if(choice.tier===6){
+        if(!result.trained)result.bonus+=Math.max(0,(f?.trainedRank??1)-1);
+        result.trained=true;
+      }else if(choice.tier===8)result.step+=f?.colorSteps??1;
     }
   }
   const memory=assimilatedTraining(item);
@@ -146,7 +165,7 @@ async function reconcile(actor){
     const timer=state(effect),training=timer?.providential;
     if(!training||effect.disabled||timer.expired)continue;
     if(training.phase==='active'){
-      if(asleep(actor))await effect.delete();
+      if(asleep(actor)&&timer.sightFx?.untilSleep!==false)await effect.delete();
       continue;
     }
     const now=timestamp(timer);
@@ -156,11 +175,12 @@ async function reconcile(actor){
       continue;
     }
     if(!Number.isFinite(training.began))continue;
-    if(now-training.began<deadline){await effect.update({[trainingFlag+'.providential.began']:null});continue;}
-    const note=training.choices.map(choice=>labels[choice.tier]+' · '+choice.name+(choice.details?' · '+choice.details:'')).join('\n');
+    if(now-training.began<(timer.sightFx?.sleepSeconds??deadline)){await effect.update({[trainingFlag+'.providential.began']:null});continue;}
+    const activeSeconds=timer.sightFx?.awakeSeconds??benefit;
+    const note=training.choices.map(choice=>lessonLabel(choice.tier,timer.sightFx)+' · '+choice.name+(choice.details?' · '+choice.details:'')).join('\n');
     await effect.update({name:'Sonho Providencial · Instruções recebidas',[trainingFlag+'.providential.phase']:'active',
-      [trainingFlag+'.endsAt']:now+benefit,[trainingFlag+'.condition']:null,[trainingFlag+'.note']:note,
-      'duration.startTime':game.time.worldTime,'duration.seconds':benefit});
+      [trainingFlag+'.endsAt']:now+activeSeconds,[trainingFlag+'.condition']:null,[trainingFlag+'.note']:note,
+      'duration.startTime':game.time.worldTime,'duration.seconds':activeSeconds});
   }
 }
 

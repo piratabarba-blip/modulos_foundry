@@ -47,8 +47,9 @@ function marker(actor,item,c,token,message,applyMarker){
 async function archery({item,c,scene,source,record,karma,pay,applyMarker,message,sender}){
   const actor=item.actor,tier=c.reviewedLevel,action=c.combatRiteAction;
   const [name,minutes]=field(record);
-  const gear=matchingItem(actor,'Combate',name).filter(bow);
-  if(gear.length!==1)throw Error('Informe o arco da ficha pelo nome ou ID exato.');
+  const fx=c.archeryFx;
+  const gear=matchingItem(actor,'Combate',name).filter(entry=>fx?!entry.flags?.tagmarSync?.healTarget&&!entry.flags?.tagmarSync?.healingMode:bow(entry));
+  if(gear.length!==1)throw Error('Informe o ataque da ficha pelo nome ou ID exato.');
   const [weapon]=gear,keys=actor.getFlag(MODULE_ID,flag)??{};
   const prior=keys[weapon.id];
   if(action==='purify'){
@@ -67,20 +68,34 @@ async function archery({item,c,scene,source,record,karma,pay,applyMarker,message
     ? ' Lembrete da mesa · Confira a purificação do arco e das flechas e a ligação com o ambiente natural.' : '';
   if(!karma)throw Error('Confira o Karma de Arqueirismo.');
   const combat=battle(scene,actor),quiet=action==='aim',preparation=Number(minutes||0);
-  if(quiet&&(combat||!Number.isInteger(preparation)||preparation<1))throw Error('Confirme a concentração em rodadas fora de combate.');
-  if(!quiet&&tier===1)throw Error('Arqueirismo 1 exige concentração fora de combate.');
+  if(!fx&&quiet&&(combat||!Number.isInteger(preparation)||preparation<1))throw Error('Confirme a concentração em rodadas fora de combate.');
+  if(!fx&&!quiet&&tier===1)throw Error('Arqueirismo 1 exige concentração fora de combate.');
   const duration=quiet?Math.max(1,c.combatRiteRounds??1):c.combatRiteRounds;
   await pay(actor,karma);
   await marker(actor,item,{reviewedLevel:tier,markerKey:'archery-'+weapon.id,duration,unit:'rounds',
     effectName:'Arqueirismo '+tier+' · '+weapon.name,effectNote:'A modalidade é escolhida após o ataque. Os efeitos de cada nível não se acumulam.',
-    combatRite:{kind:'archery',tier,weapon:weapon.uuid,quiet,preparation}},source,message,applyMarker);
-  return tell(message,'Arqueirismo disponível com '+weapon.name+'.'+reminder);
+    combatRite:{kind:'archery',tier,weapon:weapon.uuid,quiet,preparation,...(fx?{fx}:{})}},source,message,applyMarker);
+  return tell(message,'Arqueirismo disponível com '+weapon.name+'. '+(fx?fx.note:reminder));
 }
 
 function archeryChoices(effect,scene,actor,result){
   const state=rites(effect),turn=stamp(scene,actor);
   if(state.last===turn)return [];
   const list=[];
+  if(state.fx){
+    const fx=state.fx;
+    if(state.quiet){
+      if(fx.hit&&['verde','branco'].includes(result.color))list.push([1,'Transformar erro em Amarelo']);
+      if(fx.surprise)list.push([3,'Surpresa parcial']);
+    }else{
+      const hit=result.percent>=25||result.color==='cinza';
+      if(hit&&fx.disarm)list.push([3,'Desarmar se atingir EF ou causar '+fx.min+'% de EH']);
+      if(hit&&fx.lodge)list.push([5,'Encravar ao atingir EF · '+fx.bleed+' EF por rodada']);
+      if(fx.extra)list.push([7,'Preparar segundo tiro com redução de '+fx.loss+'%']);
+      if(fx.critical&&result.color==='cinza')list.push([9,'Dano crítico ×'+fx.factor+(fx.drop?' sem efeitos especiais':'')]);
+    }
+    return list;
+  }
   if(state.quiet&&!battle(scene,actor)){
     if(state.preparation>=1&&['verde','branco'].includes(result.color))list.push([1,'Transformar erro em Amarelo']);
     if(state.tier>=3&&state.preparation>=2)list.push([3,'Surpresa parcial']);
@@ -98,17 +113,16 @@ export function hasCombatRiteAttack(weapon){
   if(weapon?.type!=='Combate')return false;
   const actor=weapon.actor;
   if(weapon.flags?.tagmarSync?.healTarget||weapon.flags?.tagmarSync?.healingMode)return false;
-  return Boolean(bow(weapon)&&options(actor,'archery').some(effect=>rites(effect).weapon===weapon.uuid)||options(actor,'feat').length);
+  return Boolean(options(actor,'archery').some(effect=>(rites(effect).fx||bow(weapon))&&rites(effect).weapon===weapon.uuid)||options(actor,'feat').length);
 }
 
 export async function chooseCombatRiteAttack(item,scene,target,result,message){
-  if(!bow(item))return {};
-  const effect=options(item.actor,'archery').find(effect=>rites(effect).weapon===item.uuid);
+  const effect=options(item.actor,'archery').find(effect=>(rites(effect).fx||bow(item))&&rites(effect).weapon===item.uuid);
   if(!effect)return {};
   const state=rites(effect),turn=stamp(scene,item.actor);
   if(state.extra===turn){
     await data(effect,{...state,extra:null});
-    return {archery:7,damageFactor:0.75};
+    return {archery:7,damageFactor:state.fx?(100-state.fx.loss)/100:0.75,fx:state.fx};
   }
   const list=archeryChoices(effect,scene,item.actor,result);
   if(!list.length)return {};
@@ -127,17 +141,24 @@ export async function chooseCombatRiteAttack(item,scene,target,result,message){
   if(!choice)return {};
   if(state.quiet)await effect.delete();
   else await data(effect,{...state,last:turn,extra:choice===7?turn:null});
-  return {archery:choice,forcedHit:state.quiet&&[1,3].includes(choice)&&['verde','branco'].includes(result.color),
-    partialSurprise:state.quiet&&choice===3,criticalFactor:choice===9?2:1};
+  return {archery:choice,fx:state.fx,forcedHit:state.quiet&&state.fx?.hit!==false&&[1,3].includes(choice)&&['verde','branco'].includes(result.color),
+    partialSurprise:state.quiet&&choice===3,criticalFactor:choice===9?(state.fx?.factor??2):1};
 }
 
 async function legend({item,c,scene,source,record,karma,pay,applyMarker,message}){
   const actor=item.actor,tier=c.reviewedLevel,[ability,technique,previous]=field(record);
+  const fx=c.featFx;
+  if(fx?.featSkill==='manual'){
+    if(!karma)throw Error('Confira o Karma da Proeza Lendária.');
+    await pay(actor,karma);
+    return prepareFeat({actor,item,tier,fx,source,message,applyMarker});
+  }
   const skills=matchingItem(actor,'Habilidade',ability),techniques=matchingItem(actor,'Tecnica_Combate',technique);
-  if(skills.length!==1||techniques.length!==1||Number(techniques[0].system.nivel)<1)
+  if(fx&&skills.length!==1)throw Error('Escolha uma habilidade da ficha pelo nome ou ID. Para resolver em mesa, use a opção manual no FX.');
+  if(!fx&&(skills.length!==1||techniques.length!==1||Number(techniques[0].system.nivel)<1))
     throw Error('Informe a Habilidade física e a Técnica de Combate treinada, separadas por |.');
   const skill=skills[0],attribute=skill.system.ajuste?.atributo;
-  if(!['FIS','FOR','AGI'].includes(attribute))throw Error('A Habilidade precisa usar Físico, Força ou Agilidade.');
+  if(!fx&&!['FIS','FOR','AGI'].includes(attribute))throw Error('A Habilidade precisa usar Físico, Força ou Agilidade.');
   if(!karma)throw Error('Confira o Karma da Proeza Lendária.');
   const start=stamp(scene,actor);
   const modifiers=game.modules.get(MODULE_ID).api?.providentialTraining?.(skill)??{};
@@ -145,13 +166,19 @@ async function legend({item,c,scene,source,record,karma,pay,applyMarker,message}
   const column=Math.max(-7,natural+(natural>-7?(Number(actor.system.bonus_habil)||0)+(modifiers.bonus??0):0));
   const roll=await new Roll('1d20').evaluate(),result=attackResult(game.tagmar.tabela_resol,column,roll.total,0);
   const color=game.modules.get(MODULE_ID).api?.providentialColor?.(skill,result.color)??result.color;
-  const success=colors.indexOf(color)>=colors.indexOf(skillDiff[tier]);
+  const success=colors.indexOf(color)>=colors.indexOf(fx?.featSkill??skillDiff[tier]);
   const defaultTier=tier===9?7:tier,alternative=Number(previous);
-  if(previous&&![1,3,5].includes(alternative)||previous&&alternative!==defaultTier-2)
+  if(!fx&&previous&&(![1,3,5].includes(alternative)||alternative!==defaultTier-2))
     throw Error('Escolha o efeito anterior imediato para repeti-lo duas vezes, ou deixe este campo vazio.');
   await pay(actor,karma);
   await roll.toMessage({speaker:ChatMessage.getSpeaker({actor}),whisper:message.whisper,
     flavor:'<p>'+esc(skill.name)+' · coluna '+column+' · '+esc(color)+' · '+(success?'Passou.':'Falhou.')+'</p>'});
+  if(fx){
+    if(success)return prepareFeat({actor,item,tier,fx,technique,source,message,applyMarker});
+    if(fx.featBlock)await marker(actor,item,{reviewedLevel:tier,markerKey:'proeza-failure',duration:fx.featTime,unit:'rounds',
+      effectName:'Proeza Lendária · falha',effectNote:'Apenas defesa.',blocksWeaponAttacks:true,blocksSpells:true,blocksTraining:true},source,message,applyMarker);
+    return tell(message,'Falha na Proeza Lendária. '+(fx.featBlock?'Apenas defesa por '+fx.featTime+' rodada(s).':'A mesa resolve as consequências.'));
+  }
   if(!success){
     await marker(actor,item,{reviewedLevel:tier,markerKey:'proeza-failure',duration:1,unit:'rounds',
       effectName:'Proeza Lendária · falha',effectNote:'Até a próxima rodada, apenas se defende.',
@@ -178,9 +205,9 @@ export function assertAegisUse(item,scene){
   throw Error('A declaração de bloqueio com Égide impede ataques e magia nesta rodada.');
 }
 
-function shieldDamage(item,kind,created){
+function shieldDamage(item,kind,created,settings){
   const attr=created?'AUR':'FOR';
-  return [0,8,12,16][kind]+(Number(item.actor.system.atributos?.[attr])||0);
+  return (settings?.[['','light','medium','heavy'][kind]]??[0,8,12,16][kind])+(Number(item.actor.system.atributos?.[attr])||0);
 }
 
 async function aegis({item,c,source,scene,targetIds,record,karma,pay,applyMarker,message,attackToChat}){
@@ -197,12 +224,13 @@ async function aegis({item,c,source,scene,targetIds,record,karma,pay,applyMarker
     if(!created&&!shield)throw Error('Informe o peso e o ID ou nome do escudo que está na ficha, separados por |.');
     await pay(actor,karma);
     if(effect)await effect.delete();
-    await marker(actor,item,{reviewedLevel:tier,markerKey:'aegis',duration:created?15:12,unit:created?'rounds':'hours',
+    const cfg=c.aegisConfig,duration=cfg?.duration??(created?15:12),unit=cfg?.unit??(created?'rounds':'hours');
+    await marker(actor,item,{reviewedLevel:tier,markerKey:'aegis',duration,unit,
       effectName:'Égide · '+(shield?.name??'escudo de aura'),effectNote:'Escudo mágico. Declare o bloqueio no começo da rodada.',
-      combatRite:{kind:'aegis',tier,damage:shieldDamage(item,kind,created),item:shield?.id??null,source:source.uuid,spell:item.uuid,
+      combatRite:{kind:'aegis',tier,damage:shieldDamage(item,kind,created,cfg),...(cfg?{cfg}:{}),item:shield?.id??null,source:source.uuid,spell:item.uuid,
         force:Number(item.system.total?.valor)||Number(item.system.nivel)+(Number(actor.system.atributos?.AUR)||0)}},
     source,message,applyMarker);
-    return tell(message,'Égide '+type+' disponível por '+(created?'15 rodadas.':'12 horas.'));
+    return tell(message,'Égide '+type+' disponível por '+duration+' '+({seconds:'segundos',rounds:'rodadas',minutes:'minutos',hours:'horas',days:'dias',weeks:'semanas'}[unit]??unit)+'.');
   }
   if(!state||state.tier!==tier||state.item&&!actor.items.has(state.item))throw Error('Evoque a Égide deste nível com um escudo disponível.');
   const turn=stamp(scene,actor);
@@ -214,13 +242,14 @@ async function aegis({item,c,source,scene,targetIds,record,karma,pay,applyMarker
   if(action==='block'||action==='blockAlly'){
     if(state.attacked===turn)throw Error('Declare a defesa antes de realizar ações ofensivas.');
     if(state.block===turn)throw Error('A Égide já tem uma declaração de bloqueio nesta rodada.');
-    const range=tier===9?2:tier===7?1:0;
+    const range=state.cfg?.ally??(tier===9?2:tier===7?1:0);
     if(action==='blockAlly'&&(!target?.actor||range===0||distance(scene,source,target)>range+0.001))
       throw Error('Marque um aliado dentro do alcance de '+range+' m.');
     await data(effect,{...state,block:turn,protected:action==='block'?actor.uuid:target.actor.uuid,counters:[],counterCount:0});
     return tell(message,'Bloqueio preparado nesta rodada.');
   }
-  if(!target?.actor||distance(scene,source,target)>2.001)throw Error('Marque um alvo no alcance corpo a corpo de 2 m.');
+  const reach=state.cfg?.reach??2;
+  if(!target?.actor||distance(scene,source,target)>reach+0.001)throw Error('Marque um alvo no alcance de '+reach+' m.');
   if(action==='counter'){
     const remaining=state.counters??[],use=remaining.indexOf(target.uuid);
     if(state.block!==turn||use===-1)throw Error('Bloqueie completamente um ataque desse alvo primeiro.');
@@ -242,14 +271,22 @@ export async function resolveCombatRite(ctx){
   return aegis(ctx);
 }
 
+async function prepareFeat({actor,item,tier,fx,technique,source,message,applyMarker}){
+  const text='Próximo ataque'+(technique?' com '+technique:'')+' em até '+fx.featTime+' rodada(s). Mínimo de '+fx.featMin+'%. '+
+    (fx.times>1?'A mesa distribui '+fx.times+' aplicações do efeito. ':'')+fx.note;
+  await marker(actor,item,{reviewedLevel:tier,markerKey:'legendary-feat',duration:fx.featTime,unit:'rounds',
+    effectName:'Proeza Lendária '+tier,effectNote:text,combatRite:{kind:'feat',tier,fx,source:source.uuid}},source,message,applyMarker);
+  return tell(message,text);
+}
+
 function featOnAttack(item,scene){
-  return item.type==='Combate'&&options(item.actor,'feat').find(effect=>rites(effect).start===stamp(scene,item.actor));
+  return item.type==='Combate'&&options(item.actor,'feat').find(effect=>rites(effect).fx||rites(effect).start===stamp(scene,item.actor));
 }
 
 export function adjustCombatRiteResult(item,result,decision){
   const weapon=item.system.dano??{};
   if(decision.forcedHit)Object.assign(result,{color:'amarelo',percent:25,critical:false,damage:Number(weapon.d25)||0});
-  if(!result.critical&&decision.damageFactor)result.damage=Math.ceil(result.damage*decision.damageFactor);
+  if(!result.critical&&Number.isFinite(decision.damageFactor))result.damage=Math.ceil(result.damage*decision.damageFactor);
 }
 
 async function resolveLegendaryHit({item,token,result,source,scene,message,applyMarker}){
@@ -257,11 +294,29 @@ async function resolveLegendaryHit({item,token,result,source,scene,message,apply
   if(!feat)return;
   const state=rites(feat),spell=await fromUuid(timer(feat).source);
   if(!result.critical||result.color==='verde')await feat.delete();
-  if(!spell||result.percent<25)return;
+  if(!spell||!(result.percent>=(state.fx?.featMin??25)))return;
   if(item.flags?.tagmarSync?.healTarget||item.flags?.tagmarSync?.healingMode)return;
   const subject=token.actor,level=state.deliver;
   const choose=state.repeats===2?' O efeito anterior pode ser aplicado duas vezes se couber, inclusive entre adversários adjacentes.':'';
   const effect=async(name,c)=>marker(subject,spell,{effectName:'Proeza Lendária · '+name,reviewedLevel:state.tier,...c},token,message,applyMarker);
+  if(state.fx){
+    const fx=state.fx;
+    const more=fx.times>1?' A mesa distribui as demais aplicações ('+fx.times+' no total).':'';
+    const apply=(label,key,params)=>effect(label,{markerKey:'legendary-'+key+'-'+message.id,...params,effectNote:params.effectNote+more});
+    if(fx.featDisarm)await apply('desarmado','disarm',{effectCondition:'Até recuperar o objeto',effectNote:'A mesa indica o objeto derrubado.'});
+    if(fx.featFall)await apply('derrubado','prone',{effectCondition:'Até se levantar',conditionStatus:'prone',effectNote:'A mesa posiciona a queda a '+fx.featPush+' m.'});
+    if(fx.featLeg){
+      await apply('perna ferida','leg',{duration:fx.featLegDays,unit:'days',effectNote:'VB reduzida para '+fx.featVB+'%.'});
+      const created=subject.effects.find(row=>timer(row)?.markerKey==='legendary-leg-'+message.id);
+      if(created)await created.update({changes:[...created.changes,...['system.vb','system.v_base'].filter(key=>Number.isFinite(foundry.utils.getProperty(subject,key)))
+        .map(key=>({key,mode:1,value:String(fx.featVB/100),priority:30}))]});
+    }
+    if(fx.featStop)await apply('incapacitado','disable',{conditionStatus:'stun',duration:fx.featTurns,unit:'rounds',
+      blocksTraining:true,blocksMovement:true,blocksSpells:true,blocksWeaponAttacks:true,effectNote:'Pode falar ou se defender com EH.'});
+    if(fx.featArm)await apply('braço ferido','arm',{duration:fx.featArmDays,unit:'days',
+      combatRite:{kind:'injuredArm',penalty:fx.featPenalty},effectNote:'A mesa aplica −'+fx.featPenalty+' nas ações que usem o braço indicado.'});
+    return;
+  }
   if(level===1)return effect('desarmado',{markerKey:'legendary-disarm-'+message.id,
     effectCondition:'Até recuperar o objeto',effectNote:'Derrubou arma ou objeto empunhado. A mesa identifica o objeto e resolve a recuperação.'+choose});
   if(level===3||level===5){
@@ -286,18 +341,20 @@ async function resolveLegendaryHit({item,token,result,source,scene,message,apply
 
 export async function combatRiteAfterHit({item,token,result,source,scene,message,applyMarker,decision,beforeEF}){
   await resolveLegendaryHit({item,token,result,source,scene,message,applyMarker});
-  if(!decision?.archery||!bow(item)||result.critical)return;
+  if(!decision?.archery||(!decision.fx&&!bow(item))||result.critical)return;
   const physical=ef(token.actor)<beforeEF;
-  if(decision.archery===3&&!decision.partialSurprise&&(physical||result.percent>=100))await marker(token.actor,item,{
+  if(decision.archery===3&&!decision.partialSurprise&&(physical||result.percent>=(decision.fx?.min??100)))await marker(token.actor,item,{
     effectName:'Arqueirismo · desarme',reviewedLevel:3,markerKey:'archery-disarm-'+message.id,
     effectCondition:'Até recolher o objeto',effectNote:'Derrube o objeto de uma mão escolhida. A mestragem confirma o que a mão estava segurando.'
   },token,message,applyMarker);
   if(decision.partialSurprise)await ChatMessage.create({whisper:message.whisper,
     content:'<p>Tiro de surpresa parcial. Pode usar Ataque Oportuno conforme a técnica.</p>'});
   if(decision.archery===5&&physical){
-    const data={kind:'lodgedArrow',started:clock(),done:0,whisper:message.whisper};
+    const penalty=decision.fx?.penalty??2,loss=decision.fx?.bleed??1;
+    const data={kind:'lodgedArrow',started:clock(),done:0,whisper:message.whisper,penalty,loss,full:decision.fx?.full??false};
     await marker(token.actor,item,{effectName:'Arqueirismo · flecha encravada',reviewedLevel:5,markerKey:'archery-arrow-'+message.id,
-      effectCondition:'Até gastar uma ação para retirar a flecha',effectNote:'−2 em ações com movimentação e perda de 1 EF por rodada.',
+      effectCondition:'Até gastar uma ação para retirar a flecha',effectNote:'−'+penalty+(data.full?' em combate e habilidades':' em ações com movimentação')+' e perda de '+loss+' EF por rodada.',
+      ...(data.full?{combatModifier:-penalty,skillModifier:-penalty}:{}),
       combatRite:data},token,message,applyMarker);
     const effect=options(token.actor,'lodgedArrow').find(effect=>timer(effect).markerKey==='archery-arrow-'+message.id);
     if(effect)await ChatMessage.create({whisper:game.users.filter(user=>user.isGM||token.actor.testUserPermission(user,'OWNER')).map(user=>user.id),
@@ -312,18 +369,18 @@ export function ritualCriticalMetadata(item,scene,result,decision,message,caster
   if(!feat&&!decision?.archery&&!aegisGuarding(target,scene))return null;
   const weapon=item.type==='Combate'?Object.fromEntries([25,50,75,100].map(percent=>[percent,Number(item.system.dano?.['d'+percent])||0])):null;
   return {feat:feat?.uuid??null,damageFactor:decision?.criticalFactor??decision?.damageFactor??1,
-    discardSpecial:decision?.criticalFactor===2,archery:decision?.archery??0,source:caster?.uuid??null,
+    discardSpecial:decision?.archery===9&&decision.fx?.drop!==false,...(decision?.fx?{fx:decision.fx}:{}),archery:decision?.archery??0,source:caster?.uuid??null,
     item:item.uuid,weapon,cast:message.id};
 }
 
 export async function applyRiteCritical({item,token,result,source,scene,message,applyMarker,metadata,beforeEF}){
   if(!metadata||!item||!source)return;
-  await combatRiteAfterHit({item,token,result,source,scene,message,applyMarker,decision:{archery:metadata.archery},beforeEF});
+  await combatRiteAfterHit({item,token,result,source,scene,message,applyMarker,decision:{archery:metadata.archery,fx:metadata.fx},beforeEF});
 }
 
 export function lodgedArrowPenalty(item){
   const moving=/^(?:acrobacias|corrida|escalar superficies|escapar|natacao|montar animais|seguir trilhas)$/u;
-  return item.type==='Habilidade'&&moving.test(fold(item.name))&&options(item.actor,'lodgedArrow').length?-2:0;
+  return item.type==='Habilidade'&&moving.test(fold(item.name))?-Math.max(0,...options(item.actor,'lodgedArrow').map(e=>rites(e).full?0:rites(e).penalty??2)):0;
 }
 
 export function registerCombatRites(enqueue,isGM){
@@ -363,7 +420,7 @@ export function registerCombatRites(enqueue,isGM){
     for(const actor of actors)for(const effect of options(actor,'lodgedArrow')){
       const state=rites(effect),total=Math.floor((clock()-state.started)/round),due=total-state.done;
       if(due<=0||ef(actor)<=-16)continue;
-      await actor.update({[efKey(actor)]:Math.max(-16,ef(actor)-due)});
+      await actor.update({[efKey(actor)]:Math.max(-16,ef(actor)-due*(state.loss??1))});
       await data(effect,{...state,done:total});
     }
   });};
@@ -376,11 +433,11 @@ export async function blockWithAegis({scene,source,target,damage,message}){
   for(const guard of scene.tokens){
     const actor=guard.actor,effect=actor&&defenseMode(actor,scene),state=effect&&rites(effect);
     if(!state||state.protected!==target.actor.uuid||actor.uuid===source.actor.uuid||state.item&&!actor.items.has(state.item))continue;
-    const limit=state.tier===9?2:state.tier===7?1:0;
+    const limit=state.cfg?.ally??(state.tier===9?2:state.tier===7?1:0);
     if(actor.uuid!==target.actor.uuid&&distance(scene,guard,target)>limit+0.001)continue;
     const roll=await new Roll('1d20').evaluate(),result=attackResult(game.tagmar.tabela_resol,state.force,roll.total,state.damage);
-    const blocked=Math.min(damage,2*result.damage);
-    if(blocked===damage&&distance(scene,guard,source)<=2.001){
+    const blocked=Math.min(damage,(state.cfg?.factor??2)*result.damage);
+    if(blocked===damage&&distance(scene,guard,source)<=(state.cfg?.reach??2)+0.001){
       const used=state.counterCount??0,limit=Math.max(0,Number(actor.system.atributos?.AUR)||0);
       if(used<limit)await data(effect,{...state,counterCount:used+1,counters:[...(state.counters??[]),source.uuid]});
     }

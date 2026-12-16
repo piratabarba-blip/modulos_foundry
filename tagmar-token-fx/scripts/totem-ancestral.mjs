@@ -1,5 +1,5 @@
 import {spellResistance} from './spell-resistance.mjs';
-import {MODULE_ID} from './core.mjs';
+import {MODULE_ID,edgeDistance} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 import {center} from './resistance-areas.mjs';
 import {syncTemporaryEH,temporaryResourceRemaining} from './temporary-eh.mjs';
@@ -61,7 +61,7 @@ async function removeMarks(actor,field){
 
 async function close(scene,field){
   await scene.setFlag(MODULE_ID,key,fields(scene).filter(entry=>entry.id!==field.id));
-  for(const uuid of field.inside)await removeMarks(await fromUuid(uuid),field);
+  for(const uuid of new Set([...field.inside,...(field.refused??[])]))await removeMarks(await fromUuid(uuid),field);
   const region=scene.regions.get(field.region);
   if(region)await region.delete();
   const actor=await fromUuid(field.caster);
@@ -73,45 +73,50 @@ const tracked=new Map();
 async function applyTotemMark(token,field,kind,item,applyMarker){
   const actor=token.actor,whisper=token.hidden?gm():field.whisper;
   const id=actorKey(actor.uuid);
-  const base={reviewedLevel:field.level,markerKey:mark(field.id,kind),ancestralTotem:{id:field.id,kind,scene:token.parent.id},
+  const base={reviewedLevel:field.level,markerKey:mark(field.id,kind),ancestralTotem:{id:field.id,kind,scene:token.parent.id,column:field.column??1,surprise:field.surprise!==false},
     effectName:'Totem Ancestral · '+field.name};
   if(kind==='valour'){
-    const amount=field.reserve[id]??Math.max(0,Number(actor.system.estagio)||0);
-    Object.assign(base,{temporaryEH:amount,strictTemporaryEH:true,combatModifier:1,skillModifier:1,
+    const amount=field.reserve[id]??Math.max(0,Number(actor.system.estagio)||0)*(field.eh??1);
+    Object.assign(base,{temporaryEH:amount,strictTemporaryEH:true,combatModifier:field.column??1,skillModifier:field.column??1,
       effectNote:'Ao sair, mantém em reserva apenas a EH temporária que não gastou.'});
   }
   if(kind==='alarm')base.effectNote='Sente a intrusão enquanto estiver na área. A mesa conduz outros efeitos de surpresa.';
-  if(kind==='health')base.effectNote='Um segundo teste de resistência ou Físico ligado à recuperação, mantendo o resultado maior.';
-  if(kind==='dread')Object.assign(base,{initiativeModifier:-5,effectNote:'−5 na iniciativa. A mesa conduz a recusa de entrar quando falhar na RM.'});
-  if(kind==='defense')base.defenseAdjustment=5;
+  if(kind==='health')base.effectNote=(field.rolls??2)+' rolagens de resistência ou Físico para recuperação. Use a melhor.';
+  if(kind==='dread')Object.assign(base,{initiativeModifier:field.initiative??-5,effectNote:'Ajuste de iniciativa na área: '+(field.initiative??-5)+'.'});
+  if(kind==='defense')base.defenseAdjustment=field.defense??5;
   if(kind==='exposed'){
     const low=Math.min(Number(actor.system.d_ativa?.valor)||0,Number(actor.system.d_passiva?.valor)||0);
-    base.defenseAdjustment=Math.min(0,Math.max(-5,-7-low));
+    base.defenseAdjustment=Math.min(0,Math.max(-(field.penalty??5),(field.floor??-7)-low));
   }
   return applyMarker(actor,item,base,token.object??{document:token},field.id,whisper,{clock:field.clock,endsAt:field.ends});
 }
 
-async function tryEntry(token,field,kind,item,applyMarker){
+async function tryEntry(token,field,kind,item,applyMarker,placing){
   const id=actorKey(token.actor.uuid),clock=now(field);
   const old=field.resisted[id];
-  if(old!==undefined&&old.at===clock)return old.passed;
-  const answer=await spellResistance(token.actor,field.force,'Magía',{whisper:token.hidden?gm():field.whisper,token:token});
-  const passed=answer?.success===true;
+  const passed=old?.at===clock?old.passed:(await spellResistance(token.actor,field.force,'Magía',{
+    whisper:token.hidden?gm():field.whisper,token,spell:field.name}))?.success===true;
   field.resisted[id]={at:clock,passed};
-  if(kind==='dread'&&!passed){
+  if(!placing&&kind==='dread'&&!passed&&field.refuse!==false){
     const point=tracked.get(token.uuid),where=point&&center(token);
     if(point&&where&&!range(token.parent,field.point,{x:where.x+(point.x-token._source.x),y:where.y+(point.y-token._source.y)},field.radius)){
       await token.update(point,{tagmarTotemRevert:true});
-      await applyMarker(token.actor,item,{reviewedLevel:field.level,markerKey:field.id+':entry',
-        effectName:'Totem Assustador · Recusa',duration:1,unit:'rounds',initiativeModifier:-5,
-        effectNote:'Falha na RM ao tentar entrar.'},token.object,field.id,token.hidden?gm():field.whisper);
+      const endsAt=Math.min(field.ends,clock+(field.delay??1)*15);
+      if(!token.actor.effects.some(e=>active(e)&&timer(e).ancestralTotem.id===field.id&&timer(e).ancestralTotem.kind==='refused')){
+        await applyMarker(token.actor,item,{reviewedLevel:field.level,markerKey:field.id+':entry',
+          ancestralTotem:{id:field.id,kind:'refused',scene:token.parent.id},effectName:'Totem Assustador · Recusa',
+          initiativeModifier:field.initiative??-5,effectNote:'Falha na RM ao tentar entrar.'},
+          token.object,field.id,token.hidden?gm():field.whisper,{clock:field.clock,endsAt});
+        field.refused??=[];
+        if(!field.refused.includes(token.actor.uuid))field.refused.push(token.actor.uuid);
+      }
+      await ChatMessage.create({whisper:token.hidden?gm():field.whisper,content:'<p>'+esc(token.name)+' evita entrar no Totem Assustador.</p>'});
     }
-    await ChatMessage.create({whisper:token.hidden?gm():field.whisper,content:'<p>'+esc(token.name)+' evita entrar no Totem Assustador.</p>'});
   }
   return passed;
 }
 
-async function reconcile(scene,field,applyMarker){
+async function reconcile(scene,field,applyMarker,placing=false){
   const actual=roster(scene,field),spell=await fromUuid(field.item);
   if(!spell)return close(scene,field);
   for(const uuid of field.inside.filter(uuid=>!actual.has(uuid)))await removeMarks(await fromUuid(uuid),field);
@@ -122,9 +127,13 @@ async function reconcile(scene,field,applyMarker){
     if(!kind)continue;
     const entered=!field.inside.includes(uuid);
     let passed=field.resisted[actorKey(uuid)]?.passed;
-    if(entered&&['exposed','dread'].includes(kind)){
-      passed=await tryEntry(token,field,kind,spell,applyMarker);
+    if(entered&&field.rm!==false&&['exposed','dread'].includes(kind)){
+      passed=await tryEntry(token,field,kind,spell,applyMarker,placing);
       if(kind==='dread'&&!passed&&!roster(scene,field).has(uuid))continue;
+      if(kind==='dread'&&field.refused?.includes(uuid)){
+        await removeMarks(token.actor,field);
+        field.refused=field.refused.filter(id=>id!==uuid);
+      }
     }
     current.push(uuid);
     if(kind==='exposed'&&passed)continue;
@@ -145,14 +154,15 @@ async function reconcile(scene,field,applyMarker){
 }
 
 export async function invokeTotem({item,c,source,scene,request,record,message,karma,pay,applyMarker,sender}){
-  const [name,allyList,foeList,...rest]=String(record?.subject??'').split('|').map(text=>text.trim());
+  const [label,allyList,foeList,...rest]=String(record?.subject??'').split('|').map(text=>text.trim());
+  const profile=c.ancestralTotem,sec=profile.seconds??profile.days*86400,id=message.id;
+  const name=label||(profile.seconds?'Base ritual':''),price=profile.gold??c.reviewedLevel;
   const gold=item.actor.system.dinheiro.mo,point=request.origin;
-  if(!karma||!name||rest.length||!Number.isFinite(gold)||gold<c.reviewedLevel||!range(scene,center(source),point,2)||
+  if(!karma||!name||rest.length||price>0&&(!Number.isFinite(gold)||gold<price)||!point||!profile.seconds&&!range(scene,center(source),point,2)||
     !scene.dimensions.rect.contains(point.x,point.y)||(allyList||foeList)&&!sender.isGM)
-    throw Error('Posicione o totem ao toque. Informe a base ritual e confira ouro e Karma.');
-  const profile=c.ancestralTotem,sec=profile.days*86400,id=message.id;
+    throw Error('Confira a posição, a base, as listas da mestragem, o ouro e o Karma do totem.');
   const field={...profile,id,item:item.uuid,caster:item.actor.uuid,source:source.id,level:c.reviewedLevel,point,
-    disposition:source.disposition,allies:declaredActors(scene,allyList),foes:declaredActors(scene,foeList),force:karma.force,
+    disposition:source.disposition,allies:declaredActors(scene,allyList),foes:declaredActors(scene,foeList),force:Math.max(1,karma.force+(profile.fa??0)),
     clock:calendarNow(game)===null?'world':'tagmar',ends:stamp()+sec,inside:[],enemies:[],resisted:{},reserve:{},whisper:message.whisper};
   if(field.allies.some(uuid=>field.foes.includes(uuid)))throw Error('Um adversário não pode constar da lista de aliados.');
   const size=profile.radius*scene.grid.size/scene.grid.distance;
@@ -165,49 +175,50 @@ export async function invokeTotem({item,c,source,scene,request,record,message,ka
       totemOrigin:id,longDuration:true,effectNote:'Totem erguido em '+scene.name+'.'},source.object,id,message.whisper,
       {clock:field.clock,endsAt:field.ends});
     if(!item.actor.effects.some(effect=>timer(effect)?.totemOrigin===id))throw Error('Totem sem vínculo na ficha.');
-    await pay(item.actor,karma,{'system.dinheiro.mo':gold-c.reviewedLevel});
-    await reconcile(scene,field,applyMarker);
+    await pay(item.actor,karma,price?{'system.dinheiro.mo':gold-price}:{});
+    await reconcile(scene,field,applyMarker,true);
     await scene.setFlag(MODULE_ID,key,fields(scene).map(entry=>entry.id===id?field:entry));
   }catch(error){await close(scene,field);throw error;}
-  const controls=profile.kind==='alarm'?'<label>Impressão da área <textarea data-totem-impression maxlength=700></textarea></label>'+
+  const controls=profile.kind==='alarm'&&profile.impression!==false?'<label>Impressão da área <textarea data-totem-impression maxlength=700></textarea></label>'+
     '<button type=button data-totem-control=impression>Registrar impressão ao toque</button>':profile.kind==='health'?
     '<label>FA do teste de resistência <input type=number min=1 step=1 data-totem-force></label>'+
     '<select data-totem-test><option value=physical>RF</option><option value=magic>RM</option><option value=attribute>Físico</option></select>'+
-    '<button type=button data-totem-control=health>Rolar recuperação duas vezes no alvo marcado</button>':'';
+    '<button type=button data-totem-control=health>Rolar recuperação no alvo marcado ('+(profile.rolls??2)+' rolagens)</button>':'';
   await message.update({[status]:'done',content:'<p>'+esc(profile.name)+' · '+esc(name)+' · '+profile.radius+' m.</p>'+controls});
 }
 
 export function totemPreventsSurprise(actor){
-  return actor?.effects.some(effect=>active(effect)&&timer(effect).ancestralTotem.kind==='alarm')??false;
+  return actor?.effects.some(effect=>active(effect)&&timer(effect).ancestralTotem.kind==='alarm'&&timer(effect).ancestralTotem.surprise!==false)??false;
 }
 export function totemSpellBonus(actor){
-  return actor.effects.some(effect=>active(effect)&&timer(effect).ancestralTotem.kind==='valour')?1:0;
+  const bonuses=actor.effects.filter(effect=>active(effect)&&timer(effect).ancestralTotem.kind==='valour').map(e=>timer(e).ancestralTotem.column??1);
+  return bonuses.length?Math.max(...bonuses):0;
 }
 
 export async function controlTotem({item,sender,request,message}){
   const scene=game.scenes.get(request.sceneId),field=scene&&fields(scene).find(entry=>entry.id===request.original);
   if(!field||now(field)>=field.ends||!sender?.isGM||item?.uuid!==field.item)throw Error('Totem indisponível para a mestragem.');
   let response;
-  if(request.mode==='impression'&&field.kind==='alarm'){
-    const source=scene.tokens.find(token=>token.actor?.uuid===item.actor.uuid&&range(scene,field.point,center(token),2));
+  if(request.mode==='impression'&&field.kind==='alarm'&&field.impression!==false){
+    const source=scene.tokens.find(token=>token.actor?.uuid===item.actor.uuid&&(field.alertRange===0||(field.alertRange===1?edgeDistance(scene,token,field.point,{point:true})<=1:range(scene,field.point,center(token),field.alertRange??2))));
     const impression=String(request.impression??'').trim();
     if(!source||!impression||impression.length>700)throw Error('Evocador ao toque e impressão de até 700 caracteres.');
     response='Impressão do Totem do Alerta · '+esc(impression);
   }else if(request.mode==='health'&&field.kind==='health'){
     const token=scene.tokens.get(request.target),actor=token?.actor;
     if(!actor||!range(scene,field.point,center(token),field.radius))throw Error('Marque a ficha a até '+field.radius+' m do totem.');
-    const type=request.test;
+    const type=request.test,count=field.rolls??2;
     if(type==='attribute'){
-      const rolls=await Promise.all([new Roll('1d20').evaluate(),new Roll('1d20').evaluate()]);
+      const rolls=await Promise.all(Array.from({length:count},()=>new Roll('1d20').evaluate()));
       const score=Math.max(-7,Math.min(20,Number(actor.system.atributos.FIS)||0));
       const best=rolls.sort((a,b)=>b.total-a.total)[0];
       const color=game.tagmar.tabela_resol.find(row=>row[0]===score)?.[best.total];
-      await best.toMessage({whisper:message.whisper,flavor:'Totem da Saúde · melhor de duas rolagens de Físico'});
+      await best.toMessage({whisper:message.whisper,flavor:'Totem da Saúde · melhor de '+count+' rolagens de Físico'});
       response='Físico · '+color+'. A mestragem aplica o resultado à recuperação.';
     }else{
       if(!['physical','magic'].includes(type)||!Number.isSafeInteger(request.force)||request.force<1)throw Error('Informe a força de ataque do teste.');
       const results=[];
-      for(let i=0;i<2;i++)results.push(await actor._rollResistencia(request.force,type==='physical'?'Física':'Magía',{whisper:message.whisper}));
+      for(let i=0;i<count;i++)results.push(await actor._rollResistencia(request.force,type==='physical'?'Física':'Magía',{whisper:message.whisper}));
       response=results.some(row=>row?.success)?'Melhor resistência · passou.':'Melhor resistência · falhou.';
     }
   }else throw Error('Ação indisponível para este totem.');

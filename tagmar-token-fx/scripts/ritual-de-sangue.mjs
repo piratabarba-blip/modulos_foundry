@@ -24,7 +24,7 @@ function selectedAttributes(owner,victim,text,c){
     throw Error('Selecione até '+c.stats+' atributos diferentes.');
   return names.map(name=>{
     const existing=Number(owner._source.system.atributos?.[name]),available=Number(victim.system.atributos?.[name]);
-    if(!Number.isFinite(existing)||available<=existing)throw Error('A vítima não tem '+name+' maior que o sacerdote.');
+    if(!Number.isFinite(existing)||(!c.fx&&available<=existing))throw Error('A vítima não tem '+name+' maior que o sacerdote.');
     return {attribute:name,points:c.points};
   });
 }
@@ -41,12 +41,12 @@ function copies(owner,victim,text,rule,id){
       (fold(item.name)===fold(field)||item.id===field));
     if(target.length!==1)throw Error('Identifique uma habilidade, técnica ou memória válida da vítima.');
     const item=target[0];
-    if(owner.items.some(owned=>!tag(owned)&&owned.type===item.type&&fold(owned.name)===fold(item.name)&&level(owned)>0))
+    if(!rule.fx&&owner.items.some(owned=>!tag(owned)&&owned.type===item.type&&fold(owned.name)===fold(item.name)&&level(owned)>0))
       throw Error('O sacerdote já comprou níveis de '+item.name+'.');
     const data=item.toObject();
     delete data._id;delete data._stats;
     data.effects=[];
-    data.system.nivel=Math.min(level(item),owner.system.estagio);
+    data.system.nivel=Math.min(level(item),rule.stage===false?rule.cap||Infinity:owner.system.estagio);
     data.flags={...data.flags,[MODULE_ID]:{bloodRitualItem:id}};
     grants.push(data);
   }
@@ -56,12 +56,16 @@ function copies(owner,victim,text,rule,id){
 export async function resolveBloodRitual({item,c,source,target,request,record,message,karma,pay,applyMarker}){
   const owner=item.actor,victim=target?.actor;
   const age=Number(request.amount);
+  if(c.bloodRitual.fx){
+    if(!victim||!karma)throw Error('Marque a ficha de origem e confira o Karma.');
+  }else{
   if(!victim||!depleted(victim)||victim.uuid===owner.uuid||victim.system.estagio<c.reviewedLevel||!karma)
     throw Error('Marque a ficha do inimigo morto de Estágio igual ou maior que o efeito.');
   if(!Number.isSafeInteger(age)||age<0||age>10)throw Error('O ritual precisa começar em até dez rodadas da morte.');
   if(target.getFlag(MODULE_ID,'bloodRitualCorpse'))throw Error('Este corpo já foi usado em um Ritual de Sangue.');
   const lastFatal=victim.getFlag(MODULE_ID,'rewindResources')?.findLast(change=>change.energy==='ef'&&change.kind==='dano');
   if(lastFatal&&stamp()-lastFatal.at>165)throw Error('O último ferimento registrado ultrapassa a janela do ritual.');
+  }
   const chosen=selectedAttributes(owner,victim,record?.subject,c.bloodRitual);
   const id=message.id,{items,memories}=copies(owner,victim,record?.trigger,c.bloodRitual,id);
   const past=owner.effects.filter(effect=>timer(effect)?.bloodRitualStats);
@@ -71,12 +75,12 @@ export async function resolveBloodRitual({item,c,source,target,request,record,me
   let mark;
   try{
     await applyMarker(owner,item,{...c,markerKey:id,effectName:'Ritual de Sangue · '+victim.name,
-      bloodRitualStats:chosen,effectNote:'Capacidades temporárias adquiridas de '+victim.name+'.'},
+      bloodRitualStats:chosen,effectNote:'Capacidades temporárias adquiridas de '+victim.name+'. '+memories.join(' · ')+' '+(c.effectNote??'')},
       source.object,id,message.whisper);
     mark=owner.effects.find(effect=>timer(effect)?.markerKey===id);
     if(!mark)throw Error('O efeito do ritual não foi registrado.');
     await pay(owner,karma);
-    await target.setFlag(MODULE_ID,'bloodRitualCorpse',id);
+    if(!c.bloodRitual.fx)await target.setFlag(MODULE_ID,'bloodRitualCorpse',id);
   }catch(error){
     if(created.length)await owner.deleteEmbeddedDocuments('Item',created.map(entry=>entry.id));
     if(mark)await mark.delete();

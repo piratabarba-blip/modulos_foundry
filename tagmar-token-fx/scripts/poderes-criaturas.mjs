@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {MODULE_ID} from './core.mjs';
 import {spellFingerprint} from './catalogue-spell-text.mjs';
 import {calendarNow} from './timers.mjs';
@@ -16,8 +17,17 @@ const known=(actor,title,fingerprint)=>actor?.type==='NPC'&&actor.items.some(ite
 const scarlet=actor=>known(actor,'fera escarlate efeitos especiais');
 const lizardKey='lagarto-do-gelo-congela';
 
-export const isFireDragon=actor=>known(actor,'dragao do fogo efeitos especiais','267:1eb3422a2a41ff5e');
-const isHorse=actor=>known(actor,'corcel demoniaco efeitos especiais','358:ed6d33c302419781');
+function passiveFX(actor,title,fingerprint){
+  if(!fxEnabled())return;
+  return actor?.items?.find(i=>i.type==='Magia'&&fold(i.name)===title&&
+    spellFingerprint(i.system.efeito?.trim()||i.system.descricao)===fingerprint)?.getFlag(MODULE_ID,'dimensionSettings')?.[1];
+}
+export function isFireDragon(actor,element='fire',divine=false){
+  const title='dragao do fogo efeitos especiais',sig='267:1eb3422a2a41ff5e',s=passiveFX(actor,title,sig);
+  return (!divine||s?.divineImmune===true)&&(s?.[element==='heat'?'heatImmune':'fireImmune']??known(actor,title,sig));
+}
+const isHorse=actor=>passiveFX(actor,'corcel demoniaco efeitos especiais','358:ed6d33c302419781')?.horseFear??
+  known(actor,'corcel demoniaco efeitos especiais','358:ed6d33c302419781');
 const fearNames=new Set(['medo','terror','covardia','cancao do medo','amplificar medo','aura de medo','olhar assustador']);
 export function horseFearWard(actor,item,c){
   return isHorse(actor)&&(c.terror||c.frighteningGaze||fearNames.has(fold(item.name)));
@@ -31,13 +41,14 @@ async function injury(actor,physical,removeEH=false){
 }
 
 export async function resolveLizardPower({item,c,scene,source,request,target,sender,message,applyMarker}){
+  const fx=c.beastFx;
   if(c.iceLizard==='break'){
     const mark=target&&iceMarker(target.actor);
     if(!mark||!life(target.actor))throw Error('Marque uma vítima viva congelada pelo Sopro de Gelo.');
     await message.update({[status]:'running'});
-    await injury(target.actor,10);
+    await injury(target.actor,fx?.shock??10);
     await mark.delete();
-    await message.update({[status]:'done',content:'<p>Gelo quebrado · '+escape(target.name)+' perde 10 EF.</p>'});
+    await message.update({[status]:'done',content:'<p>Gelo quebrado · '+escape(target.name)+' perde '+(fx?.shock??10)+' EF.</p>'});
     return;
   }
   const origin=center(source),scale=scene.grid.size/scene.grid.distance;
@@ -53,17 +64,20 @@ export async function resolveLizardPower({item,c,scene,source,request,target,sen
     const events=[];
     const now=calendarNow(game),clock=now===null?'world':'tagmar',start=now??game.time.worldTime;
     for(const token of recipients.values()){
-      const who=token.actor,special=scarlet(who);
+      const who=token.actor,special=fx?.special!==false&&(fx?.marked?request.terrainKnown?.includes(token.id):scarlet(who));
+      const execute=special&&fx?.lethal!==false,delay=fx?.delay??300;
       const whisper=token.hidden?game.users.filter(user=>user.isGM).map(user=>user.id):message.whisper;
-      const result=await who._rollResistencia(20,'Magía',{whisper});
+      const result=fx?.rm===false?{success:false}:await who._rollResistencia(fx?.force??20,'Magía',{whisper});
       if(typeof result?.success!=='boolean')throw Error('Confira a RM de '+who.name+'.');
-      if(result.success)await injury(who,special?30:10,special);
+      if(result.success)await injury(who,special?(fx?.extra??30):(fx?.loss??10),special&&fx?.drain!==false);
       else await applyMarker(who,item,{
         effectName:'Sopro de Gelo · congelado',reviewedLevel:1,markerKey:lizardKey,
-        effectCondition:special?null:'Até quebrarem o gelo',...(special?{iceExecution:true}:{}),
-        conditionStatus:'stunned',blocksMovement:true,blocksSpells:true,blocksTraining:true,blocksWeaponAttacks:true,
-        effectNote:special?'A Fera Escarlate morre após cinco minutos caso o gelo permaneça.':'A vítima permanece congelada até uma pancada romper a camada. O choque custa 10 EF.'
-      },token.object??{document:token},message.id,whisper,{clock,endsAt:special?start+300:undefined});
+        effectCondition:execute||fx?.timed?null:'Até quebrarem o gelo',...(execute?{iceExecution:true}:{}),
+        ...(fx?.timed?{duration:c.duration,unit:c.unit}:{}),
+        ...(fx?.stun===false?{}:{conditionStatus:'stunned'}),blocksMovement:fx?.movement??true,blocksSpells:fx?.magic??true,
+        blocksTraining:fx?.skills??true,blocksWeaponAttacks:fx?.attacks??true,
+        effectNote:execute?'Morte em '+delay+' s se não quebrarem o gelo.':'Uma pancada pode romper o gelo.'
+      },token.object??{document:token},message.id,whisper,{clock,endsAt:execute?start+delay:undefined});
       if(!token.hidden||sender.isGM)events.push(escape(token.name)+' · '+(result.success?'passou na RM':'congelado'));
     }
     await message.update({[status]:'done',content:'<p>Sopro de Gelo · '+(events.join('<br>')||'Nenhum alvo visível')+'</p>'});

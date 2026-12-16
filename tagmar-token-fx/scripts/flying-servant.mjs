@@ -27,14 +27,15 @@ export async function applyFlyingServant(plan,{item,config,source,scene,message,
   }
   const name='Servo Voador · '+plan.name;
   const caster=item.actor;
+  const ef=config.servantEF??10,defense=config.servantDefense??7,speed=config.servantSpeed??30;
   const previous=game.actors.filter(actor=>state(actor)?.caster===caster.uuid&&state(actor).active);
   const mark={caster:caster.uuid,active:true,source:item.uuid,id:message.id};
   const ownership={default:0,[sender.id]:3};
   for(const user of game.users)if(!user.isGM&&caster.testUserPermission(user,'OWNER'))ownership[user.id]=3;
   const image=item.img||'icons/svg/wing.svg';
   const actor=await Actor.create({name,type:'NPC',img:image,ownership,
-    system:{estagio:0,ef_npc:{value:10,max:10},eh_npc:{value:0,max:0},vb:30,v_base:30,
-      d_ativa:{valor:7,categoria:'L'},defesa:{valor:7,categoria:'L'}},
+    system:{estagio:0,ef_npc:{value:ef,max:ef},eh_npc:{value:0,max:0},vb:speed,v_base:speed,
+      d_ativa:{valor:defense,categoria:'L'},defesa:{valor:defense,categoria:'L'}},
     flags:{[MODULE_ID]:{flyingServant:mark}},prototypeToken:{name,actorLink:true,disposition:source.disposition,texture:{src:image}}});
   const tokens=[];
   try{
@@ -54,5 +55,5 @@ export async function applyFlyingServant(plan,{item,config,source,scene,message,
       if(ids.length)await map.deleteEmbeddedDocuments('Token',ids);
     }
   }
-  return `${name} criado com EF 10, Defesa L7 e VB aérea 30.`;
+  return `${name} criado com EF ${ef}, Defesa L${defense} e VB aérea ${speed}.`;
 }

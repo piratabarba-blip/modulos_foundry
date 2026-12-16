@@ -41,12 +41,18 @@ function borrowedSkill(item,original,id){
 
 export async function resolveZoophagy({item,c,source,target,record,message,karma,pay,applyMarker}){
   const corpse=target?.actor,owner=item.actor,size=sizes[fold(record?.subject)];
-  if(!karma||!corpse||corpse.type!=='NPC'||!isDead(corpse)||corpse.uuid===owner.uuid)
+  const fx=c.zoophagy.edited?c.zoophagy:null;
+  if(fx&&(!karma||!corpse))throw Error('Marque uma ficha como fonte da Zoofagia e confira o Karma.');
+  if(!fx&&(!karma||!corpse||corpse.type!=='NPC'||!isDead(corpse)||corpse.uuid===owner.uuid))
     throw Error('Marque uma ficha de animal morto ao alcance do toque.');
   const category=corpse.flags?.tagmarSync?.categoryCode;
-  if(category&&!['AG','AD'].includes(category))throw Error('Use uma ficha da categoria Animais.');
-  if(!size||size>c.zoophagy.size)throw Error('Informe um porte permitido por este nível: pequeno, médio ou grande.');
-  const eligible=corpse.items.filter(entry=>entry.type==='Habilidade'&&skillLevel(entry)>0&&fold(entry.name)!=='voar');
+  if(!fx&&category&&!['AG','AD'].includes(category))throw Error('Use uma ficha da categoria Animais.');
+  if(!fx&&(!size||size>c.zoophagy.size))throw Error('Informe um porte permitido por este nível: pequeno, médio ou grande.');
+  const eligible=corpse.items.filter(entry=>{
+    if(entry.type!=='Habilidade'||!(skillLevel(entry)>0)||entry.getFlag(MODULE_ID,flag))return false;
+    const name=fold(entry.name);
+    return fx?fx.skills&&(!fx.include.length||fx.include.includes(name))&&!fx.skip.includes(name):name!=='voar';
+  });
   const best=new Map();
   for(const entry of eligible){
     const key=fold(entry.name);
@@ -59,6 +65,7 @@ export async function resolveZoophagy({item,c,source,target,record,message,karma
     if(own&&skillLevel(own)>0&&skillTotal(own)>=skillTotal(entry))continue;
     grants.push(borrowedSkill(entry,own,message.id));
   }
+  const duration=fx?c.duration+' '+({seconds:'s',rounds:'rodada(s)',minutes:'min',hours:'h',days:'dia(s)'}[c.unit]??c.unit):'48 horas';
   const before=owner.effects.filter(effect=>timer(effect)?.[origin]);
   const old=owner.items.filter(entry=>entry.getFlag(MODULE_ID,flag));
   await message.update({[status]:'running'});
@@ -67,8 +74,8 @@ export async function resolveZoophagy({item,c,source,target,record,message,karma
     if(grants.length)created=await owner.createEmbeddedDocuments('Item',grants);
     await applyMarker(owner,item,{...c,markerKey:message.id,effectName:'Zoofagia · '+corpse.name,
       zoophagyGrant:message.id,resourceMode:'bonuses',bonuses:c.zoophagy.rf?[{attribute:'RFIS',value:c.zoophagy.rf}]:[],
-      attackAugment:{column:c.reviewedLevel,damage:c.zoophagy.damage,mundane:true},
-      effectNote:'Assume habilidades de '+corpse.name+' por 48 horas. Características singulares são decididas pela mestragem.'},
+      attackAugment:fx&&!fx.column&&!fx.damage?null:{column:fx?.column??c.reviewedLevel,damage:c.zoophagy.damage,mundane:true},
+      effectNote:fx?created.length+' habilidade(s) de '+corpse.name+' por '+duration+'. '+c.effectNote:'Assume habilidades de '+corpse.name+' por 48 horas. Características singulares são decididas pela mestragem.'},
       source.object,message.id,message.whisper);
     marker=owner.effects.find(effect=>timer(effect)?.markerKey===message.id);
     if(!marker)throw Error('As capacidades animais não foram registradas.');
@@ -80,7 +87,7 @@ export async function resolveZoophagy({item,c,source,target,record,message,karma
   }
   if(before.length)await owner.deleteEmbeddedDocuments('ActiveEffect',before.map(effect=>effect.id));
   if(old.length)await owner.deleteEmbeddedDocuments('Item',old.map(entry=>entry.id));
-  await message.update({[status]:'done',content:'<p>Zoofagia '+c.reviewedLevel+' · '+esc(corpse.name)+'. '+created.length+' habilidade(s) temporária(s) por 48 horas.</p>'});
+  await message.update({[status]:'done',content:'<p>Zoofagia '+c.reviewedLevel+' · '+esc(corpse.name)+'. '+created.length+' habilidade(s) temporária(s) por '+esc(duration)+'.</p>'});
 }
 
 export async function rollZoophagySkill(item){

@@ -1,3 +1,5 @@
+import {fxEnabled} from './fx-enabled.mjs';
+import {secondsFor} from './cast-rules.mjs';
 import {edgeDistance} from './core.mjs';
 import {spellResistance} from './spell-resistance.mjs';
 import {MODULE_ID} from './core.mjs';
@@ -24,24 +26,38 @@ const horse=actor=>actor?.getFlag(MODULE_ID,'sanctuaryMount')===true||/^caval[oa
 
 export async function openNaturalSanctuary({item,c,scene,source,request,record,message,karma,pay,applyMarker}){
   const radius=Number(request.amount),point=request.origin;
-  if(!karma||!record?.subject||!point||!Number.isSafeInteger(radius)||radius<1||radius>30||
+  const policy=c.sanctuary,custom=policy.editable;
+  if(!karma||(!custom&&!record?.subject)||!point||!Number.isSafeInteger(radius)||radius<1||radius>(custom?policy.max:30)||
      !scene.dimensions.rect.contains(point.x,point.y))throw Error('Informe a forma do santuário e marque seu local.');
   const scale=scene.grid.size/scene.grid.distance;
-  if(edgeDistance(scene,source,point,{point:true})>1.5+0.00001)
-    throw Error('O guardião precisa tocar o local do santuário.');
-  const state={id:message.id,x:point.x,y:point.y,radiusPx:radius*scale,ends:stamp()+36000,
-    owner:item.actor.uuid,tokenId:source.id,item:item.uuid,name:record.subject,whisper:message.whisper,
-    level:c.reviewedLevel,force:Number(item.system.nivel),...c.sanctuary,detect:{}};
+  const reach=custom?policy.reach:1.5;
+  if(reach!=null&&edgeDistance(scene,source,point,{point:true})>reach+0.00001)
+    throw Error(custom?'Marque o local a até '+reach+' m do evocador.':'O guardião precisa tocar o local do santuário.');
+  const state={id:message.id,x:point.x,y:point.y,radiusPx:radius*scale,ends:stamp()+(custom?secondsFor(c):36000),
+    owner:item.actor.uuid,tokenId:source.id,item:item.uuid,name:record?.subject||'Refúgio',whisper:message.whisper,
+    level:c.reviewedLevel,force:custom&&policy.fa||Number(item.system.nivel),...c.sanctuary,detect:{}};
   const protectedTokens=scene.tokens.filter(token=>token.actor&&inside(scene,state,token));
   const mounts=protectedTokens.filter(token=>horse(token.actor)).length;
-  if(mounts>state.mounts||protectedTokens.length-mounts>state.people)
+  if(!custom&&(mounts>state.mounts||protectedTokens.length-mounts>state.people))
     throw Error('O espaço marcado contém mais ocupantes que a capacidade deste efeito.');
   await message.update({[status]:'running'});
   await pay(item.actor,karma);
-  await scene.update({['flags.'+MODULE_ID+'.'+flag+'.'+state.id]:state});
-  await applyMarker(item.actor,item,{...c,markerKey:state.id,effectName:'Santuário Natural · '+state.name,
-    effectNote:'Proteção ambiental para '+state.people+' pessoas e '+state.mounts+' cavalos. Acompanha a duração do santuário.'},
+  const save=()=>scene.update({['flags.'+MODULE_ID+'.'+flag+'.'+state.id]:state});
+  if(!custom)await save();
+  const mark=await applyMarker(item.actor,item,{...c,markerKey:state.id,effectName:'Santuário Natural · '+state.name,
+    effectNote:custom?c.effectNote:'Proteção ambiental para '+state.people+' pessoas e '+state.mounts+' cavalos. Acompanha a duração do santuário.'},
     source.object,state.id,message.whisper);
+  if(custom&&mark===false)throw Error('Confira o efeito ativo do santuário na ficha.');
+  if(custom){
+    await save();
+    const unit=({seconds:'s',rounds:'rodadas',minutes:'min',hours:'h',days:'dias'})[c.unit]??c.unit;
+    await message.update({[status]:'done',content:'<p><strong>Santuário Natural '+state.level+'</strong> · '+esc(state.name)+
+      ' · raio '+radius+' m por '+c.duration+' '+esc(unit)+'.</p><p>'+esc(c.effectNote)+'</p>'+
+      (state.roll?'<p>Camuflagem por RM · FA '+state.force+'. '+esc(state.groups)+'</p><button type=button data-tagmar-sanctuary=detect>Testar reconhecimento do alvo</button> ':'')+
+      (state.sense?'<button type=button data-tagmar-sanctuary=senses>Usar os Sentidos</button> ':'')+
+      '<button type=button data-tagmar-sanctuary=close>Encerrar santuário</button>'});
+    return;
+  }
   await message.update({[status]:'done',content:'<p><strong>Santuário Natural '+state.level+'</strong> · '+esc(state.name)+
     ' · '+state.people+' pessoas e '+state.mounts+' cavalos por 10 h. '+
     (state.level>=3?'O som não sai. ':'')+(state.level>=5?'O cheiro fica contido. ':'')+
@@ -55,6 +71,7 @@ async function finish(scene,state){
   const occupants=scene.tokens.filter(token=>token.actor&&inside(scene,state,token));
   const moves=[],manual=[];
   for(const token of occupants){
+    if(state.editable&&!state.expel){manual.push(token.name);continue;}
     const current=center(scene,token),angle=Math.atan2(current.y-state.y,current.x-state.x);
     const size=scene.grid.size,dx=token.width*size/2,dy=token.height*size/2;
     const candidates=[angle,angle+Math.PI/2,angle+Math.PI,angle-Math.PI/2].map(a=>{
@@ -69,6 +86,10 @@ async function finish(scene,state){
   const actor=await fromUuid(state.owner);
   const mark=actor?.effects.find(effect=>effect.getFlag(MODULE_ID,'spellTimer')?.markerKey===state.id);
   if(mark)await mark.delete();
+  if(state.editable){
+    const card=game.messages.get(state.id);
+    if(card)await card.update({content:card.content.replace(/<button\b[^>]*data-tagmar-sanctuary[^>]*>[^<]*<\/button>/gi,'')+'<p>Encerrado.</p>'});
+  }
   await ChatMessage.create({whisper:state.whisper,content:'<p>O Santuário Natural se desfez sem dano. '+
     (manual.length?'Indique uma saída para '+manual.map(esc).join(', ')+'. ':'')+
     'A mestragem posiciona os objetos sem token que ficaram no interior.</p>'});
@@ -86,7 +107,8 @@ export async function resolveSanctuaryAction(message,sender,request){
     result='Santuário desfeito.';
   }else if(action==='detect'&&sender.isGM){
     const target=scene.tokens.get(request.observer),group=request.group;
-    if(!target?.actor||!blindGroups.slice(0,state.degree).includes(group))
+    if(state.editable&&(!target?.actor||!state.roll))throw Error('Marque um observador para o teste de RM habilitado.');
+    if(!state.editable&&(!target?.actor||!blindGroups.slice(0,state.degree).includes(group)))
       throw Error('Escolha um único observador de uma categoria afetada por este nível.');
     const observerKey=target.actor.uuid.replaceAll('.','_');
     const previous=state.detect[observerKey];
@@ -96,12 +118,12 @@ export async function resolveSanctuaryAction(message,sender,request){
     const updated={...state.detect,[observerKey]:rm.success};
     await scene.update({['flags.'+MODULE_ID+'.'+flag+'.'+state.id+'.detect']:updated});
     result=target.name+(rm.success?' reconheceu a entrada.':' não conseguiu perceber a entrada.');
-  }else if(action==='senses'&&state.level>=7&&owner.testUserPermission(sender,'OWNER')){
-    if(asleep(owner))throw Error('O evocador está dormindo.');
+  }else if(action==='senses'&&(state.editable?state.sense>0:state.level>=7)&&owner.testUserPermission(sender,'OWNER')){
+    if(!state.editable&&asleep(owner))throw Error('O evocador está dormindo.');
     const skill=owner.items.find(item=>item.type==='Habilidade'&&/^usar os sentidos$/iu.test(item.name.trim()));
     if(!skill)throw Error('A ficha precisa de Usar os Sentidos.');
     await skill.rollTagmarItem();
-    result='Use o resultado de Usar os Sentidos a até 10 metros do santuário.';
+    result='Use o resultado de Usar os Sentidos a até '+(state.editable?state.sense:10)+' metros do santuário.';
   }else throw Error('Você não tem acesso a esta ação do santuário.');
   await message.update({[status]:'done',content:'<p>'+esc(result)+'</p>'});
 }
@@ -116,12 +138,22 @@ export function registerNaturalSanctuary(enqueue,isGM){
     });
   };
   for(const event of ['updateWorldTime','canvasReady'])Hooks.on(event,tick);
+  Hooks.on('deleteActiveEffect',effect=>{
+    const key=effect.getFlag(MODULE_ID,'spellTimer')?.markerKey;
+    if(!key||!isGM()||!fxEnabled())return;
+    for(const scene of game.scenes){
+      const state=row(scene,key);
+      if(state?.editable&&state.owner===effect.parent?.uuid)void enqueue(async()=>{
+        if(row(scene,key))await finish(scene,state);
+      });
+    }
+  });
   Hooks.on('preUpdateToken',(token,changes)=>{
     if(!token.actor||!['x','y'].some(key=>Object.hasOwn(changes,key)))return;
     const scene=token.parent;
     const next={x:changes.x??token.x,y:changes.y??token.y,width:token.width,height:token.height};
     for(const state of Object.values(scene.getFlag(MODULE_ID,flag)??{})){
-      if(state.ends<=stamp()||inside(scene,state,token)||!inside(scene,state,next))continue;
+      if(state.editable||state.ends<=stamp()||inside(scene,state,token)||!inside(scene,state,next))continue;
       const mount=horse(token.actor),limit=mount?state.mounts:state.people;
       const occupants=scene.tokens.filter(entry=>entry.actor&&inside(scene,state,entry)&&horse(entry.actor)===mount);
       if(occupants.length<limit)continue;
@@ -141,11 +173,11 @@ export function registerNaturalSanctuary(enqueue,isGM){
         try{
           const targets=[...game.user.targets];
           if(action==='detect'&&targets.length!==1)throw Error('Marque um único observador na cena.');
-          const choice=action==='detect'?await foundry.applications.api.DialogV2.confirm({window:{title:'Reconhecimento do santuário'},
+          const choice=action==='detect'&&!state.editable?await foundry.applications.api.DialogV2.confirm({window:{title:'Reconhecimento do santuário'},
             content:'<label>Categoria<select name=group>'+blindGroups.slice(0,state.degree).map(key=>'<option value='+key+'>'+keys[key]+'</option>').join('')+
               '</select></label><p>Confirme que a criatura não tem uma exceção natural à camuflagem.</p>',
             yes:{callback:(_event,detail)=>detail.form.elements.group.value}}):null;
-          if(action==='detect'&&!choice)return;
+          if(action==='detect'&&!state.editable&&!choice)return;
           await ChatMessage.create({whisper:[...new Set([game.user.id,...game.users.filter(user=>user.isGM).map(user=>user.id)])],
             content:'<p>Santuário Natural · aguardando resolução.</p>',flags:{[MODULE_ID]:{castRequest:{
               kind:'natural-sanctuary-action',sceneId:scene.id,sanctuaryId:card.id,itemUuid:cast.itemUuid,

@@ -1,5 +1,5 @@
 import {closeActorApplications,changeTokenActor} from './token-actor-lifecycle.mjs';
-import {MODULE_ID} from './core.mjs';
+import {MODULE_ID,edgeDistance} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 import {checkWaterLink} from './ser-de-agua.mjs';
 import {secondsFor} from './cast-rules.mjs';
@@ -18,6 +18,11 @@ export async function resolveSummonForm(uuid,user,blueprint){
   if(!(Number(actor.system.ef_npc?.value)>0))throw Error('A criatura precisa ter EF atual maior que zero.');
   return actor;
 }
+export async function resolveCreatureModel(id,sender){
+  const pack='Compendium.'+game.system.id+'.criaturas-t3er.Actor.';
+  const uuid=id.includes('.')?id:game.actors.has(id)?'Actor.'+id:pack+id;
+  return resolveSummonForm(uuid,sender,uuid.startsWith(pack)?uuid.slice(pack.length):undefined);
+}
 export async function approveSummon(uuid){
   await resolveSummonForm(uuid,game.user);
   if(game.user.isGM&&!approvedSummons().includes(uuid))await game.settings.set(MODULE_ID,'summonForms',[...approvedSummons(),uuid]);
@@ -34,7 +39,7 @@ export async function beginSummon(item,c,request,message,sender,{entryId='0',sta
   if(!primary())throw Error('A invocação precisa de um mestre ativo.');
   const scene=game.scenes.get(request.sceneId),source=scene?.tokens.get(request.sourceId);
   if(!scene||!source?.actor||source.actor.uuid!==item.actor.uuid||!item.actor.testUserPermission(sender,'OWNER'))throw Error('Evocador sem permissão.');
-  const form=generatedForm??await resolveSummonForm(c.formUuid,sender,c.summonBlueprint),clock=generatedForm&&calendarNow(game)===null?'world':'calendar';
+  const form=generatedForm??await resolveSummonForm(c.formUuid,sender,c.summonBlueprint),clock=c.worldClock||generatedForm&&calendarNow(game)===null?'world':'calendar';
   const now=clock==='world'?game.time.worldTime:calendarNow(game),seconds=secondsFor(c);
   if(now===null||!Number.isFinite(seconds)||seconds<=0||seconds>(c.summonLong?361*5:365)*86400)throw Error('Confira o calendário e a duração da invocação.');
   // Cada solicitação é única, inclusive depois de reconectar/trocar de mestre.
@@ -43,7 +48,12 @@ export async function beginSummon(item,c,request,message,sender,{entryId='0',sta
   const position=summonPosition(scene,request.origin,width,height);
   const state={id:foundry.utils.randomID(),actorId:foundry.utils.randomID(),castId:message.id,source:item.uuid,casterUuid:item.actor.uuid,
     sceneId:scene.id,sourceId:source.id,formUuid:form.uuid,formName:form.name,userId:sender.id,
-    entryId,clock,chronogenesis:c.chronogenesis?.kind,independent:c.summonIndependent===true,hostile:c.summonHostile===true,waterCreature:generatedForm&&generatedKind==='water'?true:undefined,beastLeash:c.summonedBeast?.leash,dreamFriend:c.dreamFriendState,cloud:c.cloud===true,summonTier:c.reviewedLevel??null,lastingCreation:c.lastingCreation===true,order:c.summonOrder??null,permanent:c.permanentSummon===true,endsOnDeath:c.summonEndsOnDeath===true,startsAt:startsAt??now,endsAt:c.permanentSummon?null:(startsAt??now)+seconds,tokenId:null,visualId:null};
+    entryId,clock,...(c.editedSummon?{editedSummon:true}:{}),...(c.leashMeters?{leashMeters:c.leashMeters}:{}),chronogenesis:c.chronogenesis?.kind,chronogenesisDeath:c.chronogenesis?.death,independent:c.summonIndependent===true,hostile:c.summonHostile===true,waterCreature:generatedForm&&generatedKind==='water'?true:undefined,
+    ...(c.waterCreature?.cap!=null?{waterLimit:c.waterCreature.follow?c.waterCreature.range:0,
+      waterProtect:c.waterCreature.protect,waterEndsOnDeath:c.waterCreature.breakOnDeath}:{}),beastLeash:c.summonedBeast?.leash,beastWard:c.summonedBeast?.ward,
+    ...(c.summonedBeast?.kind==='armor'?{animatedKind:'armor',repair:c.summonedBeast.repair,collapse:c.summonedBeast.collapse}:{}),
+    ...(c.riteFx?{animatedKind:c.riteFx.kind,beastLeash:c.riteFx.limited?c.riteFx.control:0,beastWard:false,
+      fallSeconds:(c.riteFx.fall??0)*15,fallOnDeath:!!c.riteFx.endOnDeath}:{}),dreamFriend:c.dreamFriendState,cloud:c.cloud===true,summonTier:c.reviewedLevel??null,lastingCreation:c.lastingCreation===true,order:c.summonOrder??null,permanent:c.permanentSummon===true,endsOnDeath:c.summonEndsOnDeath===true,startsAt:startsAt??now,endsAt:c.permanentSummon?null:(startsAt??now)+seconds,tokenId:null,visualId:null};
   const data=form.toObject();data._id=state.actorId;delete data.folder;delete data._stats;
   data.name=form.name+(c.lastingCreation?" — criação":" — invocação");data.ownership=c.summonIndependent?{default:0}:{default:0,[sender.id]:3};
   for(const user of game.users)if(!c.summonIndependent&&!user.isGM&&item.actor.testUserPermission(user,'OWNER'))data.ownership[user.id]=3;
@@ -81,6 +91,10 @@ export async function dismissSummon(actor,reason='encerrada pelo mestre',whisper
         await changeTokenActor(token,()=>scene.deleteEmbeddedDocuments('Token',[id]));
       }
     }
+    if(actor.getFlag(MODULE_ID,'deformedUndead')){
+      const {releaseDeformedBodies}=await import('./criaturas-disformes.mjs');
+      await releaseDeformedBodies(actor,state);
+    }
     const item=await fromUuid(state.source),visual=item?.getFlag(MODULE_ID,'activeJb2a');
     if(state.visualId&&visual?.id===state.visualId){
       const targets=visual.targets?.filter(id=>id!==state.tokenId)??[];
@@ -90,8 +104,47 @@ export async function dismissSummon(actor,reason='encerrada pelo mestre',whisper
     // Um token extra sem a marca é preservado, assim como a ficha à qual ele se refere.
     if(!docs(game.scenes).some(s=>docs(s.tokens).some(t=>t.actorId===actor.id))){await closeActorApplications(actor);await actor.delete();}
     else await actor.unsetFlag(MODULE_ID,'summon');
-    await ChatMessage.create({speaker:ChatMessage.getSpeaker(),whisper,content:`<p>Invocação de <strong>${esc(state.formName)}</strong>: ${esc(reason)}.</p>`});
+    await ChatMessage.create({speaker:ChatMessage.getSpeaker(),whisper,flags:{[MODULE_ID]:{summonEnded:state.sceneId}},content:`<p>Invocação de <strong>${esc(state.formName)}</strong>: ${esc(reason)}.</p>`});
   }finally{dismissing.delete(actor.id);}
+}
+function outsideLeash(state){
+  const scene=game.scenes.get(state.sceneId),source=scene?.tokens.get(state.sourceId),token=scene?.tokens.get(state.tokenId);
+  if(!token?.actor||!source?.actor||source.actor.uuid!==state.casterUuid||summonState(token)?.id!==state.id)return false;
+  const free=token.actor.effects.some(effect=>{
+    const t=effect.getFlag(MODULE_ID,'spellTimer');
+    if(!t?.releaseLeash||t.expired||effect.disabled||effect.isSuppressed)return false;
+    const now=t.clock==='world'?game.time.worldTime:calendarNow(game);
+    return now===null||now<t.endsAt;
+  });
+  if(free)return false;
+  const {size,distance}=scene.grid;
+  if(!(size>0&&distance>0))return false;
+  const gap=(axis,dim)=>((source[axis]-token[axis])/size+(source[dim]-token[dim])/2)*distance;
+  const meters=state.leashMeters===1?edgeDistance(scene,source,token,{elevation:true}):
+    Math.hypot(gap('x','width'),gap('y','height'),(source.elevation??0)-(token.elevation??0));
+  return meters>state.leashMeters+0.001;
+}
+async function checkLivingArmor(actor,state,time){
+  const token=game.scenes.get(state.sceneId)?.tokens.get(state.tokenId);
+  if(!token?.actor||summonState(token)?.id!==state.id||token.actorId!==actor.id)return;
+  const pool=token.actor.system.ef_npc;
+  if(!pool||!Number.isFinite(pool.value))return;
+  if(state.collapse&&pool.value<=-state.collapse){
+    await dismissSummon(actor,'estrutura destruída');
+    return;
+  }
+  if(!state.repair||time==null||time>=state.endsAt)return;
+  const path='flags.'+MODULE_ID+'.summon.repairSince';
+  if(pool.value>=pool.max){
+    if(state.repairSince!=null)await actor.update({[path]:null});
+  }else if(state.repairSince==null||time<state.repairSince)await actor.update({[path]:time});
+  else{
+    const hours=Math.floor((time-state.repairSince)/3600);
+    if(!hours)return;
+    const ef=Math.min(pool.max,pool.value+hours*state.repair);
+    await token.actor.update({'system.ef_npc.value':ef});
+    await actor.update({[path]:ef===pool.max?null:state.repairSince+3600*hours});
+  }
 }
 export async function checkSummons(){
   if(!primary())return;
@@ -99,26 +152,40 @@ export async function checkSummons(){
   for(const actor of docs(game.actors)){
     const state=summonState(actor);if(!state||state.actorId!==actor.id)continue;
     const exists=docs(game.scenes).some(s=>docs(s.tokens).some(t=>t.actorId===actor.id&&summonState(t)?.id===state.id));
+    if(exists&&state.leashMeters&&outsideLeash(state)){
+      await dismissSummon(actor,'fora do alcance do evocador');continue;
+    }
     if(state.waterCreature&&exists){
       const reason=await checkWaterLink(actor,state);
       if(reason){await dismissSummon(actor,reason);continue;}
     }
     if(!exists&&!state.lastingCreation)await dismissSummon(actor,'token removido');
-    else if(state.chronogenesis==='permanent'){
+    else if(state.chronogenesisDeath??(state.chronogenesis==='permanent')){
       const token=game.scenes.get(state.sceneId)?.tokens.get(state.tokenId);
       const defeated=CONFIG.specialStatusEffects?.DEFEATED??'dead';
-      if(actor.statuses.has(defeated)||token?.actor?.statuses.has(defeated)){
+      if(actor.statuses.has(defeated)||token?.actor?.statuses.has(defeated)||token?.actor?.system.ef_npc?.value<=-16){
         await dismissSummon(actor,'Cronomante destruído');continue;
       }
     }
-    else if(!state.lastingCreation&&(state.permanent||state.endsOnDeath)){
+    else if(!state.lastingCreation&&(state.permanent&&!state.editedSummon||state.endsOnDeath)){
       const caster=await fromUuid(state.casterUuid),token=game.scenes.get(state.sceneId)?.tokens.get(state.tokenId);
       if((state.permanent&&caster?.statuses.has('dead'))||actor.statuses.has('dead')||token?.actor?.statuses.has('dead')){
         await dismissSummon(actor,'morte do evocador ou do Enviado');continue;
       }
     }
     const time=state.clock==='world'?game.time.worldTime:now;
-    if(exists&&Number.isFinite(state.endsAt)&&time!==null&&time>=state.endsAt)await dismissSummon(actor,'duração encerrada');
+    if(exists&&state.animatedKind==='armor')await checkLivingArmor(actor,state,time);
+    if(exists&&Number.isFinite(state.endsAt)&&time!==null){
+      let end=state.endsAt;
+      if(state.fallOnDeath&&time<end){
+        const caster=game.scenes.get(state.sceneId)?.tokens.get(state.sourceId)?.actor;
+        if(caster?.statuses.has(CONFIG.specialStatusEffects?.DEFEATED??'dead')){
+          end=time;
+          await actor.update({['flags.'+MODULE_ID+'.summon.endsAt']:time});
+        }
+      }
+      if(time>=end+(state.fallSeconds??0))await dismissSummon(actor,'duração encerrada');
+    }
   }
 }
 export function canDismissSummon(actor,user=game.user){
@@ -138,6 +205,7 @@ export function registerSummons(enqueue){
   Hooks.on('updateWorldTime',check);
   Hooks.on('createActiveEffect',check);
   Hooks.on('updateActiveEffect',check);
+  Hooks.on('deleteActiveEffect',effect=>{if(effect.getFlag(MODULE_ID,'spellTimer')?.releaseLeash)check();});
   Hooks.on('updateToken',(_token,change)=>{if(['x','y','elevation'].some(key=>key in change))check();});
   Hooks.on('updateActor',check);Hooks.on('canvasReady',check);Hooks.on('deleteToken',check);Hooks.on('deleteScene',check);
   Hooks.on('updateSetting',s=>{if(s.key?.startsWith('tagmar-calendario.'))check();});

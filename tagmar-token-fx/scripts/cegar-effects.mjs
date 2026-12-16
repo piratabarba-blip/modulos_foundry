@@ -11,6 +11,7 @@ function findSceneSubject(scene,subject){
 export function prepareBlindness(profile,record,scene,viewer){
   if(profile.kind==='person'){
     const people=findSceneSubject(scene,record?.subject);
+    if(profile.edited&&(people.length!==1||people[0].hidden&&!viewer.isGM))return profile;
     if(people.length!==1||people[0].hidden&&!viewer.isGM)throw Error('Informe o nome exato e único da pessoa na cena.');
     return {...profile,subjectUuid:people[0].actor.uuid};
   }
@@ -19,6 +20,7 @@ export function prepareBlindness(profile,record,scene,viewer){
     if(!weaponName||extra.length)return profile;
     const holders=findSceneSubject(scene,holderName);
     const weapons=holders[0]?.actor.items.filter(item=>item.type==='Combate'&&normalize(item.name)===normalize(weaponName))??[];
+    if(profile.edited&&(holders.length!==1||weapons.length!==1||holders[0].hidden&&!viewer.isGM))return profile;
     if(holders.length!==1||weapons.length!==1||holders[0].hidden&&!viewer.isGM)
       throw Error('Para vincular uma arma, use Nome do portador / Nome da arma, com ambos únicos na cena.');
     return {...profile,subjectUuid:weapons[0].uuid};
@@ -37,12 +39,16 @@ function profiles(actor){
 
 export function blindnessAttackColumn(item,target){
   const actor=item.actor;
-  const penalties=profiles(actor).map(rule=>rule.kind==='person'?(rule.subjectUuid===target.uuid?10:0):rule.penalty??0);
-  const base=Math.max(0,...penalties);
+  const victim=target?.actor??target;
   const blindFighting=actor?.items.find(technique=>technique.type==='Tecnica_Combate'&&
     ['luta as cegas','combate as cegas'].includes(normalize(technique.name))&&Number(technique.system.nivel)>0);
   const training=blindFighting?Math.max(0,Number(blindFighting.system.total)||0):0;
-  const bonus=profiles(target).some(rule=>rule.kind==='object'&&rule.subjectUuid===item.uuid)?10:0;
-  return bonus-Math.max(0,base-training);
+  const penalties=profiles(actor).map(rule=>{
+    if(rule.kind==='person'&&rule.subjectUuid!==victim?.uuid)return 0;
+    const penalty=rule.penalty??(rule.kind==='person'?10:0);
+    return penalty-(rule.training===false?0:training);
+  });
+  const bonus=Math.max(0,...profiles(victim).map(rule=>rule.kind==='object'&&rule.subjectUuid===item.uuid?(rule.bonus??10):0));
+  return bonus-Math.max(0,...penalties);
 }
 

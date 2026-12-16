@@ -22,6 +22,7 @@ export function resistanceSchedule(c,token,requestId,whisper) {
   return {recurringRM:{fa:c.fa,sceneId:token.document.parent?.id??canvas.scene.id,
     tokenId:token.id,castId:requestId,whisper:[...(whisper??[])],turns:{},
     ...(c.repeatEveryRounds>1?{everyRounds:c.repeatEveryRounds}:{}),
+    ...(c.editedMental?{editedMental:true}:{}),
     entryOnly:c.entryOnlyRM===true,periodicDamageMode:c.periodicDamageMode,
     ...(c.followDarkField?{darkField:true,auraElemental:!!c.auraElemental,started:c.darkFieldStart,exposure:fieldExposureStamp(token.document.parent,c.darkFieldStart)}:{}),
     repeatDamage:c.repeatDamage===true,damage:c.damage??0,successMode:c.rmSuccess??'end',
@@ -81,8 +82,9 @@ export async function repeatResistance(combat,previous,current) {
     const previousSave=rule.turns?.[combat.id]?.round;
     if(current.round<=(previousSave??-1)||((rule.periodicDamageMode||Number.isFinite(rule.timedStart))&&anchor?.combatId===combat.id&&current.round<=anchor.round))continue;
     if(rule.everyRounds>1){
-      if(anchor?.combatId!==combat.id)continue;
-      if(current.round-(previousSave??anchor.round)<rule.everyRounds)continue;
+      if(anchor?.combatId!==combat.id&&!rule.editedMental)continue;
+      const firstRound=anchor?.combatId===combat.id?anchor.round:0;
+      if(current.round-(previousSave??firstRound)<rule.everyRounds)continue;
     }
     if(!rule.auraElemental&&!rule.periodicDamageMode&&(!Number.isFinite(Number(actor.system.rm))||typeof actor._rollResistencia!=='function')){
       ui.notifications.warn(`RM por turno: confira a resistência de ${actor.name}.`);continue;
@@ -151,7 +153,8 @@ export async function repeatTimedMentalResistance(actor,effect,now) {
   if(combat)return;
   const last=Math.min(elapsed,Math.ceil((timer.endsAt-rule.timedStart)/roundSeconds)-1);
   const whisper=token.hidden?game.users.filter(user=>user.isGM).map(user=>user.id):rule.whisper;
-  for(let step=rule.timedElapsed+1;step<=last;step++){
+  const interval=rule.editedMental&&Number.isSafeInteger(rule.everyRounds)&&rule.everyRounds>1?rule.everyRounds:1;
+  for(let step=rule.timedElapsed+interval;step<=last;step+=interval){
     if(!actor.effects.has(effect.id)||effect.disabled||timerOf(effect)?.recurringRM?.castId!==rule.castId)return;
     await effect.update({[`flags.${MODULE_ID}.spellTimer.recurringRM.timedElapsed`]:step});
     const result=await spellResistance(actor,rule.fa,'Magía',{whisper});

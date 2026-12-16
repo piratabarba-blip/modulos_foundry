@@ -1,3 +1,4 @@
+import {SPELL_UNITS} from './cast-rules.mjs';
 import {edgeDistance} from './core.mjs';
 import {spellResistance} from './spell-resistance.mjs';
 import {MODULE_ID} from './core.mjs';
@@ -23,34 +24,37 @@ const button=(action,label)=>'<button type=button data-tagmar-mind="'+action+'">
 
 export async function beginInvasion({item,c,source,target,message,karma,pay,applyMarker}){
   const owner=item.actor,victim=target?.actor;
-  if(!karma||!conscious(victim)||victim.uuid===owner.uuid||victim.system.atributos?.INT<0)
+  if(!karma||!victim)throw Error('Selecione um alvo com ficha.');
+  if(!c.mindOptions&&(!conscious(victim)||victim.uuid===owner.uuid||victim.system.atributos?.INT<0))
     throw Error('Marque uma criatura inteligente e consciente, imobilizada pela mesa.');
   if(owner.getFlag(MODULE_ID,flags.invasion))throw Error('Já existe uma Invasão Mental ativa nesta ficha.');
   const now=clock(),id=message.id,session={id,item:item.uuid,owner:owner.uuid,victim:victim.uuid,
-    sourceId:source.id,targetId:target.id,sceneId:source.parent.id,level:c.reviewedLevel,started:now,ends:now+c.duration*roundSeconds,
+    sourceId:source.id,targetId:target.id,sceneId:source.parent.id,level:c.reviewedLevel,started:now,ends:now+c.duration*(SPELL_UNITS[c.unit]??roundSeconds),
+    options:c.mindOptions??null,range:c.range??1.5,limitRange:c.limitRange!==false,
     force:karma.force,resisted:false,lastRound:-1,whisper:message.whisper};
   await message.update({[status]:'running'});
   await pay(owner,karma,{[flagPath+flags.invasion]:session});
   await applyMarker(victim,item,{...c,effectName:'Invasão Mental',markerKey:id,
     effectNote:'O alvo permanece consciente. Pode tentar RM para esconder cada resposta.'},target.object,id,message.whisper);
-  await message.update({[status]:'done',content:'<p>Invasão Mental '+c.reviewedLevel+' · '+c.duration+' rodadas.</p>'+
+  await message.update({[status]:'done',content:'<p>Invasão Mental '+c.reviewedLevel+' · '+c.duration+' '+({rounds:'rodada(s)',seconds:'s',minutes:'min',hours:'h',days:'dia(s)',weeks:'semana(s)'}[c.unit]??'rodada(s)')+'.</p>'+
     button('invasion-question','Fazer uma pergunta')+' '+button('invasion-close','Encerrar a invasão')});
 }
 
 async function endInvasion(owner,state,applyMarker){
   const victim=await fromUuid(state.victim),item=await fromUuid(state.item);
-  if(!owner.getFlag(MODULE_ID,flags.invasion))return;
+  if(owner.getFlag(MODULE_ID,flags.invasion)?.id!==state.id)return;
   await owner.unsetFlag(MODULE_ID,flags.invasion);
   const mark=victim?.effects.find(effect=>effect.getFlag(MODULE_ID,'spellTimer')?.markerKey===state.id);
   if(mark)await mark.delete();
   if(!state.resisted||!item||!victim)return;
-  const options={reviewedLevel:state.level,duration:24,unit:'hours',effectName:'Coma · Invasão Mental',
+  const {comaHours=24,fatigueHours=2}=state.options??{};
+  const options={reviewedLevel:state.level,duration:comaHours,unit:'hours',effectName:'Coma · Invasão Mental',
     markerKey:state.id+'-coma',conditionStatus:'unconscious',blocksSpells:true,blocksTraining:true,blocksWeaponAttacks:true,blocksMovement:true,
-    effectNote:'Coma profundo por 24 h, sem despertar pelos meios normais.'};
-  await applyMarker(victim,item,options,null,state.id,state.whisper);
-  await applyMarker(owner,item,{...options,effectName:'Exaustão mental · Invasão Mental',
-    markerKey:state.id+'-fatigue',conditionStatus:null,duration:2,blocksMovement:false,blocksWeaponAttacks:false,
-    effectNote:'Durante 2 h não consegue se concentrar em magias ou tarefas difíceis.'},null,state.id,state.whisper);
+    effectNote:'Coma profundo por '+comaHours+' h, sem despertar pelos meios normais.'};
+  if(comaHours)await applyMarker(victim,item,options,null,state.id,state.whisper);
+  if(fatigueHours)await applyMarker(owner,item,{...options,effectName:'Exaustão mental · Invasão Mental',
+    markerKey:state.id+'-fatigue',conditionStatus:null,duration:fatigueHours,blocksMovement:false,blocksWeaponAttacks:false,
+    effectNote:'Durante '+fatigueHours+' h não consegue se concentrar em magias ou tarefas difíceis.'},null,state.id,state.whisper);
 }
 
 export async function beginRealStory({item,c,source,targets,record,message,karma,pay,applyMarker}){
@@ -61,17 +65,17 @@ export async function beginRealStory({item,c,source,targets,record,message,karma
   for(const doc of targets){
     const actor=doc?.actor,category=actor?.flags?.tagmarSync?.categoryCode;
     if(!actor||seen.has(actor.uuid)||actor.uuid===item.actor.uuid||
-      (c.reviewedLevel<20&&['AN','AD','AG','AO','MV'].includes(category)))continue;
+      (!c.mindOptions&&c.reviewedLevel<20&&['AN','AD','AG','AO','MV'].includes(category)))continue;
     seen.add(actor.uuid);
-    const rm=await spellResistance(actor,karma.force,'Magía',{whisper:message.whisper,card:message});
+    const rm=c.mindOptions?.rollRM===false?{success:false}:await spellResistance(actor,karma.force,'Magía',{whisper:message.whisper,card:message});
     if(rm?.success!==false)continue;
     affected.push({id:doc.id,actor:actor.uuid,role:null});
     await applyMarker(actor,item,{effectName:'Narrativa Real · incorporando personagem',reviewedLevel:c.reviewedLevel,
-      effectCondition:'Até o fim da narrativa',markerKey:message.id,effectNote:'O dano da história afeta apenas a EH.'},
+      effectCondition:c.effectCondition||'Até o fim da narrativa',markerKey:message.id,effectNote:'O dano da história afeta apenas a EH.'},
       doc.object,message.id,message.whisper);
   }
   await message.update({[status]:'done',[flagPath+flags.story]:{title:record.subject,item:item.uuid,level:c.reviewedLevel,
-    affected,sceneId:scene.id,closed:false},content:'<p><strong>Narrativa Real '+c.reviewedLevel+'</strong> · '+esc(record.subject)+
+    affected,sceneId:scene.id,options:c.mindOptions??null,closed:false},content:'<p><strong>Narrativa Real '+c.reviewedLevel+'</strong> · '+esc(record.subject)+
       ' · '+affected.length+' ouvinte(s) incorporando personagens.</p>'+
     button('story-event','Registrar personagem ou dano narrado')+' '+button('story-close','Encerrar a narrativa')});
 }
@@ -85,14 +89,18 @@ export async function resolveMindAction(message,sender,request,applyMarker){
     const state=owner.getFlag(MODULE_ID,flags.invasion);
     if(!state||state.id!==card.id||state.ends<=clock())throw Error('A invasão já terminou.');
     const victim=await fromUuid(state.victim),scene=game.scenes.get(state.sceneId);
-    if(!conscious(victim)||!closeEnough(scene,scene?.tokens.get(state.sourceId),scene?.tokens.get(state.targetId),1.5))
-      throw Error('A vítima precisa continuar imobilizada, consciente e ao alcance do toque.');
+    if(action!=='invasion-close'){
+      if(!victim||(!state.options&&!conscious(victim)))throw Error('Confira a ficha do alvo.');
+      if(state.limitRange!==false&&!closeEnough(scene,scene?.tokens.get(state.sourceId),scene?.tokens.get(state.targetId),state.range??1.5))
+        throw Error('O alvo está fora do alcance da invasão.');
+    }
     if(action==='invasion-close'&&owner.testUserPermission(sender,'OWNER')){
       await endInvasion(owner,state,applyMarker);
     }else if(action==='invasion-question'&&owner.testUserPermission(sender,'OWNER')){
       const index=Math.floor((clock()-state.started)/roundSeconds);
       const question=String(request.question??'').trim();
-      if(!question||question.length>1000||state.lastRound===index)throw Error('Informe uma pergunta. Só é possível fazer uma por rodada.');
+      if(!question||question.length>1000)throw Error('Informe a pergunta em até 1000 caracteres.');
+      if(state.lastRound>=0&&index-state.lastRound<(state.options?.interval??1))throw Error('Aguarde o intervalo entre perguntas.');
       await owner.update({[flagPath+flags.invasion+'.lastRound']:index});
       await ChatMessage.create({whisper:[...new Set([...owners(owner),...owners(victim)])],
         flags:{[MODULE_ID]:{mindQuestion:{parentId:card.id,index,text:question,status:'open'}}},
@@ -107,13 +115,14 @@ export async function resolveMindAction(message,sender,request,applyMarker){
       if(request.resist===true){
         if(typeof rm?.success!=='boolean')throw Error('A RM da vítima precisa ser conferida.');
         await owner.update({[flagPath+flags.invasion+'.resisted']:true});
-        if(rm.roll?.total===1&&!rm.success){
+        const {loss=1,backlash=1,days=30}=state.options??{};
+        if(loss&&rm.roll?.total===1&&!rm.success){
           const intellect=victim.system.atributos.INT;
-          await victim.update({'system.atributos.INT':Number(intellect)-1});
+          await victim.update({'system.atributos.INT':Number(intellect)-loss});
         }
-        if(rm.roll?.total===20){
-          await applyMarker(owner,item,{reviewedLevel:state.level,duration:30,unit:'days',effectName:'Reação mental · Intelecto −1',
-            markerKey:state.id+'-int',intPenalty:-1,effectNote:'O 20 natural reduz o Intelecto do evocador por um mês.'},
+        if(backlash&&rm.roll?.total===20){
+          await applyMarker(owner,item,{reviewedLevel:state.level,duration:days,unit:'days',effectName:'Reação mental · Intelecto −'+backlash,
+            markerKey:state.id+'-int',intPenalty:-backlash,effectNote:'O 20 natural reduz o Intelecto do evocador por '+days+' dia(s).'},
             null,state.id,readers);
         }
       }
@@ -134,9 +143,10 @@ export async function resolveMindAction(message,sender,request,applyMarker){
       if(damage&&current>0){
         const after=Math.max(0,current-damage);
         await actor.update({['system.'+eh(actor)+'.value']:after});
-        if(after===0)await applyMarker(actor,item,{reviewedLevel:story.level,effectName:'Narrativa Real · Exaustão',
-          duration:1,unit:'days',dayEnd:true,markerKey:card.id+'-eh0',combatModifier:-4,skillModifier:-4,
-          effectNote:'A EH zerada pela narrativa impõe −4 em todas as ações até o fim do dia.'},null,card.id,message.whisper);
+        const {penalty=4,dayEnd=true,hours=24}=story.options??{};
+        if(after===0&&penalty)await applyMarker(actor,item,{reviewedLevel:story.level,effectName:'Narrativa Real · Exaustão',
+          duration:dayEnd?1:hours,unit:dayEnd?'days':'hours',dayEnd,markerKey:card.id+'-eh0',combatModifier:-penalty,skillModifier:-penalty,
+          effectNote:'A EH zerada pela narrativa impõe −'+penalty+' em todas as ações '+(dayEnd?'até o fim do dia.':'por '+hours+' h.')},null,card.id,message.whisper);
       }
       const affected=story.affected.map((row,i)=>i===index?{...row,role}:row);
       await card.update({[flagPath+flags.story+'.affected']:affected});

@@ -1,3 +1,4 @@
+import {markedWard} from './protecao.mjs';
 const queryName = 'tagmar-token-fx.chooseResistance';
 const timeout = 300_000;
 
@@ -6,7 +7,7 @@ function controller(actor) {
   return owners.find(user => user.character?.id === actor.id) ?? owners[0] ?? game.users.activeGM;
 }
 
-async function promptChoice({name, spell, force, friendly}, {user, timeout: limit} = {}) {
+async function promptChoice({name, spell, force, friendly, retry}, {user, timeout: limit} = {}) {
   if (user && !user.isGM) throw Error('A consulta de RM deve partir do mestre.');
   const escape = foundry.utils.escapeHTML;
   const recommended = friendly ? 'accept' : 'resist';
@@ -19,7 +20,10 @@ async function promptChoice({name, spell, force, friendly}, {user, timeout: limi
       position: {width: 420},
       rejectClose: false,
       content: '<p><strong>' + escape(name) + '</strong> · ' + escape(spell) + ' · FA ' + Number(force) + '</p>',
-      buttons: [recommended, friendly ? 'resist' : 'accept'].map(action => ({
+      buttons: retry ? [
+        {action:'retry',label:'Marca Antimagia · Rolar de novo e usar o novo resultado'},
+        {action:'keep',label:'Manter a falha',default:true}
+      ] : [recommended, friendly ? 'resist' : 'accept'].map(action => ({
         action, label: label(action), default: action === recommended
       })),
       render: (_event, dialog) => {
@@ -29,7 +33,24 @@ async function promptChoice({name, spell, force, friendly}, {user, timeout: limi
   } finally { clearTimeout(timer); }
 }
 
-Hooks.once('init', () => { CONFIG.queries[queryName] = promptChoice; });
+const poolQuery='tagmar-token-fx.chooseNegation';
+async function choosePool({name,damage},{user}={}){
+  if(user&&!user.isGM)throw Error('A consulta deve partir do mestre.');
+  return foundry.applications.api.DialogV2.wait({
+    window:{title:'Negação Mística'},rejectClose:false,
+    content:'<p>'+foundry.utils.escapeHTML(name)+' · Descontar '+Number(damage)+' de qual reserva? Fechar usa EH.</p>',
+    buttons:[{action:'eh',label:'EH',default:true},{action:'karma',label:'Karma'}]
+  });
+}
+Hooks.once('init', () => { CONFIG.queries[queryName] = promptChoice; CONFIG.queries[poolQuery]=choosePool; });
+export async function negationPool(actor,damage,pool){
+  if(pool!=='ask')return pool;
+  const data={name:actor.name,damage},owner=controller(actor);
+  let reply;
+  try{reply=!owner||owner.isSelf?await choosePool(data):await owner.query(poolQuery,data,{timeout})}
+  catch(error){console.warn('Tagmar FX | Negação Mística',error);reply=await choosePool(data)}
+  return reply==='karma'?'karma':'eh';
+}
 
 /** Only spell saves use this entry point. Manual rolls still go straight to the system. */
 export async function spellResistance(actor, force, kind, {whisper, token, card, spell, magical = true, rollAs = actor} = {}) {
@@ -70,7 +91,18 @@ export async function spellResistance(actor, force, kind, {whisper, token, card,
       });
       return {success: false, waived: true};
     }
-    if (answer === 'resist') return roll();
+    if (answer === 'resist') {
+      const result=await roll();
+      if(result?.success!==false)return result;
+      const effect=markedWard(actor);
+      if(!effect?.getFlag('tagmar-token-fx','spellTimer')?.antiMark?.retry)return result;
+      await effect.update({'flags.tagmar-token-fx.spellTimer.antiMark.retry':false});
+      const retry={...data,retry:true};
+      let choice;
+      try{choice=owner.isSelf?await promptChoice(retry):await owner.query(queryName,retry,{timeout})}
+      catch(error){console.warn('Tagmar FX | Marca Antimagia · RM mantida',error)}
+      return choice==='retry'?roll():result;
+    }
     // Fechar a janela jamais concede o efeito. O dono continua podendo escolher.
   }
 }

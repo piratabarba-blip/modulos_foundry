@@ -9,7 +9,7 @@ const stamp=()=>calendarNow(game)??game.time.worldTime;
 const ef=actor=>actor.type==='NPC'?'ef_npc':'ef';
 const esc=value=>foundry.utils.escapeHTML(String(value));
 const timer=effect=>effect.getFlag(MODULE_ID,'spellTimer');
-const clean=actor=>(actor?.getFlag(MODULE_ID,reserveFlag)??[]).filter(entry=>entry.ends>stamp()&&entry.points>0);
+const clean=actor=>(actor?.getFlag(MODULE_ID,reserveFlag)??[]).filter(entry=>entry.ends>stamp()&&entry.points>0&&(!entry.fx||actor.effects.some(e=>!e.disabled&&!timer(e)?.expired&&timer(e)?.markerKey===entry.id)));
 const preserving=new Set();
 const debt=actor=>Number(actor.getFlag(MODULE_ID,debtFlag)?.points)||0;
 
@@ -56,15 +56,18 @@ export async function preserveSacrificeDebt(actor,heal){
 export const sacrificeBodyUnavailable=actor=>actor?.effects.some(effect=>!effect.disabled&&timer(effect)?.useKey==='sacrifice-selimom');
 export async function resolveVitalSacrifice({item,c,source,target,request,record,message,karma,pay,applyMarker}){
   const priest=item.actor,profile=c.vitalSacrifice,donor=priest.system[ef(priest)],receiver=target?.actor;
-  if(!donor||!Number.isFinite(donor.value)||donor.value<=-16)throw Error('A ficha do sacerdote precisa estar apta a evocar.');
+  if(!donor||!Number.isFinite(donor.value)||(!profile.fx&&donor.value<=-16))throw Error('A ficha do sacerdote precisa estar apta a evocar.');
   const basis=baseBody(priest,Number(record?.subject)),loss=Math.ceil(profile.percent*basis/100);
   const key='system.'+ef(priest)+'.value',shield=Math.max(0,donor.max-basis);
   const bodyBefore=Math.min(basis,donor.value-shield);
   const bodyAfter=bodyBefore-loss;
   const next=donor.value-loss;
-  const now=stamp(),entry={id:message.id,points:profile.karma,ends:now+3600};
+  const seconds=profile.seconds??3600,limit=profile.limit??15;
+  const span=profile.fx?{duration:seconds,unit:'seconds',longDuration:true}:{duration:1,unit:'hours'};
+  const time=profile.fx?seconds+' s':'uma hora';
+  const now=stamp(),entry={id:message.id,points:profile.karma,ends:now+seconds,fx:!!profile.fx};
   const prior=debt(priest);
-  const contribution={[key]:next,[path+debtFlag]:{points:prior+loss,basis}};
+  const contribution={[key]:next,[path+debtFlag]:{points:prior+(profile.debt===false?0:loss),basis}};
   if(profile.mode!=='self'&&(!receiver||receiver.uuid===priest.uuid))
     throw Error('Marque outro personagem para receber a doação.');
   const recipientMark=receiver?.effects.find(effect=>!effect.disabled&&!timer(effect)?.expired&&
@@ -72,18 +75,18 @@ export async function resolveVitalSacrifice({item,c,source,target,request,record
   if(profile.mode==='ef'&&(!karma||recipientMark))throw Error('A criatura já tem uma doação de EF ativa ou falta o Karma da evocação.');
   const donation=profile.mode==='karma'?Number(request.amount):0;
   if(profile.mode==='karma'&&(!Number.isSafeInteger(donation)||donation<1||donation>profile.karma||
-      !receiver.items.some(spell=>spell.type==='Magia'&&spell.system.nivel>0)))throw Error('A doação deve ir para outro místico e respeitar o total gerado.');
+      (!profile.fx&&!receiver.items.some(spell=>spell.type==='Magia'&&spell.system.nivel>0))))throw Error('Confira o destinatário e o total de Karma gerado.');
   await message.update({[status]:'running'});
   if(profile.mode==='ef'){
     const pool=receiver.system[ef(receiver)];
-    if(!pool||!Number.isFinite(pool.value)||pool.value<=-16)throw Error('A doação exige uma criatura viva.');
+    if(!pool||!Number.isFinite(pool.value)||(!profile.fx&&pool.value<=-16))throw Error('A doação exige uma criatura viva.');
     await pay(priest,karma,contribution);
     const permanent=allowedSacrificeSpellHealing(receiver,Math.min(profile.ef,Math.max(0,pool.max-pool.value)));
-    const over=Math.max(0,profile.ef-Math.max(0,pool.max-pool.value));
+    const over=profile.over===false?0:Math.max(0,profile.ef-Math.max(0,pool.max-pool.value));
     if(permanent)await receiver.update({['system.'+ef(receiver)+'.value']:pool.value+permanent},{sacrificeSpellHeal:true});
-    await applyMarker(receiver,item,{effectName:'Sacrifício · EF doada',reviewedLevel:c.reviewedLevel,duration:1,unit:'hours',
+    await applyMarker(receiver,item,{effectName:'Sacrifício · EF doada',reviewedLevel:c.reviewedLevel,...span,
       useKey:'vital-sacrifice-donation',resourceMode:'bonuses',temporaryEF:over,strictTemporaryEF:true,
-      effectNote:profile.ef+' EF transferida, com excedente temporário por uma hora.'},target.object,message.id,message.whisper);
+      effectNote:permanent+' EF restaurada. '+over+' EF temporária por '+time+'.'},target.object,message.id,message.whisper);
   }else{
     contribution[path+reserveFlag]=[...clean(priest),{...entry,points:entry.points-donation}].filter(row=>row.points>0);
     await priest.update(contribution);
@@ -91,16 +94,16 @@ export async function resolveVitalSacrifice({item,c,source,target,request,record
     for(const actor of new Set([priest,receiver].filter(Boolean))){
       if(!actor.getFlag(MODULE_ID,reserveFlag)?.some(row=>row.id===entry.id))continue;
       await applyMarker(actor,item,{effectName:'Reserva de Karma · Sacrifício',reviewedLevel:c.reviewedLevel,
-        markerKey:entry.id,duration:1,unit:'hours',effectNote:'Karma temporário de Sacrifício para magias conhecidas.'},
+        markerKey:entry.id,...span,effectNote:'Karma temporário de Sacrifício para magias conhecidas.'},
         actor===priest?source.object:target.object,message.id,message.whisper);
     }
   }
-  if(bodyAfter<0&&bodyAfter>=-15){
+  if(profile.coma!==false&&bodyAfter<0&&bodyAfter>=-limit){
     await applyMarker(priest,item,{effectName:'Coma · Sacrifício',reviewedLevel:c.reviewedLevel,
       useKey:'sacrifice-coma',effectCondition:'Até voltar a EF física maior que zero',
       conditionStatus:'unconscious',blocksSpells:true,blocksTraining:true,blocksWeaponAttacks:true,blocksMovement:true,
       effectNote:'Estável. Acorda quando recuperar EF física acima de zero.'},source.object,message.id,message.whisper);
-  }else if(bodyAfter<=-16){
+  }else if(profile.gone!==false&&bodyAfter< -limit){
     await priest.toggleStatusEffect(CONFIG.specialStatusEffects?.DEFEATED??'dead',{active:true});
     await applyMarker(priest,item,{effectName:'Sacrifício · corpo levado por Selimom',reviewedLevel:c.reviewedLevel,
       effectCondition:'Corpo e alma levados',useKey:'sacrifice-selimom',effectNote:'O corpo deixa de estar disponível para ressurreição.'},
@@ -109,7 +112,7 @@ export async function resolveVitalSacrifice({item,c,source,target,request,record
   }
   await message.update({[status]:'done',content:'<p>Sacrifício '+c.reviewedLevel+' · '+loss+' EF de '+esc(priest.name)+'. '+
     (profile.mode==='ef'?profile.ef+' EF doada a '+esc(receiver.name)+'.':
-      profile.karma+' Karma até uma hora'+(donation?' · '+donation+' doado a '+esc(receiver.name):'')+'.')+'</p>'});
+      profile.karma+' Karma por '+time+(donation?' · '+donation+' doado a '+esc(receiver.name):'')+'.')+(profile.fx?' '+esc(c.effectNote??''):'')+'</p>'});
 }
 
 export function registerVitalSacrifice(enqueue,isGM){

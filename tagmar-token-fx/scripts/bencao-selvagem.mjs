@@ -1,6 +1,5 @@
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
-import {animalTrainingTargets} from './animal-bonds.mjs';
 
 const path='flags.'+MODULE_ID+'.spellTimer';
 const timer=effect=>effect.getFlag(MODULE_ID,'spellTimer');
@@ -21,20 +20,13 @@ function actorsInWorld(){
   return actors;
 }
 
-export function checkWildBlessing(source,tokens){
+export function checkWildBlessing(source,tokens,limit=5){
   const ids=new Set(tokens.map(token=>token.actor?.uuid));
-  if(!tokens.length||tokens.length>5||ids.size!==tokens.length||
+  if(!tokens.length||tokens.length>limit||ids.size!==tokens.length||
     tokens.some(token=>!['Personagem','NPC'].includes(token.actor?.type)))
-    throw Error('Marque de um a cinco alvos com fichas distintas.');
-  const companions=tokens.some(({actor})=>isAnimal(actor))?new Set(animalTrainingTargets(source).map(actor=>actor.uuid)):new Set();
-  if(tokens.some(({actor})=>isAnimal(actor)&&!companions.has(actor.uuid)))
-    throw Error('Só companheiros animais do evocador podem receber a bênção.');
+    throw Error('Marque de 1 a '+limit+' alvos com fichas distintas.');
   if(tokens.some(({actor})=>actor.effects.some(effect=>activeTimer(effect)?.wildWard)))
     throw Error('Um dos alvos já está sob Bênção Selvagem.');
-  if(ids.has(source.uuid)&&!tokens.some(({actor})=>actor.uuid!==source.uuid&&actor.effects.some(effect=>{
-    const bond=activeTimer(effect)?.animalBond;
-    return bond?.family==='elo-animal'&&bond.owner===source.uuid;
-  })))throw Error('Para incluir o evocador, abençoe também um companheiro com Elo Animal.');
 }
 
 function hasParticipant(combat,participants){

@@ -10,21 +10,26 @@ export function weaponAugments(item){
   const timed=Array.from(item.actor.effects).flatMap(effect=>{
     const state=effect.getFlag(MODULE_ID,'spellTimer');
     if(!state||state.expired||effect.disabled||effect.isSuppressed)return [];
+    const now=state.clock==='world'?game.time.worldTime:calendarNow(game);
+    if(Number.isFinite(state.endsAt)&&Number.isFinite(now)&&state.endsAt<=now)return [];
+    const claw=state.clawAttack;
+    const independent=claw&&claw.name.trim().localeCompare(item.name.trim(),'pt-BR',{sensitivity:'base'})===0?[{effect,rule:{baseDamage:claw.damage}}]:[];
+    if(state.secondStrike?.enabled&&!item.flags?.tagmarSync?.healTarget&&!item.flags?.tagmarSync?.healingMode)
+      independent.push({effect,rule:{secondStrike:state.secondStrike}});
     let rule=state.attackAugment;
     // Efeitos criados antes da automação já guardam o nível escolhido.
     if(!rule && /^Chuva de Flechas(?: \(CR\))?(?: \d+)?$/iu.test(effect.name)){
       const bonus={5:5,9:10}[state.effectLevel];
       if(bonus)rule={bowOnly:true,column:bonus,damage:bonus};
     }
-    if(!rule)return [];
-    if(rule.bowOnly&&!['PmA','PpA','Arco'].includes(item.system.tipo))return [];
-    if(rule.charge&&!/^(presas?|marfins?)$/iu.test(item.name.trim()))return [];
-    if(rule.weaponId&&rule.weaponId!==item.id)return [];
+    if(!rule||rule.disabled)return independent;
+    if(rule.attackName&&rule.attackName.trim().localeCompare(item.name.trim(),'pt-BR',{sensitivity:'base'})!==0)return independent;
+    if(rule.bowOnly&&!['PmA','PpA','Arco'].includes(item.system.tipo))return independent;
+    if(rule.charge&&!/^(presas?|marfins?)$/iu.test(item.name.trim()))return independent;
+    if(rule.weaponId&&rule.weaponId!==item.id)return independent;
     const round=state.attackAugmentRound;
-    if(round&&(game.combat?.id!==round.id||game.combat.round!==round.round))return [];
-    const now=state.clock==='world'?game.time.worldTime:calendarNow(game);
-    if(Number.isFinite(state.endsAt)&&Number.isFinite(now)&&state.endsAt<=now)return [];
-    return [{effect,rule}];
+    if(round&&(game.combat?.id!==round.id||game.combat.round!==round.round))return independent;
+    return [...independent,{effect,rule}];
   });
   const serene=serenityAttackEffect(item);
   if(serene)timed.push({effect:serene,rule:{mundane:true}});

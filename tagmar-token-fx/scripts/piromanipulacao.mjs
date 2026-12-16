@@ -19,12 +19,12 @@ const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const shape=(point,size)=>({type:'rectangle',x:point.x-size/2,y:point.y-size/2,width:size,height:size,rotation:0});
 const paths=()=>game.scenes.contents.flatMap(scene=>fields(scene).map(data=>({scene,data})));
 const ready=token=>['NPC','Personagem'].includes(token.actor?.type)&&!token.actor.statuses.has(CONFIG.specialStatusEffects?.DEFEATED??'dead');
-const extents=token=>({x:(unit(token.parent)+token.width*token.parent.grid.size)/2,
-  y:(unit(token.parent)+token.height*token.parent.grid.size)/2});
-function touching(_scene,point,token){
+const extents=(token,data)=>({x:((data?.size??1)*unit(token.parent)+token.width*token.parent.grid.size)/2,
+  y:((data?.size??1)*unit(token.parent)+token.height*token.parent.grid.size)/2});
+function touching(_scene,point,token,data){
   const at=ready(token)&&center(token);
   if(!at)return false;
-  const half=extents(token);
+  const half=extents(token,data);
   return Math.abs(point.x-at.x)<half.x-0.001&&Math.abs(point.y-at.y)<half.y-0.001;
 }
 const closeBy=(point,token,range)=>{
@@ -42,7 +42,7 @@ async function setShape(scene,data,points,fuel){
     created=await scene.createEmbeddedDocuments('AmbientLight',points.map(point=>lightData(point,data)));
     const region=scene.regions.get(data.region);
     if(!region)throw Error('A região da chama já não existe.');
-    await region.update({shapes:points.map(point=>shape(point,unit(scene)))});
+    await region.update({shapes:points.map(point=>shape(point,(data.size??1)*unit(scene)))});
     const next={...data,points,fuel,lights:created.map(light=>light.id)};
     await scene.setFlag(MODULE_ID,flag,fields(scene).map(entry=>entry.id===data.id?next:entry));
   }catch(error){
@@ -77,15 +77,15 @@ const controls='<p><label><input type=checkbox data-pyro-fuel> A nova forma est�
 export async function invokePyromancy({item,c,scene,source,request,record,message,karma,pay,applyMarker}){
   const policy=c.pyromancy,parts=String(record?.subject??'').split('|').map(norm);
   if(parts.length!==2||!['existente','criar'].includes(parts[0])||!['com combustivel','sem combustivel'].includes(parts[1])||
-    parts[0]==='criar'&&!policy.create)throw Error('Informe existente ou criar | com combustível ou sem combustível. Para criar fogo, use nível 4 ou superior.');
+    parts[0]==='criar'&&!policy.create)throw Error('Informe existente ou criar | com combustível ou sem combustível. Confira no FX se o nível permite criar fogo.');
   if(!karma)throw Error('Confira o Karma.');
   const point=request.origin;
   validatePoint(scene,source,point,c.range);
   const calendar=calendarNow(game),now=calendar??game.time.worldTime;
   const data={id:message.id,owner:item.actor.uuid,source:source.id,item:item.uuid,
-    clock:calendar===null?'world':'tagmar',ends:now+150,started:game.time.worldTime,range:c.range,damage:policy.damage,
+    clock:calendar===null?'world':'tagmar',ends:now+15*(policy.pyroTime??10),size:2*(c.distance||0.5),pointLimit:policy.pyroPoints??12,started:game.time.worldTime,range:c.range,damage:policy.damage,
     direct:policy.direct,hits:{},lights:[],points:[],fuel:false,whisper:message.whisper};
-  if(scene.tokens.some(token=>touching(scene,point,token))){
+  if(scene.tokens.some(token=>touching(scene,point,token,data))){
     await pay(item.actor,karma);
     await message.update({[status]:'done',content:'<p>Piromanipulação se desfez ao tentar colocar a chama sobre uma criatura.</p>'});
     return;
@@ -93,7 +93,7 @@ export async function invokePyromancy({item,c,scene,source,request,record,messag
   let region;
   try{
     [region]=await scene.createEmbeddedDocuments('Region',[{name:item.name,color:'#e68143',
-      visibility:CONST.REGION_VISIBILITY.ALWAYS,shapes:[shape(point,unit(scene))]}]);
+      visibility:CONST.REGION_VISIBILITY.ALWAYS,shapes:[shape(point,data.size*unit(scene))]}]);
     data.region=region.id;
     await scene.setFlag(MODULE_ID,flag,[...fields(scene),data]);
     await setShape(scene,data,[point],parts[1]==='com combustivel');
@@ -119,9 +119,9 @@ export async function pyroAction({item,sender,request,message}){
   }else if(request.mode==='shape'){
     const source=scene.tokens.get(data.source),points=request.points;
     if(!source||source.actor.uuid!==data.owner||source.actor.statuses.has('unconscious')||!Array.isArray(points)||
-      !points.length||points.length>12)throw Error('A forma exige concentração e de 1 a 12 pontos.');
+      !points.length||points.length>(data.pointLimit??12))throw Error('A forma exige concentração e de 1 a '+(data.pointLimit??12)+' pontos.');
     for(const point of points)validatePoint(scene,source,point,data.range);
-    if(scene.tokens.some(token=>points.some(point=>touching(scene,point,token)))){
+    if(scene.tokens.some(token=>points.some(point=>touching(scene,point,token,data)))){
       await finish(scene,data);
       await message.update({[status]:'done',content:'<p>As chamas mágicas se desfizeram ao tentar atingir uma criatura diretamente.</p>'});
       return;
@@ -150,7 +150,7 @@ function crossing(a,b,point,half){
 
 async function contact(scene,data,token,from){
   if(!live(data)||!ready(token))return;
-  const point=center(token),half=extents(token);
+  const point=center(token),half=extents(token,data);
   if(!point||!data.points.some(origin=>crossing(from??point,point,origin,half)))return;
   const current=fieldExposureStamp(scene,data.started);
   if(data.hits[token.id]===current)return;
@@ -224,14 +224,15 @@ export function registerPyromancy(enqueue,isGM){
       const request=message.getFlag(MODULE_ID,'castRequest');
       const item=request&&await fromUuid(request.itemUuid);
       if(!item?.isOwner||canvas.scene?.id!==request.sceneId)return;
+      const current=fields(canvas.scene).find(x=>x.id===message.id),limit=current?.pointLimit??12;
       const count=await foundry.applications.api.DialogV2.prompt({window:{title:'Forma da chama'},
-        content:'<label>Quantidade de pontos no mapa <input name="count" type="number" value="1" min="1" max="12" required></label>',
+        content:'<label>Quantidade de pontos no mapa <input name="count" type="number" value="1" min="1" max="'+limit+'" required></label>',
         ok:{label:'Posicionar',callback:(_event,button)=>button.form.elements.count.valueAsNumber},
         rejectClose:false});
-      if(!Number.isInteger(count)||count<1||count>12)return;
+      if(!Number.isInteger(count)||count<1||count>limit)return;
       const points=[];
       for(let i=0;i<count;i++){
-        const area=await placeArea({shape:'circle',distance:.5},{canvas,PIXI,document,Hooks,
+        const area=await placeArea({shape:'circle',distance:(current?.size??1)/2},{canvas,PIXI,document,Hooks,
           notify:()=>ui.notifications.info('Posicione a chama '+(i+1)+' de '+count+'. Esc cancela a alteração.')});
         if(!area||area.sceneId!==request.sceneId)return;
         points.push(area.origin);

@@ -1,3 +1,4 @@
+import {spellResistance} from './spell-resistance.mjs';
 import {intensifiedPotion} from './modulacao-mistica.mjs';
 import {acceptsNourishment,applyNourishment,nourishment} from './poceiro.mjs';
 import {consumeShapePotion,shapePotion} from './pocoes-forma.mjs';
@@ -8,6 +9,8 @@ import {applyPotionCondition,choosePotionTarget,potionTargets} from './potion-co
 import {sizePotionFields,validateSizePotion} from './pocao-tamanho-effects.mjs';
 import {timedPotion,applyTimedPotion} from './pocoes-sonhadores-effects.mjs';
 import {applyBreath,breathTargets,chooseBreathTargets} from './potion-breath.mjs';
+
+import {potionImageCard} from './dimension-editor.mjs';
 
 const doseFlag='preparedPotion';
 const expiryFlag='flags.'+MODULE_ID+'.spellTimer.expired';
@@ -67,12 +70,13 @@ export async function requestPotionDose(item,hasGM){
   const label=action?'Usar':'Beber';
   const answer=await foundry.applications.api.DialogV2.confirm({window:{title:item.name},
     content:'<p>'+label+' uma dose? Restam '+item.system.quant+'.</p>'+
-      sizePotionFields(action)+(nourishment(action)&&action.kind!=='meal'?'<label><input name="tryingReject" type="checkbox" checked> Resistir à tentação quando a regra exigir</label>':'')+
-      (action?.kind==='meal'?'<label><input name="hasFocus" type="checkbox"> O usuário está com seu foco</label>':'')+(preparations?'<p>Confirme os preparativos da viagem no valor de '+preparations.departurePrice+' M.O.</p>':'')+
+      (action?.kind==='shape-potion'&&action.refusal?'<label><input name=shapeRefused type=checkbox> A mesa recusou a forma. Aplicar apenas dor abdominal ('+Number(action.refusal.value)+' por '+Number(action.refusal.seconds)+' s)</label>':'')+
+      sizePotionFields(action)+(nourishment(action)&&action.kind!=='meal'&&action.youth?.depend!==false?'<label><input name="tryingReject" type="checkbox" checked> Resistir à tentação quando a regra exigir</label>':'')+
+      (action?.kind==='meal'?'<label><input name="hasFocus" type="checkbox"> O usuário está com seu foco</label>':'')+(preparations?'<p>Preparativos da viagem: '+escape(preparations.departurePrice)+' M.O. A mesa controla o gasto.</p>':'')+
       (breath?'<label><input name=attack type=checkbox checked> Usar a rajada contra os alvos marcados</label>':'')+
       (needsSkill?'<label>Resultado Médio de Malabarismo<select name=outcome><option value="">Informe</option><option value=success>Sucesso</option><option value=failure>Falha</option></select></label>':'')+treatment+injuries,
     yes:{callback:(_event,button)=>({restConfirmed:button.form.elements.restConfirmed?.checked===true,treatmentEffect:button.form.elements.treatmentEffect?.value||undefined,
-      sizeChoice:button.form.elements.sizeChoice?.value||undefined,sizeHeight:button.form.elements.sizeHeight?.valueAsNumber||undefined,
+      shapeRefused:button.form.elements.shapeRefused?.checked===true,sizeChoice:button.form.elements.sizeChoice?.value||undefined,sizeHeight:button.form.elements.sizeHeight?.valueAsNumber||undefined,
       tryingReject:button.form.elements.tryingReject?.checked===true,hasFocus:button.form.elements.hasFocus?.checked===true,
       attack:button.form.elements.attack?.checked===true,outcome:button.form.elements.outcome?.value||undefined})}});
   if(!answer)return;
@@ -121,12 +125,16 @@ export async function resolvePotionDose(dose,message,sender,applyMarker){
       else if(treatments[index])result=await applyRestorative({effect,plan:treatments[index],target:targets[index],dose,stock:data,source,level,message,applyMarker});
       else if(targets[index])result=await applyPotionCondition({effect,target:targets[index],source,level,request,message,applyMarker,fa,castKarma});
       else if(effect.kind==='flight'){
-        await applyMarker(actor,source,{effectName:dose.name,reviewedLevel:level,duration:effect.seconds,unit:'seconds',
-          flightSpeed:effect.speed,effectNote:effect.note,markerKey:'potion-flight'},null,message.id,message.whisper);
-      }else if(effect.kind==='vigor'&&combat){
-        const c={effectName:dose.name,reviewedLevel:level,effectCondition:'Até o fim deste combate',duration:1,unit:'rounds',
-          effectNote:effect.note,markerKey:'potion-vigor-'+combat.id,potionCombatId:combat.id,bonuses:[{attribute:'EH',value:effect.amount}],resourceMode:'bonuses',temporaryEH:effect.amount};
-        await applyMarker(actor,source,c,null,message.id,message.whisper);
+        const resisted=effect.rollFlightRM&&(await spellResistance(actor,fa,'Magía',{whisper:message.whisper,token,card:message,spell:dose.name})).success;
+        if(resisted)result='Resistiu à poção de voo.';
+        else await applyMarker(actor,source,{effectName:dose.name,reviewedLevel:level,duration:effect.seconds,unit:'seconds',
+          flightSpeed:effect.speed,vbOverride:effect.adjustVB?effect.speed:null,effectNote:effect.note,markerKey:'potion-flight'},null,message.id,message.whisper);
+      }else if(effect.kind==='vigor'&&(combat||effect.untilExit===false)){
+        const period=effect.untilExit===false?{duration:effect.seconds,unit:'seconds',markerKey:'potion-vigor-time'}:
+          {effectCondition:'Até o fim deste combate',duration:1,unit:'rounds',markerKey:'potion-vigor-'+combat.id,potionCombatId:combat.id};
+        const c={effectName:dose.name,reviewedLevel:level,...period,effectNote:effect.note,bonuses:[{attribute:'EH',value:effect.amount}],resourceMode:'bonuses',temporaryEH:effect.amount,strictTemporaryEH:effect.untilExit!=null};
+        if(effect.rollRM&&(await spellResistance(actor,fa,'Magía',{whisper:message.whisper,token,card:message,spell:dose.name})).success)result='Resistiu à poção.';
+        else await applyMarker(actor,source,c,null,message.id,message.whisper);
       }else if(effect.kind==='vigor')result='Dose consumida fora de combate. Sem EH temporária.';
       else if(effect.kind==='restore'){
         const attr=effect.attribute,key=actorKey(attr);
@@ -147,7 +155,7 @@ export async function resolvePotionDose(dose,message,sender,applyMarker){
       }
       results.push(result);
     }
-    await message.update({[status]:'done',content:'<p><strong>'+escape(dose.name)+'</strong> · '+escape(results.join(' '))+'</p>'});
+    await message.update({[status]:'done',content:potionImageCard(dose,message.id)||'<p><strong>'+escape(dose.name)+'</strong> · '+escape(results.join(' '))+'</p>'});
   }catch(error){
     await message.update({[status]:'interrupted',content:'<p>Dose descontada. Confira o efeito antes de continuar. '+escape(error.message)+'</p>'});
     throw error;

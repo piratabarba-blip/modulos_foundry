@@ -1,5 +1,6 @@
-import {nilromRage} from './nilrom-effects.mjs';
-import {MODULE_ID} from './core.mjs';
+import {nilromOption} from './nilrom-effects.mjs';
+import {MODULE_ID,edgeDistance} from './core.mjs';
+import {secondsFor} from './cast-rules.mjs';
 import {calendarNow} from './timers.mjs';
 import {animalTrainingTargets} from './animal-bonds.mjs';
 
@@ -24,17 +25,21 @@ function governed(actor,source,token){
   });
 }
 
-export function wildFrenzyTargets(scene,source,manual=[]){
+export function wildFrenzyTargets(scene,source,manual=[],config={}){
   const seen=new Set([source.actor.uuid]),origin=source.object?.center;
   const scale=scene.grid.size/scene.grid.distance;
   if(!origin||!Number.isFinite(scale)||scale<=0)throw Error('Confira a escala da cena.');
   const companions=new Set(animalTrainingTargets(source.actor).map(actor=>actor.uuid));
-  const targets=[source];
+  const targets=config.self===false?[]:[source];
   for(const token of scene.tokens){
     const actor=token.actor,center=token.object?.center;
-    if(!actor||actor.type!=='NPC'||!center||seen.has(actor.uuid)||actor.statuses.has(CONFIG.specialStatusEffects?.DEFEATED??'dead'))continue;
-    if(Math.hypot(center.x-origin.x,center.y-origin.y)>20*scale+0.001)continue;
-    if(!manual.includes(token.id)&&!companions.has(actor.uuid)&&!governed(actor,source,token))continue;
+    const indicated=config.manual!==false&&manual.includes(token.id);
+    if(!actor||!center||seen.has(actor.uuid))continue;
+    if(!(config.editable&&indicated)&&(actor.type!=='NPC'||actor.statuses.has(CONFIG.specialStatusEffects?.DEFEATED??'dead')))continue;
+    if(config.editable){
+      if(config.range!=null&&edgeDistance(scene,source,token)>config.range+0.001)continue;
+    }else if(Math.hypot(center.x-origin.x,center.y-origin.y)>20*scale+0.001)continue;
+    if(!indicated&&(config.companions===false||!companions.has(actor.uuid)&&!governed(actor,source,token)))continue;
     seen.add(actor.uuid);
     targets.push(token);
   }
@@ -54,7 +59,8 @@ function participants(combat){
 function frenzyEffects(actor){
   return Array.from(actor?.effects??[]).filter(effect=>{
     const state=timer(effect),frenzy=state?.wildFrenzy;
-    return frenzy?.combatId&&readyEffect(effect)&&clock(state)<state.endsAt&&game.combats.get(frenzy.combatId)?.started;
+    return frenzy&&readyEffect(effect)&&clock(state)<state.endsAt&&
+      (frenzy.battle===false||frenzy.combatId&&game.combats.get(frenzy.combatId)?.started);
   });
 }
 
@@ -67,17 +73,25 @@ export function wildFrenzyBonus(item){
   return Math.max(0,...frenzyEffects(item.actor).map(effect=>timer(effect).wildFrenzy.bonus));
 }
 
-export function wildFrenzyMagic(item){
-  return item.type==='Combate'&&!healing(item)&&wildFrenzyLevel(item.actor)>=7;
+const effects=actor=>frenzyEffects(actor).map(e=>timer(e).wildFrenzy);
+export function wildFrenzyDamage(item){
+  if(!['Combate','Magia'].includes(item.type)||healing(item))return 0;
+  return Math.max(0,...effects(item.actor).map(f=>f.damage??f.bonus));
 }
-
-export const wildFrenzyEFMinimum=actor=>wildFrenzyLevel(actor)>=5?-15:0;
-export const wildPainImmune=actor=>wildFrenzyLevel(actor)>0||nilromRage(actor);
-export const wildFrenzyFearImmune=actor=>wildFrenzyLevel(actor)>=3;
+export function wildFrenzyMagic(item){
+  return item.type==='Combate'&&!healing(item)&&effects(item.actor).some(f=>f.magic??f.level>=7);
+}
+export const wildFrenzyEFMinimum=actor=>-Math.max(0,...effects(actor).map(f=>f.negative??(f.level>=5?15:0)));
+export const wildPainImmune=actor=>effects(actor).some(f=>f.pain!==false)||nilromOption(actor,'pain')||!!actor?.effects?.some(e=>{
+  const t=timer(e);
+  return t?.paint?.pain&&readyEffect(e)&&clock(t)<t.endsAt;
+});
+export const wildFrenzyFearImmune=actor=>effects(actor).some(f=>f.fear??f.level>=3);
+const canEnd=f=>f.early??f.level===9;
 
 export function wildFrenzyHeavySkill(item){
   return ['aplicar esforço','corrida'].includes(item.name.toLocaleLowerCase('pt-BR'))&&
-    item.actor.effects.some(effect=>readyEffect(effect)&&timer(effect)?.wildFatigue);
+    item.actor.effects.some(effect=>readyEffect(effect)&&timer(effect)?.wildFatigue&&!timer(effect).wildFatigue.editable);
 }
 
 export async function applyWildFrenzy(item,c,scene,targets,message,applyMarker){
@@ -85,15 +99,16 @@ export async function applyWildFrenzy(item,c,scene,targets,message,applyMarker){
   const fight=game.combats.find(combat=>combat.started&&combat.scene?.id===scene.id&&
     [...participants(combat)].some(id=>ids.has(id)));
   const time=calendarNow(game),clockName=time===null?'world':'tagmar',start=time??game.time.worldTime;
-  const frenzy={...c.wildFrenzy,castId:message.id,caster:item.actor.uuid,sceneId:scene.id,start,
+  const seconds=c.wildFrenzy.editable?secondsFor(c):1200;
+  const frenzy={...c.wildFrenzy,seconds,castId:message.id,caster:item.actor.uuid,sceneId:scene.id,start,
     combatId:fight?.id??null};
   for(const token of targets){
     await applyMarker(token.actor,item,{...c,markerKey:message.id},token.object,message.id,message.whisper,
-      {clock:clockName,endsAt:start+1200,wildFrenzy:frenzy});
+      {clock:clockName,endsAt:start+seconds,wildFrenzy:frenzy});
   }
   return '<p>Aliados sob Selvageria: '+targets.map(token=>esc(token.name)).join(', ')+'.</p>'+
-    (c.wildFrenzy.level===9?'<button type="button" data-wild-frenzy="end">Encerrar Selvageria</button>':'')+
-    '<button type="button" data-wild-frenzy="rest">Registrar descanso dos alvos marcados</button>';
+    (canEnd(c.wildFrenzy)?'<button type="button" data-wild-frenzy="end">Encerrar Selvageria</button>':'')+
+    (frenzy.fatigue===false?'':'<button type="button" data-wild-frenzy="rest">Registrar descanso dos alvos marcados</button>');
 }
 
 async function syncPhysicalLimit(actor){
@@ -108,13 +123,13 @@ async function syncPhysicalLimit(actor){
 async function endFrenzy(effect,applyMarker,early=false,{alreadyDeleted=false}={}){
   const state=timer(effect),frenzy=state?.wildFrenzy,actor=effect.parent;
   if(!frenzy||!actor?.effects)return;
-  const noFatigue=early&&frenzy.level===9&&clock(state)-frenzy.start<600;
+  const noFatigue=frenzy.fatigue===false||early&&canEnd(frenzy)&&clock(state)-frenzy.start<(frenzy.seconds??1200)*(frenzy.grace??50)/100;
   if(!noFatigue&&!actor.effects.some(entry=>timer(entry)?.wildFatigue?.castId===frenzy.castId)){
     const spell={uuid:state.source,name:'Selvageria',img:effect.img};
     await applyMarker(actor,spell,{reviewedLevel:frenzy.level,nonmagicalPower:true,
       effectName:'Selvageria · cansaço',effectCondition:'Até descansar o suficiente',
       effectNote:'Evite atividades pesadas até a mesa confirmar o descanso.',markerKey:'fatigue-'+frenzy.castId},
-      null,frenzy.castId,[],{wildFatigue:{castId:frenzy.castId},indicatorOnly:true});
+      null,frenzy.castId,[],{wildFatigue:{castId:frenzy.castId,editable:!!frenzy.editable},indicatorOnly:true});
   }
   if(!alreadyDeleted&&actor.effects.has(effect.id)){
     await effect.update({[flag+'.wildFrenzy.closed']:true});
@@ -167,7 +182,7 @@ export function registerWildFrenzy(enqueue,primary,applyMarker){
     if(request?.status!=='done')return;
     const item=await fromUuid(request.itemUuid);
     if(!item?.actor?.testUserPermission(sender,'OWNER'))return;
-    for(const effect of rows.filter(entry=>timer(entry)?.wildFrenzy?.castId===castId&&timer(entry).wildFrenzy.level===9))
+    for(const effect of rows.filter(entry=>timer(entry)?.wildFrenzy?.castId===castId&&canEnd(timer(entry).wildFrenzy)))
       await endFrenzy(effect,applyMarker,true);
   }
   Hooks.on('createChatMessage',message=>{

@@ -1,6 +1,7 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {clearSpiritField,isSpiritField,reconcileSpiritField,spiritFieldControls} from './invocar-espiritos.mjs';
 import {clearDestructiveField,destructiveField,destructiveFieldNote,destructiveRadius,reconcileDestructiveField} from './campos-devastadores.mjs';
-import {natureField,reconcileNature,removeNatureMarker,validateNatureAid} from './nature-fields.mjs';
+import {registerWinterAttacks,natureField,reconcileNature,removeNatureMarker} from './nature-fields.mjs';
 import {MODULE_ID} from './core.mjs';
 import {attackResult,secondsFor} from './cast-rules.mjs';
 import {center} from './resistance-areas.mjs';
@@ -44,8 +45,8 @@ async function checkWeatherExposure(scene,field,applyMarker){
   const round=fieldExposureStamp(scene,field.started);
   const candidates=new Map();
   for(const token of scene.tokens){
-    if(field.exemptions?.includes(token.id))continue;
-    if(!['NPC','Personagem'].includes(token.actor?.type)||field.kind==='hail'&&token.actor.uuid===field.casterUuid)continue;
+    if(field.exemptions?.includes(token.id)||field.editedWeather&&field.spareCaster&&token.actor?.uuid===field.casterUuid)continue;
+    if(!['NPC','Personagem'].includes(token.actor?.type)||field.kind==='hail'&&field.spareCaster!==false&&token.actor.uuid===field.casterUuid)continue;
     const point=center(token);
     const within=point&&(field.kind==='slippery'?Math.max(Math.abs(point.x-field.x),Math.abs(point.y-field.y)):
       Math.hypot(point.x-field.x,point.y-field.y))<=field.radius*scale+0.001;
@@ -86,7 +87,7 @@ async function checkWeatherExposure(scene,field,applyMarker){
   }
   const original=await fromUuid(field.itemUuid);
   const source=original??{uuid:field.itemUuid,name:field.name,img:field.img};
-  const jobs=[...candidates].filter(([uuid])=>field.hits[actorKey(uuid)]!==round);
+  const jobs=[...candidates].filter(([uuid])=>field.zoneTrigger==='enter'?!field.inside.includes(uuid):field.hits[actorKey(uuid)]!==round);
   const first=field.inside;
   field.inside=[...candidates.keys()];
   for(const [uuid] of jobs)field.hits[actorKey(uuid)]=round;
@@ -125,8 +126,8 @@ async function checkWeatherExposure(scene,field,applyMarker){
     }
     if(!field.resistance[id])await applyMarker(actor,source,{
         effectName:'Granizo · chuva torrencial',reviewedLevel:field.level,useKey:'granizo-'+field.id,
-        duration:1,unit:'rounds',combatModifier:-2,influenceSkill:{attributes:['FOR','FIS','AGI'],value:-2},
-        effectNote:'−2 em testes puramente físicos, incluindo combate. Confira com a mesa a penalidade de deslocamento pela visibilidade.'
+        duration:1,unit:'rounds',combatModifier:-(field.hailPenalty??2),influenceSkill:{attributes:['FOR','FIS','AGI'],value:-(field.hailPenalty??2)},
+        effectNote:'−'+(field.hailPenalty??2)+' em testes puramente físicos, incluindo combate. Confira com a mesa a penalidade de deslocamento pela visibilidade.'
     },view,field.id,whisper,{clock:field.clock,endsAt:field.endsAt});
   }
 }
@@ -137,6 +138,25 @@ export async function reconcileWeatherFields(scene,applyMarker){
   const remaining=[];
   for(const field of structuredClone(original)){
     const now=current(field);
+    if(field.heatSkin&&!field.canceled){
+      const caster=scene.tokens.get(field.sourceId),point=caster&&center(caster);
+      if(!point)field.canceled=true;
+      else if(field.x!==point.x||field.y!==point.y){
+        Object.assign(field,point);
+        const region=scene.regions.get(field.regionId);
+        if(region)await region.update({shapes:[{type:'ellipse',...point,radiusX:field.radius*scene.grid.size/scene.grid.distance,
+          radiusY:field.radius*scene.grid.size/scene.grid.distance}]});
+      }
+    }
+    if(field.kind==='winter'&&field.stopOnMove){
+      const caster=scene.tokens.get(field.sourceId),point=caster&&center(caster);
+      if(!point||Math.hypot(point.x-field.x,point.y-field.y)>0.001){
+        field.canceled=true;
+        const actor=await fromUuid(field.casterUuid);
+        const origin=actor?.effects.find(e=>timer(e)?.weatherOrigin?.id===field.id);
+        if(origin)await origin.delete();
+      }
+    }
     if(now!==null&&(field.canceled||now>=field.endsAt)){await cleanup(scene,field);continue;}
     if(now!==null){
       try{await checkWeatherExposure(scene,field,applyMarker);}
@@ -154,13 +174,12 @@ export async function resolveWeatherField({item,c,rule,scene,source,request,mess
   const inferno=c.weatherField.kind==='inferno',acid=c.weatherField.kind==='acid';
   const destructive=destructiveField(c.weatherField),amountRadius=inferno||acid||destructiveRadius(c.weatherField),placed=amountRadius||destructive;
   const radius=amountRadius?request.amount:c.distance,nature=natureField(c.weatherField);
-  if(c.weatherField.kind==='nature-aid')validateNatureAid(item.actor,record?.subject);
   const spirits=isSpiritField(c.weatherField);
   const designated=(nature||spirits&&allowDesignation)&&Array.isArray(request.terrainKnown)?request.terrainKnown.filter(id=>allowDesignation||!scene.tokens.get(id)?.hidden):[];
   if(designated.some(id=>!scene.tokens.get(id)?.actor))throw Error('Confira os alvos marcados nesta cena.');
   const slippery=c.weatherField.kind==='slippery';
   const origin=placed||slippery?request.origin:center(source),scale=scene.grid.size/scene.grid.distance;
-  if(!origin||!karmaCost||!(scale>0)||(pressureField(c.weatherField)?!Number.isFinite(radius):!Number.isSafeInteger(radius))||radius<1||
+  if(!origin||!karmaCost||!(scale>0)||(pressureField(c.weatherField)||c.weatherField.editedWeather?!Number.isFinite(radius):!Number.isSafeInteger(radius))||radius<(slippery&&c.weatherField.editedWeather?0.5:1)||
      amountRadius&&(radius<rule.amountMin||radius>rule.amountMax))throw Error('Confira a posição, o raio e o Karma da área.');
   if(!canvas.dimensions.sceneRect.contains(origin.x,origin.y))throw Error('Posicione o centro da chuva dentro do mapa.');
   const status='flags.'+MODULE_ID+'.castRequest.status';
@@ -186,7 +205,7 @@ export async function resolveWeatherField({item,c,rule,scene,source,request,mess
     await applyMarker(item.actor,item,{...c,weatherOrigin:{sceneId:scene.id,id:field.id},markerKey:field.id},
       source.object,message.id,message.whisper,{clock,endsAt:field.endsAt,scenePoint:{sceneId:scene.id,...origin},castKarma:karmaCost.spent});
     await reconcileWeatherFields(scene,applyMarker);
-    await message.update({[status]:'done',content:'<p>'+escape(item.name)+(slippery?' · '+field.side+' × '+field.side+' m por ':' · raio '+radius+' m por ')+c.duration+' rodadas'+(delay?' após '+delay/15+' rodada(s) de evocação':'')+'.</p>'+(spirits?spiritFieldControls(field):destructiveFieldNote(field))});
+    await message.update({[status]:'done',content:'<p>'+escape(item.name)+(slippery?' · '+field.side+' × '+field.side+' m por ':' · raio '+radius+' m por ')+(spirits||field.editedWeather&&c.unit!=='rounds'?secondsFor(c)+' s':c.duration+' rodadas')+(delay?' após '+delay/15+' rodada(s) de evocação':'')+'.</p>'+(field.editedWeather?'<p>'+escape(field.note)+'</p>':spirits?spiritFieldControls(field):destructiveFieldNote(field))});
     return field;
   }catch(error){
     if(region&&!fields(scene).some(entry=>entry.id===field.id))await region.delete();
@@ -196,6 +215,7 @@ export async function resolveWeatherField({item,c,rule,scene,source,request,mess
 }
 
 export function registerWeatherFields(enqueue,applyMarker,isPrimary){
+  if(fxEnabled())registerWinterAttacks();
   const reconcile=scene=>{
     if(scene&&fields(scene).length&&isPrimary())enqueue(()=>{
       const currentScene=game.scenes.get(scene.id);

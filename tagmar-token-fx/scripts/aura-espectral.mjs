@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {spellResistance} from './spell-resistance.mjs';
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
@@ -27,14 +28,22 @@ export function spectralProfile(actor){
   for(const item of actor.items){
     const power=ghosts.get(fold(item.name));
     if(power&&item.type==='Magia'&&spellFingerprint(item.system.efeito?.trim()||item.system.descricao)===power.fingerprint)
-      return {...power,item,resource:actor.system[power.key]?.value};
+    {
+      const custom=fxEnabled()&&item.getFlag(MODULE_ID,'curseEdits')?.find(r=>r.variant==='check')?.values?.auraSettings;
+      const resourceKey=custom?.resource??power.key;
+      const skeleton=power.kind==='skeleton';
+      return {...power,item,key:resourceKey,
+        physicalImmune:true,mindImmune:skeleton,glow:true,roll:true,linger:3,flash:true,viewer:true,
+        burstSave:skeleton?'rm':'rf',burstForce:power.force,blindRounds:4,gas:skeleton,gasRadius:9,
+        gasRoll:true,gasForce:7,gasLoss:1,gasLinger:3,...custom,resource:actor.system[resourceKey]?.value};
+    }
   }
   return null;
 }
-export const spectralOrdinaryImmunity=actor=>!!spectralProfile(actor);
+export const spectralOrdinaryImmunity=actor=>!!spectralProfile(actor)?.physicalImmune;
 export function spectralSensoryImmunity(actor,item,c){
   const profile=spectralProfile(actor);
-  return profile?.kind==='skeleton'&&
+  return profile?.mindImmune&&
     (c.mental||c.memoryEffect||c.sensoryEffect||c.asleep||c.blindness||mind.has(fold(item.name)));
 }
 
@@ -79,15 +88,17 @@ async function showBurst(scene,profile,token,origin){
 }
 
 async function scatter(scene,id,profile,token,targets,origin,scale,data,applyMarker){
+  if(profile.gas)data.clouds[id]={...snapshot(profile),x:origin.x,y:origin.y,radius:profile.gasRadius,roll:profile.gasRoll,
+    force:profile.gasForce,loss:profile.gasLoss,linger:profile.gasLinger};
+  if(!profile.flash)return;
   void showBurst(scene,profile,token,origin);
-  if(profile.kind==='skeleton')data.clouds[id]={...snapshot(profile),x:origin.x,y:origin.y};
   for(const {token:target,point} of targets.values()){
-    if(target.actor.uuid===token.actor.uuid||!nearby(origin,point,profile.burst,scale)||!viewer(target,origin))continue;
-    if(await save(target,profile.force,profile.kind==='skeleton'?'Magía':'Física'))continue;
+    if(target.actor.uuid===token.actor.uuid||!nearby(origin,point,profile.burst,scale)||profile.viewer&&!viewer(target,origin))continue;
+    if(profile.burstSave!=='none'&&await save(target,profile.burstForce,profile.burstSave==='rm'?'Magía':'Física'))continue;
     await applyMarker(target.actor,profile.item,{
       effectName:(profile.kind==='skeleton'?'Esqueleto Possuído':'Fogo-Fátuo')+' · clarão',
-      reviewedLevel:1,conditionStatus:'blind',duration:4,unit:'rounds',markerKey:'clarão:'+id,
-      effectNote:'Cegueira por quatro rodadas.'
+      reviewedLevel:1,conditionStatus:'blind',duration:profile.blindRounds,unit:'rounds',markerKey:'clarão:'+id,
+      effectNote:'Cegueira por '+profile.blindRounds+' rodada(s).'
     },target.object??{document:target},id,whisper(target));
   }
 }
@@ -95,11 +106,13 @@ async function scatter(scene,id,profile,token,targets,origin,scale,data,applyMar
 async function linger(effect,clock,kind){
   const now=time(clock);
   if(!Number.isFinite(now))return;
+  const rounds=timer(effect).spectralExposure.linger??3;
+  if(!rounds)return effect.delete();
   const updates={
-    [path+'.spectralExposure.inside']:false,[path+'.endsAt']:now+45,
-    [path+'.condition']:kind==='glow'?'Três rodadas após sair da aura':'Três rodadas após sair do gás'
+    [path+'.spectralExposure.inside']:false,[path+'.endsAt']:now+rounds*15,
+    [path+'.condition']:rounds+' rodada(s) após sair '+(kind==='glow'?'da aura':'do gás')
   };
-  if(kind==='gas')updates[path+'.affliction.remaining']=3;
+  if(kind==='gas')updates[path+'.affliction.remaining']=rounds;
   await effect.update(updates);
 }
 async function extend(effect,kind){
@@ -110,24 +123,26 @@ async function extend(effect,kind){
 
 async function exposure({scene,target,kind,profile,item,checkId,checks,previous,applyMarker}){
   const effect=marked(target.actor,scene,kind),old=timer(effect),scoped=old?.spectralExposure;
-  if(effect&&scoped.profile===profile.kind){
+  const signature=[profile.kind,profile.force,profile.penalty,profile.roll,profile.linger,profile.loss].join(':');
+  const unchanged=!scoped?.signature||scoped.signature===signature;
+  if(effect&&scoped.profile===profile.kind&&unchanged){
     if(!scoped.inside)await extend(effect,kind);
     checks[checkId]=false;
     return;
   }
-  const resisted=Object.hasOwn(previous,checkId)?previous[checkId]:await save(target,profile.force,kind==='gas'?'Física':'Magía');
+  const resisted=profile.roll!==false&&(unchanged&&Object.hasOwn(previous,checkId)?previous[checkId]:await save(target,profile.force,kind==='gas'?'Física':'Magía'));
   checks[checkId]=resisted;
-  if(resisted)return;
   if(effect)await effect.delete();
+  if(resisted)return;
   const glow=kind==='glow',penalty=glow?-profile.penalty:0;
   await applyMarker(target.actor,item,{
     effectName:glow?(profile.kind==='skeleton'?'Esqueleto Possuído':'Fogo-Fátuo')+' · confusão':'Esqueleto Possuído · gás venenoso',
     markerKey:'exposição:'+scene.id+':'+kind,reviewedLevel:1,combatModifier:penalty,skillModifier:penalty,
     effectCondition:glow?'Enquanto estiver na aura':'Enquanto estiver no gás',
-    spectralExposure:{kind,sceneId:scene.id,inside:true,profile:profile.kind},
-    ...(glow?{}:{affliction:{amount:1,interval:15}}),
-    effectNote:glow?'Penalidade em testes físicos e mentais. Persiste por três rodadas ao sair.':
-      'Perde 1 EF por rodada. Persiste por três rodadas ao sair.'
+    spectralExposure:{kind,sceneId:scene.id,inside:true,profile:profile.kind,signature,linger:profile.linger},
+    ...(glow?{}:{affliction:{amount:profile.loss,interval:15}}),
+    effectNote:(glow?'Penalidade em testes físicos e mentais.':'Perde '+profile.loss+' EF por rodada.')+
+      (profile.linger?' Persiste por '+profile.linger+' rodada(s) ao sair.':' Termina ao sair.')
   },target.object??{document:target},checkId,whisper(target));
 }
 
@@ -153,7 +168,7 @@ export async function reconcileSpectral(scene,applyMarker){
       await token.actor.toggleStatusEffect(CONFIG.specialStatusEffects?.DEFEATED??'dead',{active:true});
     await scatter(scene,id,profile,token,targets,point,scale,data,applyMarker);
   }
-  const activeSources=[...sources.values()].filter(({profile,token})=>profile.resource>0&&!shielded(token.actor));
+  const activeSources=[...sources.values()].filter(({profile,token})=>profile.glow&&profile.resource>0&&!shielded(token.actor));
   for(const target of scene.tokens){
     const actor=target.actor,point=center(target);
     if(!actor||!point)continue;
@@ -168,8 +183,8 @@ export async function reconcileSpectral(scene,applyMarker){
       const existing=marked(actor,scene,'glow');
       if(existing&&timer(existing).spectralExposure.inside)await linger(existing,timer(existing).clock,'glow');
     }
-    const cloud=isPrimary&&!own&&Object.values(data.clouds).find(entry=>nearby(entry,point,9,scale));
-    if(cloud)await exposure({scene,target,kind:'gas',profile:{kind:'skeleton',force:7},item:cloud,
+    const cloud=isPrimary&&!own&&Object.values(data.clouds).find(entry=>nearby(entry,point,entry.radius??9,scale));
+    if(cloud)await exposure({scene,target,kind:'gas',profile:{kind:'skeleton',force:cloud.force??7,roll:cloud.roll??true,loss:cloud.loss??1,linger:cloud.linger??3},item:cloud,
       checkId:target.id+':gas',checks,previous,applyMarker});
     else{
       const existing=marked(actor,scene,'gas');
@@ -194,25 +209,29 @@ export async function resolveSpectralWeapon({item,c,record,message}){
   }
   if(copy)throw Error('Desfaça a arma espectral atual antes de conjurar outra.');
   const name=fold(record?.subject);
-  const valid=item.actor.items.filter(weapon=>basicSpectralWeapon(weapon)&&fold(weapon.name)===name);
+  const fx=typeof c.spectralWeapon==='object'?c.spectralWeapon:null;
+  const valid=item.actor.items.filter(weapon=>fx?weapon.type==='Combate'&&
+    (weapon.uuid===record?.subject||weapon.id===record?.subject||fold(weapon.name)===name):basicSpectralWeapon(weapon)&&fold(weapon.name)===name);
+  if(fx&&valid.length!==1)throw Error('Informe o nome, ID ou UUID de um único ataque da ficha.');
   if(valid.length!==1)throw Error('Informe o nome exato da arma que esta assombração mais usava em vida, conforme a ficha.');
   const raw=valid[0].toObject();
   delete raw._id;delete raw._stats;
-  raw.name+=' espectral';raw.system.equipado=true;
-  raw.flags={...raw.flags,tagmarSync:{...raw.flags?.tagmarSync,magical:true},
-    [MODULE_ID]:{[weaponFlag]:item.actor.uuid}};
+  raw.name+=' '+(fx?.suffix??'espectral');raw.system.equipado=true;
+  raw.flags={...raw.flags,tagmarSync:{...raw.flags?.tagmarSync,magical:fx?.magic??true},
+    [MODULE_ID]:{[weaponFlag]:item.actor.uuid,...(fx?{spectralDismiss:fx.dismiss}:{})}};
   await message.update({[status]:'running'});
   await item.actor.createEmbeddedDocuments('Item',[raw]);
-  await message.update({[status]:'done',content:'<p>'+esc(raw.name)+' · desaparece ao sair da mão.</p>'});
+  await message.update({[status]:'done',content:'<p>'+esc(raw.name)+(fx?.dismiss===false?' · use Desfazer.':' · desaparece ao sair da mão.')+'</p>'});
 }
 
 export async function disperseSpectralCloud(source,scene,message,applyMarker){
   const data=read(scene);
   if(!data.clouds[source.id])throw Error('Nenhuma nuvem deste Esqueleto Possuído na cena.');
+  const rounds=data.clouds[source.id].linger??3;
   delete data.clouds[source.id];
   await write(scene,data);
   await reconcileSpectral(scene,applyMarker);
-  await message.update({[status]:'done',content:'<p>Nuvem dispersa. A exposição ainda pode durar três rodadas.</p>'});
+  await message.update({[status]:'done',content:'<p>Nuvem dispersa. Exposição residual de '+rounds+' rodada(s).</p>'});
 }
 
 export function registerSpectral(enqueue,primary,applyMarker){
@@ -240,7 +259,7 @@ export function registerSpectral(enqueue,primary,applyMarker){
   });
   const drop=item=>{
     const owner=item.getFlag(MODULE_ID,weaponFlag);
-    if(owner&&item.actor&&activeGM()&&(owner!==item.actor.uuid||item.system.equipado===false))
+    if(owner&&item.actor&&activeGM()&&(owner!==item.actor.uuid||item.system.equipado===false&&item.getFlag(MODULE_ID,'spectralDismiss')!==false))
       void enqueue(()=>item.actor.items.has(item.id)?item.delete():null);
   };
   Hooks.on('createItem',drop);Hooks.on('updateItem',drop);

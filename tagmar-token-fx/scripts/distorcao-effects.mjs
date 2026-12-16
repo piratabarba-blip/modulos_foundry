@@ -10,20 +10,22 @@ function active(effect){
   const state=timer(effect);
   if(!state?.distortion||effect.disabled||effect.isSuppressed||state.expired)return false;
   const now=state.clock==='world'?game.time.worldTime:calendarNow(game);
-  return Number.isFinite(now)&&now<state.endsAt;
+  return state.endsAt==null||Number.isFinite(now)&&now<state.endsAt;
 }
 
 export function distortionMarker(c,actor,source,scene){
-  const vb=Number(actor.system.vb);
+  const editable=c.distortion.interval!=null;
+  const speedKey=editable&&actor.type==='NPC'&&actor.system.v_base!=null?'v_base':'vb';
+  const vb=Number(actor.system[speedKey]);
   if(!Number.isFinite(vb))throw Error('Confira a VB de '+actor.name+'.');
   const amount=Math.sign(c.distortion.speed)*Math.round(Math.abs(vb*c.distortion.speed/100));
   const combat=game.combats.find(entry=>entry.started&&entry.scene?.id===scene.id&&
     entry.combatants.some(combatant=>combatant.actor?.uuid===actor.uuid));
   return {...c,resourceMode:'bonuses',
-    bonuses:[{attribute:'VB',value:amount},{attribute:'COMBAT',value:c.distortion.physical}],
+    bonuses:[...(editable?[]:[{attribute:'VB',value:amount}]),{attribute:'COMBAT',value:c.distortion.combat??c.distortion.physical}],
     influenceSkill:{attributes:physical,value:c.distortion.physical},
-    initiativeModifier:c.distortion.physical,
-    distortion:{...c.distortion,caster:source.actor.uuid,level:c.reviewedLevel,
+    initiativeModifier:c.distortion.initiative??c.distortion.physical,
+    distortion:{...c.distortion,...(editable?{amount,speedKey}:{}),caster:source.actor.uuid,level:c.reviewedLevel,
       combatId:combat?.id??null,firstRound:combat?.round??null,reported:null}};
 }
 
@@ -36,12 +38,13 @@ function worldActors(){
 }
 
 export function distortionsToReplace(item,c,targets){
+  if(c.distortion.replace===false)return [];
   const old=[];
   for(const actor of worldActors())for(const effect of actor.effects){
     if(!active(effect))continue;
     const state=timer(effect).distortion;
     if(state.caster===item.actor.uuid&&state.level===c.reviewedLevel)old.push(effect);
-    else if(targets.some(token=>token.actor.uuid===actor.uuid))
+    else if(c.distortion.replace==null&&targets.some(token=>token.actor.uuid===actor.uuid))
       throw Error(actor.name+' já está sob outro nível de Distorção.');
   }
   return old;
@@ -57,9 +60,12 @@ export async function replaceDistortion(old,sync){
 
 export function distortionAttributeChanges(c){
   if(!c.distortion)return [];
-  return physical.map(attribute=>({
+  const changes=physical.map(attribute=>({
     key:'system.valor_teste.'+attribute,mode:2,value:String(c.distortion.physical),priority:20
   }));
+  if(c.distortion.amount)changes.push({key:'system.'+(c.distortion.speedKey==='v_base'?'v_base':'vb'),
+    mode:2,value:String(c.distortion.amount),priority:20});
+  return changes;
 }
 
 export function registerDistortion(enqueue,primary){
@@ -76,11 +82,12 @@ export function registerDistortion(enqueue,primary){
           continue;
         }
         const elapsed=combat.round-state.firstRound;
-        if(elapsed<5||elapsed%5!==0||state.reported===combat.round)continue;
+        const interval=state.interval??5;
+        if(elapsed<interval||elapsed%interval!==0||state.reported===combat.round)continue;
         await effect.update({[flag+'.reported']:combat.round});
         await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),
           content:'<p><strong>Distorção '+state.level+'</strong> · '+escape(actor.name)+
-            (state.action>0?' ganha uma ação extra':' perde uma ação')+' nesta rodada.</p>'});
+            (state.action>0?' ganha ':' perde ')+Math.abs(state.action)+(Math.abs(state.action)===1?' ação':' ações')+' nesta rodada.</p>'});
       }
     });
   });

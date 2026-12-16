@@ -8,7 +8,6 @@ const status='flags.'+MODULE_ID+'.castRequest.status';
 const timer=effect=>effect.getFlag(MODULE_ID,'spellTimer');
 const norm=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
 const esc=value=>foundry.utils.escapeHTML(String(value));
-const gods=new Set(['blator','crezir','crizagom','crisagom']);
 const allowed=['Voz de Comando','Remover Debilitações','Contra-ataque','Combate com Escudo','Mira','Golpe Letal','Leitura da Batalha','Escolta','Dano Agravado'];
 
 function ledger(actor){
@@ -79,8 +78,6 @@ async function offerIntervention({item,c,rule,source,scene,targetIds,record,send
 
 export async function resolveWarBlessing(options){
   const {item,c,karma}=options,actor=item.actor;
-  const god=actor.system.deus?.value??actor.system.deus?.nome??actor.system.deus;
-  if(typeof god==='string'&&god.trim()&&!gods.has(norm(god)))throw Error('Dádivas da Guerra é um milagre de Blator, Crizagom ou Crezir.');
   const previous=ledger(actor),rule=c.warBlessing;
   if(previous.count>=3)throw Error('O sacerdote precisa cumprir a retribuição antes de evocar Dádivas da Guerra novamente.');
   if(!karma)throw Error('Informe o Karma da evocação.');

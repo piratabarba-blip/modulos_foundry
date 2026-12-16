@@ -1,4 +1,4 @@
-import {MODULE_ID} from './core.mjs';
+import {MODULE_ID,edgeDistance} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 import {center} from './resistance-areas.mjs';
 
@@ -28,15 +28,17 @@ function controllingScene(actor){
 
 export async function prepareTypedTransposition({item,source,c,message,karma,pay,applyMarker}){
   if(!karma)throw Error('Confirme o Karma da evocação.');
-  const actor=item.actor,previous=actor.effects.find(live),readyAt=stamp()+45;
-  const running={id:message.id,readyAt,token:source.uuid,source:item.uuid};
-  const mark={...c,effectName:label,effectCondition:'Até transpor um acontecimento ou evocar novamente',
-    effectNote:'Disponível após três rodadas. Escolha o acontecimento na mesma rodada em que for presenciado.',
+  const custom=typeof c.temporalTranspose==='object'?c.temporalTranspose:null;
+  const actor=item.actor,previous=actor.effects.find(live),readyAt=stamp()+(custom?0:45);
+  const running={id:message.id,readyAt,token:source.uuid,source:item.uuid,...(custom?{settings:custom,remaining:custom.uses,guidance:c.effectNote}:{})};
+  const mark={...c,effectName:label,effectCondition:custom?c.effectCondition:'Até transpor um acontecimento ou evocar novamente',
+    effectNote:custom?c.effectNote:'Disponível após três rodadas. Escolha o acontecimento na mesma rodada em que for presenciado.',
     temporalTransposition:running,markerKey:message.id};
   await pay(actor,karma);
   await applyMarker(actor,item,mark,source.object,message.id,message.whisper);
   if(previous)await previous.delete();
-  await message.update({[status]:'done',content:'<p>'+label+' poderá ser usada após três rodadas.</p>'+
+  const info=custom?' disponível. Usos: '+custom.uses+'.':' poderá ser usada após três rodadas.';
+  await message.update({[status]:'done',content:'<p>'+label+info+'</p>'+
     '<button type="button" data-tagmar-transpose>Transpor acontecimento</button>'});
 }
 
@@ -71,10 +73,10 @@ async function moveEnergy(source,target,entry){
   await adjustDeathVisual(source);
 }
 
-function ordinaryEffect(actor,id,scene){
+function ordinaryEffect(actor,id,scene,current=true){
   const effects=actor.effects.filter(effect=>(effect.id===id||normalize(effect.name)===normalize(id))&&!effect.disabled);
   const effect=effects.length===1?effects[0]:null,recent=effect?.getFlag(MODULE_ID,timeKey);
-  if(!effect||!recent||!sameRound(recent,scene))throw Error('Informe um efeito único aplicado nesta rodada.');
+  if(!effect||current&&(!recent||!sameRound(recent,scene)))throw Error(current?'Informe um efeito único aplicado nesta rodada.':'Informe um único efeito ativo.');
   const state=timer(effect);
   const internal=effect.flags?.[MODULE_ID]??{};
   const linked=state&&Object.keys(state).some(field=>!['clock','endsAt','startedAt','started','source','effectLevel','note','castId','markerKey','bonuses','adjustments','asleep','condition','name','invisible','expired','combatId','startedRound','duration','unit',
@@ -97,33 +99,41 @@ export async function transposeWitnessed({item,sender,request,message}){
   if(!sender||!item.actor.testUserPermission(sender,'OWNER'))throw Error('Apenas o evocador pode transpor o acontecimento.');
   const actor=item.actor,ready=actor.effects.find(effect=>live(effect)&&timer(effect)[key].id===request.original);
   const state=ready&&timer(ready)[key];
-  if(!ready||stamp()<state.readyAt)throw Error('Aguarde as três rodadas e use o encanto vigente.');
+  if(!ready||stamp()<state.readyAt)throw Error('Aguarde a conclusão da evocação e use o encanto vigente.');
+  const settings=state.settings,current=settings?.sameRound!==false;
+  if(Number.isFinite(timer(ready).endsAt)&&stamp()>=timer(ready).endsAt)throw Error('Esta transposição já terminou.');
   const source=await fromUuid(state.token),token=await fromUuid(request.target);
   const target=token?.actor,scene=token?.parent;
   if(!source||!target||source.parent.id!==scene.id||source.actor.uuid!==actor.uuid||target.uuid===actor.uuid||token.hidden&&!sender.isGM)
     throw Error('Escolha outra criatura visível na cena.');
   const p=center(source),q=center(token);
-  if(!p||!q||Math.hypot(p.x-q.x,p.y-q.y)*scene.grid.distance/scene.grid.size>2.001)
-    throw Error('O alvo precisa estar ao toque.');
-  if(request.confirm!==true)throw Error('Confirme que o evocador presenciou o acontecimento nesta rodada.');
+  if(!p||!q)throw Error('Confira as posições na cena.');
+  const range=settings?settings.range:2;
+  const meters=range===1||range===1.5?edgeDistance(scene,source,token):Math.hypot(p.x-q.x,p.y-q.y)*scene.grid.distance/scene.grid.size;
+  if(range!=null&&meters>range+0.001)throw Error('Deixe o alvo a até '+range+' m.');
+  if(!settings&&request.confirm!==true)throw Error('Confirme que o evocador presenciou o acontecimento nesta rodada.');
   const text=String(request.subject??'').trim().slice(0,650);
   const [mode,...words]=text.split(/\s+/u),subject=words.join(' ');
+  const category=({energia:'energy',efeito:'effect',narrativo:'story'})[normalize(mode)];
+  if(category&&settings?.[category]===false)throw Error('Modalidade desativada para este efeito.');
   if(normalize(mode)==='energia'){
-    const rows=oldEvents(target).filter(row=>sameRound(row,scene));
+    const rows=oldEvents(target).filter(row=>!current||sameRound(row,scene));
     const row=subject?rows.find(row=>row.id===subject):rows.at(-1);
-    if(!row)throw Error('Não há alteração elegível nesta rodada. Informe o código ou use o último acontecimento.');
+    if(!row)throw Error('Não há alteração elegível. Informe o código ou use o último acontecimento registrado.');
     await moveEnergy(actor,target,row);
   }else if(normalize(mode)==='efeito'){
     if(!subject)throw Error('Informe o nome do efeito recente.');
-    await moveCondition(actor,ordinaryEffect(target,subject,scene));
+    await moveCondition(actor,ordinaryEffect(target,subject,scene,current));
   }else if(normalize(mode)==='narrativo'){
     if(!sender.isGM||!subject)throw Error('Somente a mestragem pode registrar a transposição narrativa.');
   }else throw Error('Escreva Energia, Efeito seguido de um nome, ou Narrativo seguido da descrição.');
-  await ready.delete();
+  const remaining=(state.remaining??1)-1;
+  if(!remaining)await ready.delete();
+  else await ready.update({[path+'spellTimer.'+key+'.remaining']:remaining,[path+'spellTimer.note']:'Usos restantes: '+remaining+'. '+(state.guidance??'')});
   const history=actor.getFlag(MODULE_ID,key+'.history')??[];
   await actor.setFlag(MODULE_ID,key+'.history',[...history,{time:stamp(),from:target.uuid,event:text}].slice(-40));
   await message.update({[status]:'done',content:'<p>'+label+' · '+esc(text)+' removido de '+esc(target.name)+
-    ' e incorporado à história de '+esc(actor.name)+'.</p>'});
+    ' e incorporado à história de '+esc(actor.name)+'. Usos restantes: '+remaining+'.</p>'});
 }
 
 export function registerTransposition(){
@@ -146,15 +156,37 @@ export function registerTransposition(){
     button.addEventListener('click',async()=>{
       const item=await fromUuid(message.getFlag(MODULE_ID,'castRequest')?.itemUuid);
       const selected=Array.from(game.user.targets);
-      if(!item?.isOwner||selected.length!==1){ui.notifications.warn('Marque uma criatura ao toque.');return;}
-      const subject=await foundry.applications.api.DialogV2.prompt({window:{title:label},
-        content:'<label>Acontecimento <input name="event" placeholder="Energia, Efeito Nome, ou Narrativo descrição"></label>'+
-          '<label><input type="checkbox" name="confirm"> Presenciei o acontecimento nesta rodada.</label>',
-        ok:{label:'Transpor',callback:(_event,action)=>({subject:action.form.elements.event.value,confirm:action.form.elements.confirm.checked})},
+      if(!item?.isOwner||selected.length!==1){ui.notifications.warn('Marque uma criatura.');return;}
+      const ready=item.actor?.effects.find(e=>live(e)&&timer(e)[key].id===message.id);
+      if(!ready){ui.notifications.warn('Esta transposição já terminou.');return}
+      const state=timer(ready)[key],s=state.settings;
+      const modes=s?[s.energy&&['Energia','Alteração de EF ou EH'],s.effect&&['Efeito','Efeito na ficha'],
+        s.story&&game.user.isGM&&['Narrativo','Acontecimento narrativo']].filter(Boolean):null;
+      if(s&&!modes.length){ui.notifications.warn('O mestre registra este acontecimento.');return}
+      const content=s?'<p>Usos restantes: '+state.remaining+'. '+(s.sameRound?'Acontecimentos desta rodada.':'')+'</p>'+
+        '<label>Acontecimento<select name="eventKind">'+modes.map(([id,text])=>'<option value="'+id+'">'+text+'</option>').join('')+'</select></label>'+
+        '<label><span data-event-help></span><input name="event" maxlength="600"></label>':
+        '<label>Acontecimento <input name="event" required placeholder="Energia, Efeito Nome, ou Narrativo descrição"></label>'+
+        '<label><input type="checkbox" name="confirm"> Presenciei o acontecimento nesta rodada.</label>';
+      const subject=await foundry.applications.api.DialogV2.prompt({window:{title:label},content,
+        render:(_,dialog)=>{
+          if(!s)return;
+          const kind=dialog.element.querySelector('[name=eventKind]'),field=dialog.element.querySelector('[name=event]');
+          const update=()=>{
+            field.value='';field.required=kind.value!=='Energia';
+            dialog.element.querySelector('[data-event-help]').textContent=({Energia:'Código opcional. Deixe vazio para usar a alteração mais recente.',
+              Efeito:'Nome do efeito na ficha',Narrativo:'Descreva o acontecimento'})[kind.value];
+          };
+          kind.addEventListener('change',update);update();
+        },
+        ok:{label:'Transpor',callback:(_event,action)=>{
+          const inputs=action.form.elements;
+          return {subject:((s?inputs.eventKind.value+' ':'')+inputs.event.value).trim(),confirm:inputs.confirm?.checked};
+        }},
         rejectClose:false});
       if(!subject)return;
       await ChatMessage.create({content:'<p>Aguardando aplicação da transposição.</p>',whisper:message.whisper,
-        flags:{[MODULE_ID]:{castRequest:{kind:'witnessed-transposition',status:'pending',itemUuid:item.uuid,original:message.id,target:selected[0].document.uuid,...subject}}}});
+        flags:{[MODULE_ID]:{castRequest:{kind:'witnessed-transposition',status:'pending',itemUuid:item.uuid,original:message.id,sceneId:selected[0].document.parent.id,target:selected[0].document.uuid,...subject}}}});
     });
   });
 }

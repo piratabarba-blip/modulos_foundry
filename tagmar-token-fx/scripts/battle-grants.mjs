@@ -6,7 +6,13 @@ const state=effect=>timer(effect)?.battleGrant;
 export const battleInScene=scene=>game.combats.find(combat=>combat.scene?.id===scene.id&&combat.started);
 
 export function challengeBonus(actor,opponent){
-  return Array.from(actor?.effects??[]).reduce((highest,effect)=>{
+  const torment=Array.from(opponent?.effects??[]).reduce((highest,effect)=>{
+    const t=timer(effect),rule=t?.opposedSkill;
+    if(!rule?.attack||rule.sourceActor!==actor?.uuid||!active(effect)||t.endedByRM)return highest;
+    const now=t.clock==='world'?game.time.worldTime:game.modules.get('tagmar-calendario')?.api?.getAbsoluteSeconds?.();
+    return Number.isFinite(t.endsAt)&&Number.isFinite(now)&&now>=t.endsAt?highest:Math.max(highest,rule.attack);
+  },0);
+  return torment+Array.from(actor?.effects??[]).reduce((highest,effect)=>{
     const grant=state(effect);
     return active(effect)&&grant?.opponent===opponent?.uuid?Math.max(highest,grant.column??0):highest;
   },0);
@@ -40,7 +46,8 @@ export function registerBattleGrants(enqueue,isGM){
     if(foundry.utils.flattenObject(changes)[path]!==0||!actor.effects.some(effect=>active(effect)&&state(effect)?.refill))return;
     enqueue(async()=>{
       if(actor.system[key].value!==0||actor.system[ef].value<=0||!actor.effects.some(effect=>active(effect)&&state(effect)?.refill))return;
-      await actor.update({[path]:20});
+      const amount=Math.max(...actor.effects.filter(e=>active(e)&&state(e)?.refill).map(e=>state(e).recovery??20));
+      await actor.update({[path]:amount});
     });
   });
 }

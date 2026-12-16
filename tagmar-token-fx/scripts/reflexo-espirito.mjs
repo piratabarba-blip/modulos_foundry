@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {spellResistance} from './spell-resistance.mjs';
 import {spectralSensoryImmunity} from './aura-espectral.mjs';
 import {MODULE_ID} from './core.mjs';
@@ -15,8 +16,10 @@ const normalize=text=>String(text??'').normalize('NFD').replace(/\p{M}/gu,'').to
 const escape=text=>foundry.utils.escapeHTML(String(text));
 const labels=['Total Pacifismo','Muito Pacifismo','Pacifismo','Neutro','Indisposto','Agressivo','Extremamente Agressivo'];
 
+const auraConfig=item=>fxEnabled()?item.getFlag(MODULE_ID,'dimensionSettings')?.[1]:null;
 export function deflectiveAura(actor){
-  return actor?.type==='NPC'&&actor.items.find(item=>item.type==='Magia'&&normalize(item.name)==='aura deflectiva'&&
+  return actor?.items?.find(item=>item.type==='Magia'&&normalize(item.name)==='aura deflectiva'&&
+    (actor.type==='NPC'||auraConfig(item)?.mirrorMood===true)&&auraConfig(item)?.mirrorMood!==false&&
     spellFingerprint(item.system.efeito?.trim()||item.system.descricao)==='516:b304aa5dc892dbcc');
 }
 export function isInsanityAttack(item){
@@ -56,14 +59,14 @@ function moodFor(token){
     state(effect).spiritMood.tokenUuid===token.uuid).sort((a,b)=>(state(b).castWorldTime??0)-(state(a).castWorldTime??0))[0];
   return {...initial,state:state(previous)?.spiritMood.mood??initial.state};
 }
-async function addMood(token,item,level,steps,message,applyMarker){
+async function addMood(token,item,level,steps,message,applyMarker,config={}){
   const before=moodFor(token);
   const mood=Math.max(before.min,Math.min(before.max,before.state+steps));
   if(mood===before.state)return labels[mood];
-  const profile={mood,calming:steps<0,source:item.actor.uuid,tokenUuid:token.uuid};
+  const profile={mood,calming:steps<0&&config.spiritRules?.breakOnAttack!==false,source:item.actor.uuid,tokenUuid:token.uuid};
   const whisper=token.hidden?game.users.filter(user=>user.isGM).map(user=>user.id):message.whisper;
   await applyMarker(token.actor,item,{
-    effectName:(item.name==='Aura Deflectiva'?'Insanidade':item.name)+' · '+labels[mood],duration:1,unit:'hours',
+    effectName:(item.name==='Aura Deflectiva'?'Insanidade':item.name)+' · '+labels[mood],duration:config.duration??1,unit:config.unit??'hours',
     reviewedLevel:level,spiritMood:profile,markerKey:'espírito:'+token.uuid,
     effectNote:labels[before.state]+' → '+labels[mood]+(before.estimated?'. Estado inicial neutro quando a ficha não informa a índole.':'.')
   },token.object??{document:token},message.id,whisper);
@@ -75,12 +78,13 @@ export async function insanityHit({weapon,token,beforeEF,beforeEH,percent,messag
   if(!aura||spectralSensoryImmunity(actor,{name:'Insanidade'},{} )||actor.statuses.has(CONFIG.specialStatusEffects?.DEFEATED??'dead'))return;
   const suffix=actor.type==='NPC'?'_npc':'';
   const ef=actor.system['ef'+suffix]?.value,eh=actor.system['eh'+suffix]?.value;
-  if(!(ef<beforeEF||percent>=100&&eh<beforeEH))return;
+  const fx=auraConfig(aura);
+  if(!(fx?.mirrorEF!==false&&ef<beforeEF||fx?.mirrorEH!==false&&percent>=(fx?.mirrorPercent??100)&&eh<beforeEH))return;
   const whisper=token.document.hidden?game.users.filter(user=>user.isGM).map(user=>user.id):message.whisper;
-  const force=9+(Number(weapon.actor.system.atributos?.AUR)||0);
-  const answer=await spellResistance(actor,force,'Magía',{whisper});
+  const power=fx?.mirrorPower??9,force=fx?.mirrorForce||power+(Number(weapon.actor.system.atributos?.AUR)||0);
+  const answer=fx?.mirrorRM===false?{success:false}:await spellResistance(actor,force,'Magía',{whisper});
   if(typeof answer?.success!=='boolean')throw Error('Confira a RM contra Insanidade.');
-  if(!answer.success)await addMood(token.document,aura,9,4,message,applyMarker);
+  if(!answer.success)await addMood(token.document,aura,power,fx?.mirrorSteps??4,message,applyMarker,{duration:fx?.mirrorSpan,unit:fx?.mirrorUnit});
 }
 
 export async function resolveSpirit({item,c,source,scene,message,karma,pay,applyMarker}){
@@ -88,9 +92,10 @@ export async function resolveSpirit({item,c,source,scene,message,karma,pay,apply
   const start=center(source),scale=scene.grid.size/scene.grid.distance;
   if(!start||!(scale>0))throw Error('Confira a escala da cena.');
   const targets=new Map();
+  const edited=c.spiritRules?.edited, radius=edited?c.distance:10;
   for(const token of scene.tokens){
     const point=center(token);
-    if(!point||!token.actor||token.actor.uuid===item.actor.uuid||Math.hypot(point.x-start.x,point.y-start.y)>10*scale+0.001)continue;
+    if(!point||!token.actor||(!(edited&&c.includeCaster)&&token.actor.uuid===item.actor.uuid)||Math.hypot(point.x-start.x,point.y-start.y)>radius*scale+0.001)continue;
     if(!targets.has(token.actor.uuid))targets.set(token.actor.uuid,token);
   }
   const status='flags.'+MODULE_ID+'.castRequest.status';
@@ -103,9 +108,9 @@ export async function resolveSpirit({item,c,source,scene,message,karma,pay,apply
       let result=labels[moodFor(target).state];
       if(c.spiritShift&&spectralSensoryImmunity(target.actor,item,c))result='Imunidade';
       else if(c.spiritShift){
-        const save=await spellResistance(target.actor,karma.force,'Magía',{whisper,token:target});
+        const save=edited&&c.resolution==='none'?{success:false}:await spellResistance(target.actor,karma.force,edited&&c.resolution==='rf'?'Física':'Magía',{whisper,token:target,card:message});
         if(typeof save?.success!=='boolean')throw Error('Confira a RM de '+target.name+'.');
-        result=save.success?'Passou na RM':await addMood(target,item,c.reviewedLevel,c.spiritShift,message,applyMarker);
+        result=save.success?'Resistiu':await addMood(target,item,c.reviewedLevel,c.spiritShift,message,applyMarker,edited?c:undefined);
       }
       (target.hidden?secret:rows).push(escape(target.name)+' · '+escape(result));
     }

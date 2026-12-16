@@ -24,7 +24,7 @@ const ownBond=(actor,owner)=>actor.effects.find(effect=>{
 const esc=value=>foundry.utils.escapeHTML(String(value));
 
 export function preventGriefBond(actor,c){
-  if(c.animalGroup?.bond?.startsWith('elo-')&&actor.effects.some(effect=>timer(effect)?.griefMourning&&active(effect)))
+  if(c.animalGroup?.bond?.startsWith('elo-')&&actor.effects.some(effect=>timer(effect)?.griefMourning&&!timer(effect).griefMourning.advisory&&active(effect)))
     throw Error('O rastreador está de luto e ainda não pode formar novos Elos.');
 }
 
@@ -34,30 +34,47 @@ export function griefAttack(item,opponent){
   for(const effect of rows(item.actor)){
     const {griefBattle:state}=timer(effect);
     const combat=game.combats.get(state.combatId);
-    if(opponent.uuid===state.enemy&&combat?.started&&has(combat,item.actor)&&has(combat,opponent)&&active(effect))
+    if(opponent.uuid===state.enemy&&(!state.combatId||combat?.started&&has(combat,item.actor)&&has(combat,opponent))&&active(effect))
       bonus=Math.max(bonus,state.bonus);
   }
   return bonus;
 }
 
-async function applyToCombat({owner,enemy,item,combat,state,applyMarker}){
-  const targets=combat.combatants.filter(entry=>entry.actor?.uuid===owner.uuid||
-    entry.actor&&ownBond(entry.actor,owner)&&active(ownBond(entry.actor,owner)));
+async function applyToCombat({owner,enemy,item,combat,state,applyMarker,source}){
+  const targets=combat?combat.combatants.filter(entry=>entry.actor?.uuid===owner.uuid||
+    state.others!==false&&entry.actor&&entry.actor.uuid!==enemy.uuid&&ownBond(entry.actor,owner)&&active(ownBond(entry.actor,owner))):[{actor:owner,token:source}];
   const distinct=new Map(targets.map(entry=>[entry.actor.uuid,entry]));
   for(const {actor,token} of distinct.values()){
     if(dead(actor))continue;
     const key='lagrimas-'+state.id;
     await applyMarker(actor,item,{effectName:'Lágrimas de Nil '+state.level,reviewedLevel:state.level,
-      duration:10,unit:'rounds',combatLimitRounds:10,useKey:key,resourceMode:'bonuses',
-      temporaryEH:state.eh,bonuses:[{attribute:'EH',value:state.eh}],
-      griefBattle:{...state,owner:owner.uuid,enemy:enemy.uuid,combatId:combat.id},
+      duration:state.rounds??10,unit:'rounds',combatLimitRounds:combat?(state.rounds??10):undefined,useKey:key,resourceMode:'bonuses',
+      strictTemporaryEH:!!state.fx,temporaryEH:state.eh,bonuses:[{attribute:'EH',value:state.eh}],
+      griefBattle:{...state,owner:owner.uuid,enemy:enemy.uuid,combatId:combat?.id??null},
       effectNote:'+'+state.bonus+' colunas contra '+enemy.name+' e '+state.eh+' de EH neste combate.'},
-      token?.object,state.id,state.whisper);
+      token?.object,state.fx&&combat?state.id+'-'+combat.id:state.id,state.whisper);
   }
 }
 
 export async function resolveGrief({item,c,source,scene,request,record,message,karma,pay,applyMarker}){
   const owner=item.actor,enemy=scene.tokens.get(request.targetIds?.[0])?.actor;
+  if(c.grief.fx){
+    if(!enemy||enemy.uuid===owner.uuid)throw Error('Marque o adversário do evocador.');
+    const combat=game.combats.find(f=>f.started&&f.scene?.id===scene.id&&has(f,owner)&&has(f,enemy));
+    const g=c.grief,animal=record?.subject?.trim()||'';
+    const state={id:message.id,level:c.reviewedLevel,bonus:g.bonus,eh:g.eh,rounds:g.rounds,others:g.others,fx:true,
+      owner:owner.uuid,enemy:enemy.uuid,animal,spell:item.uuid,whisper:message.whisper,lastCombat:combat?.id??null};
+    await message.update({[status]:'running'});
+    await pay(owner,karma);
+    if(g.mourning)await applyMarker(owner,item,{effectName:'Luto · Lágrimas de Nil',reviewedLevel:state.level,
+      duration:g.mourning,unit:'seconds',markerKey:'luto-'+state.id,griefMourning:{animal,advisory:true},
+      effectNote:[animal,g.note].filter(Boolean).join(' · ')},source.object,state.id,state.whisper);
+    if(g.again)await owner.update({['flags.'+MODULE_ID+'.griefVengeance.'+state.id]:state});
+    await applyToCombat({owner,enemy,item,combat,state,applyMarker,source});
+    await message.update({[status]:'done',content:'<p>Lágrimas de Nil '+state.level+' · '+esc(enemy.name)+
+      ' · +'+g.bonus+' colunas e '+g.eh+' EH por até '+g.rounds+' rodada(s). '+esc(g.note)+'</p>'});
+    return;
+  }
   const uuid=record?.subject?.trim(),deadAnimal=uuid&&await fromUuid(uuid);
   const mark=deadAnimal?.documentName==='Actor'&&ownBond(deadAnimal,owner);
   if(!enemy||dead(enemy)||enemy.uuid===owner.uuid||!deadAnimal||!dead(deadAnimal)||!mark)

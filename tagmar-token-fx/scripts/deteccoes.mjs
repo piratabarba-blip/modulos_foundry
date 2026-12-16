@@ -1,5 +1,5 @@
 import {spellResistance} from './spell-resistance.mjs';
-import {MODULE_ID} from './core.mjs';
+import {MODULE_ID,edgeDistance} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 
 const requestStatus='flags.'+MODULE_ID+'.castRequest.status';
@@ -34,20 +34,23 @@ async function powers(item){
     .sort((a,b)=>(a.level??1001)-(b.level??1001)||a.label.localeCompare(b.label,'pt-BR'));
 }
 
+function withinScope(scene,source,token,range){
+  if(range==='vision')return inVision(source,token);
+  if(range===1)return edgeDistance(scene,source,token)<=1.001;
+  return distance(scene,point(source),point(token))<=range;
+}
 function members(scene,source,sender,request,range){
   const eligible=scene.tokens.filter(token=>token.object&&token.actor&&(sender.isGM||!token.hidden));
-  const origin=point(source);
   const chosen=new Set(request.detectionMarked??[]);
-  return eligible.filter(token=>token.id===source.id||chosen.has(token.id)&&distance(scene,origin,point(token))<=range);
+  return eligible.filter(token=>token.id===source.id||chosen.has(token.id)&&withinScope(scene,source,token,range));
 }
 
 function namedSubject(scene,source,sender,request,query,range,onlyItem=false){
   if(!query)throw Error('Informe o alvo da detecção.');
   const found=[];
   const eligible=members(scene,source,sender,request,range);
-  const origin=point(source);
   if(!onlyItem)for(const token of scene.tokens){
-    if(token.object&&token.actor&&(sender.isGM||!token.hidden)&&distance(scene,origin,point(token))<=range&&
+    if(token.object&&token.actor&&(sender.isGM||!token.hidden)&&withinScope(scene,source,token,range)&&
       (norm(token.name)===norm(query)||token.uuid===query))found.push({token});
   }
   for(const token of eligible)for(const item of token.actor.items){
@@ -101,17 +104,17 @@ function inVision(source,token){
 }
 
 async function detectAuras({item,c,source,scene,sender,request,record,message,karma,pay,applyMarker}){
-  const profile=c.detection,origin=point(source);
+  const profile=c.detection;
   const chosen=record?.subject?namedSubject(scene,source,sender,request,record.subject,profile.scope):null;
   const candidates=chosen?[chosen]:scene.tokens.filter(token=>token.object&&token.actor&&
-    (profile.scope==='vision'?inVision(source,token):distance(scene,origin,point(token))<=profile.scope))
+    withinScope(scene,source,token,profile.scope))
     .map(token=>({token}));
   await message.update({[requestStatus]:'running'});
   await pay(item.actor,karma);
   const found=[];
   for(const {token,item:target} of candidates){
     const available=target?await powers(target):await tokenPowers(token);
-    if(!available.length||!await touchesAura(token,source,karma,message))continue;
+    if(!available.length||profile.checkAura!==false&&!await touchesAura(token,source,karma,message))continue;
     found.push('<p>'+esc(target?.name??(token.hidden?'Aura oculta no mapa':token.name))+' · '+await auraDetail(profile.detail,available)+'</p>');
   }
   await applyMarker(item.actor,item,{...c,effectName:'Detecção de Magia',markerKey:message.id,
@@ -120,12 +123,12 @@ async function detectAuras({item,c,source,scene,sender,request,record,message,ka
 }
 
 async function revealPowers({item,c,source,scene,sender,request,record,message,karma,pay}){
-  const {item:target,token}=namedSubject(scene,source,sender,request,record?.subject,2,true);
+  const {item:target,token}=namedSubject(scene,source,sender,request,record?.subject,c.detection.scope??2,true);
   const {cap,max}=c.detection;
-  const list=(await powers(target)).filter(power=>Number.isInteger(power.level)?power.level<=cap:cap===1000).slice(0,max);
+  const list=(await powers(target)).filter(power=>Number.isInteger(power.level)?power.level<=cap:c.detection.allLevels??(cap===1000)).slice(0,max);
   await message.update({[requestStatus]:'running'});
   await pay(item.actor,karma);
-  if(!await touchesAura(token,source,karma,message))return '<p>A RM do portador impediu a leitura.</p>';
+  if(c.detection.checkAura!==false&&!await touchesAura(token,source,karma,message))return '<p>A RM do portador impediu a leitura.</p>';
   return list.map(power=>'<p><strong>'+esc(power.label)+'</strong>'+(
     Number.isInteger(power.level)?' · nível '+power.level:'')+' · '+esc(power.instructions||'Confira a forma de uso com a mestragem.')+'</p>').join('')||
     '<p>Nenhum poder registrado pode ser revelado neste nível.</p>';
@@ -163,8 +166,10 @@ async function detectWealth({item,c,source,scene,record,message,karma,pay}){
   if(!Object.hasOwn(metals,metal))throw Error('Escolha o metal da moeda que está na mão.');
   await message.update({[requestStatus]:'running'});
   await pay(item.actor,karma);
-  const origin=point(source),fields=wealthFields(scene).filter(({field})=>distance(scene,origin,field)<=200);
+  const range=c.detection.scope??100,origin=point(source);
+  const fields=wealthFields(scene).filter(({field})=>distance(scene,origin,field)<=range+(field.radius??100));
   for(const {effect,field} of fields){
+    if(field.report===false)continue;
     const attempts=[...field.attempts??[],{at:game.time.worldTime}];
     await effect.update({['flags.'+MODULE_ID+'.spellTimer.hiddenWealth.attempts']:attempts});
   }
@@ -172,16 +177,16 @@ async function detectWealth({item,c,source,scene,record,message,karma,pay}){
   for(const token of scene.tokens){
     if(!token.object||!token.actor||seen.has(token.actor.uuid))continue;
     const location=point(token),amount=storedMoney(token.actor,metal);
-    if(distance(scene,origin,location)>100||!amount||
-       fields.some(({field})=>distance(scene,field,location)<=100))continue;
+    if(distance(scene,origin,location)>range||!amount||
+       fields.some(({field})=>distance(scene,field,location)<=(field.radius??100)))continue;
     seen.add(token.actor.uuid);
     const skin=token.getFlag(MODULE_ID,'currencyTouchesSkin')??token.actor.getFlag(MODULE_ID,'currencyTouchesSkin');
-    if(Array.isArray(skin)&&skin.map(norm).includes(metal)&&!await touchesAura(token,source,karma,message))continue;
+    if(c.detection.checkAura!==false&&Array.isArray(skin)&&skin.map(norm).includes(metal)&&!await touchesAura(token,source,karma,message))continue;
     found.push({location,amount});
   }
   const detail=c.detection.detail;
   if(!found.length)return '<p>Presença de '+esc(metal)+' não detectada nos registros ao alcance.</p>';
-  if(detail==='presence')return '<p>Presença de '+esc(metal)+' detectada em até 100 m.</p>';
+  if(detail==='presence')return '<p>Presença de '+esc(metal)+' detectada em até '+range+' m.</p>';
   if(detail==='total')return '<p>Total detectado: '+found.reduce((sum,row)=>sum+row.amount,0)+' moeda(s) de '+esc(metal)+'.</p>';
   return found.map(({location})=>'<p>'+esc(metal)+' · '+(detail==='bearing'?bearing(scene,origin,location):
     'posição no mapa ('+Math.round(location.x)+', '+Math.round(location.y)+')')+'.</p>').join('');
@@ -190,11 +195,12 @@ async function detectWealth({item,c,source,scene,record,message,karma,pay}){
 async function concealWealth({item,c,source,scene,message,karma,pay,applyMarker}){
   await message.update({[requestStatus]:'running'});
   await pay(item.actor,karma);
+  const radius=c.detection.scope??100;
   await applyMarker(item.actor,item,{...c,effectName:'Ocultar Riquezas',markerKey:message.id,
-    hiddenWealth:{sceneId:scene.id,...point(source),attempts:[],speaker:message.speaker},
-    effectNote:'Protege as riquezas em um raio de 100 m. O centro fica no local da evocação.'
+    hiddenWealth:{sceneId:scene.id,...point(source),attempts:[],speaker:message.speaker,radius,report:c.detection.report!==false},
+    effectNote:'Protege as riquezas em um raio de '+radius+' m. O centro fica no local da evocação.'
   },source.object,message.id,message.whisper);
-  return '<p>Riquezas ocultas em um raio de 100 m por '+c.detection.days+' dia(s).</p>';
+  return '<p>Riquezas ocultas em um raio de '+radius+' m. Consulte a duração na ficha.</p>';
 }
 
 export async function resolveDetection(options){
@@ -208,7 +214,7 @@ export async function resolveDetection(options){
 export function registerDetections(enqueue,activeGM){
   Hooks.on('updateActiveEffect',(effect)=>{
     const state=spellTimer(effect),field=state?.hiddenWealth;
-    if(!activeGM()||!state?.expired||!field||field.reported)return;
+    if(!activeGM()||!state?.expired||!field||field.report===false||field.reported)return;
     void enqueue(async()=>{
       if(spellTimer(effect)?.hiddenWealth?.reported)return;
       await effect.update({['flags.'+MODULE_ID+'.spellTimer.hiddenWealth.reported']:true});

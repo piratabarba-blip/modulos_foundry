@@ -1,4 +1,4 @@
-import {MODULE_ID} from './core.mjs';
+import {MODULE_ID,edgeDistance} from './core.mjs';
 import {summonState,dismissSummon} from './summoning.mjs';
 import {center} from './resistance-areas.mjs';
 
@@ -28,11 +28,18 @@ export function deformedBonuses(rule,count){
   return {ef:rule.ef*scale,eh:rule.eh*scale,column:rule.column*scale,damage:rule.damage??0,count};
 }
 
-function validateCorpses(scene,ids,source,owner,sender,previous=[]){
+function tooFar(scene,source,token,{distance=2}={}){
+  if(distance===null)return false;
+  const meters=distance===1||distance===1.5?edgeDistance(scene,source,token,{elevation:true}):range(scene,at(source),at(token));
+  return meters>distance+0.001;
+}
+
+function validateCorpses(scene,ids,source,owner,sender,rule={}){
   const documents=ids.map(id=>scene.tokens.get(id));
-  if(documents.some(token=>!token||!dead(token.actor)||token.hidden&&!sender.isGM||
-    (marked(token)&&!(previous.includes(token.id)&&marked(token).owner===owner.uuid))||range(scene,at(source),at(token))>2.001))
-    throw Error('Escolha cadáveres distintos e disponíveis, dentro do alcance de toque deste ritual.');
+  if(documents.some(token=>!token?.actor||token.actor.uuid===owner.uuid||token.hidden&&!sender.isGM||
+    (!dead(token.actor)&&(rule.checkDeath!==false||!sender.isGM&&!token.actor.testUserPermission(sender,'OWNER')))||
+    marked(token)||tooFar(scene,source,token,rule)))
+    throw Error('Confira os corpos disponíveis, o alcance e a permissão para usar cada ficha.');
   if(new Set(documents.map(token=>token.actor.uuid)).size!==documents.length)
     throw Error('Cada cadáver precisa de uma ficha distinta.');
   return documents;
@@ -51,8 +58,9 @@ export async function prepareDeformedUndead({item,c,scene,source,targetIds,recor
   if(actor.getFlag(MODULE_ID,pending))throw Error('Conclua ou cancele a aglutinação já preparada antes de começar outra.');
   const roots=String(record?.subject??'').split('|').map(value=>value.trim()).filter(Boolean);
   const groups=roots.map(label=>label.split(',').map(name=>name.trim()).filter(Boolean));
+  if(!groups.length&&targetIds.length)groups.push(targetIds);
   if(!groups.length||groups.some(group=>!group.length))throw Error('Organize os nomes dos cadáveres em um grupo por criação.');
-  const options=validateCorpses(scene,targetIds,source,actor,sender),seen=new Set();
+  const options=validateCorpses(scene,targetIds,source,actor,sender,rule),seen=new Set();
   const plans=groups.map(group=>{
     const bonus=deformedBonuses(rule,group.length);
     const corpses=group.map(label=>{
@@ -61,7 +69,7 @@ export async function prepareDeformedUndead({item,c,scene,source,targetIds,recor
       seen.add(tokens[0].id);
       return tokens[0].id;
     });
-    return {...bonus,corpses};
+    return {...bonus,corpses,distance:rule.distance,checkDeath:rule.checkDeath};
   });
   if(seen.size!==options.length)throw Error('Inclua todos os cadáveres marcados nos grupos do ritual.');
   await pay(actor,karma,{[path+pending]:{id:message.id,spell:item.uuid,scene:scene.id,level:c.reviewedLevel,kind:rule.kind,plans}});
@@ -70,14 +78,14 @@ export async function prepareDeformedUndead({item,c,scene,source,targetIds,recor
 
 export function planDeformedCreation(item,c,scene,points,sender,source){
   const actor=item.actor,plan=actor.getFlag(MODULE_ID,pending);
-  if(!plan||!c.lastingCreation||norm(item.name)!=='criacao')return null;
+  if(!plan||!(c.lastingCreation||c.summon)||norm(item.name)!=='criacao')return null;
   if(plan.scene!==scene.id)throw Error('Conclua a aglutinação na cena em que estão os cadáveres.');
   const selected=new Set(),matches=points.map(origin=>{
     const matching=plan.plans.filter(group=>!selected.has(group.corpses[0])&&
       range(scene,{...origin,elevation:source.elevation},at(scene.tokens.get(group.corpses[0])))<=scene.grid.distance/2+0.001);
     if(matching.length!==1)throw Error('Posicione cada criação sobre o primeiro cadáver do seu grupo.');
     const row=matching[0];
-    validateCorpses(scene,row.corpses,source,actor,sender);
+    validateCorpses(scene,row.corpses,source,actor,sender,row);
     selected.add(row.corpses[0]);
     return {...row,kind:plan.kind,level:plan.level,spell:plan.spell};
   });
@@ -104,8 +112,8 @@ function addBonuses(actor,diff){
   });
   return {updates,items};
 }
-async function claimBodies(scene,ids,owner,claim,source,sender){
-  const tokens=validateCorpses(scene,ids,source,owner,sender),done=[];
+async function claimBodies(scene,ids,owner,claim,source,sender,rule){
+  const tokens=validateCorpses(scene,ids,source,owner,sender,rule),done=[];
   try{
     for(const token of tokens){
       await updateToken(token,{hidden:true,[path+used]:{claim,owner:owner.uuid,wasHidden:token.hidden}});
@@ -123,6 +131,12 @@ async function releaseBodies(tokens,claim){
     if(state?.claim===claim)await updateToken(token,{hidden:state.wasHidden,[path+'-='+used]:null});
   }
 }
+export async function releaseDeformedBodies(actor,state){
+  const data=actor.getFlag(MODULE_ID,built);
+  if(!data||data.creation!==state.id||data.scene!==state.sceneId)return;
+  const scene=game.scenes.get(data.scene);
+  if(scene)await releaseBodies(data.corpses.map(id=>scene.tokens.get(id)).filter(Boolean),state.id);
+}
 function summary(data){
   return 'EF +'+data.ef+' · EH +'+data.eh+' · coluna +'+data.column+' · dano +'+data.damage;
 }
@@ -130,7 +144,7 @@ export async function attachDeformedCreation(item,group,result,scene,source,send
   const actor=result.token.actor,original=result.actor,creation=summonState(original);
   const state={...group,owner:item.actor.uuid,creation:creation.id,scene:scene.id,tokenId:result.token.id};
   const stats=addBonuses(actor,group);
-  const bodies=await claimBodies(scene,group.corpses,item.actor,creation.id,source,sender);
+  const bodies=await claimBodies(scene,group.corpses,item.actor,creation.id,source,sender,group);
   try{
     await actor.update({...stats.updates,[path+built]:state});
     if(stats.items.length)await actor.updateEmbeddedDocuments('Item',stats.items);
@@ -144,14 +158,13 @@ export async function attachDeformedCreation(item,group,result,scene,source,send
 async function upgradeDeformed({item,c,scene,source,targetIds,message,karma,pay,sender}){
   const markedCreation=scene.tokens.get(targetIds.find(id=>scene.tokens.get(id)?.actor?.getFlag(MODULE_ID,built)));
   const actor=markedCreation?.actor,old=actor?.getFlag(MODULE_ID,built),level=c.reviewedLevel,rule=c.deformedUndead;
-  if(!old||old.owner!==item.actor.uuid||old.kind!=='per-corpse'||level<=old.level||old.spell!==item.uuid||dead(actor)||
-    range(scene,at(source),at(markedCreation))>2.001)
+  if(!old||old.owner!==item.actor.uuid||level<=old.level||old.spell!==item.uuid||dead(actor)||
+    tooFar(scene,source,markedCreation,rule))
     throw Error('Marque uma criação ativa deste encanto, ao toque, e use um nível maior.');
   const additions=targetIds.filter(id=>id!==markedCreation.id);
-  if(!additions.length)throw Error('Marque ao menos um novo cadáver, além da criatura.');
-  const next={...old,...deformedBonuses(rule,old.corpses.length+additions.length),level,corpses:[...old.corpses,...additions]};
+  const next={...old,kind:rule.kind,...deformedBonuses(rule,old.corpses.length+additions.length),level,corpses:[...old.corpses,...additions]};
   const delta=Object.fromEntries(['ef','eh','column','damage'].map(field=>[field,next[field]-old[field]]));
-  const stats=addBonuses(actor,delta),tokens=await claimBodies(scene,additions,item.actor,old.creation,source,sender);
+  const stats=addBonuses(actor,delta),tokens=await claimBodies(scene,additions,item.actor,old.creation,source,sender,rule);
   try{
     await pay(item.actor,karma);
     await actor.update({...stats.updates,[path+built]:next});

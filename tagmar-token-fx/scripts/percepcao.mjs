@@ -8,6 +8,53 @@ const active=(effect,state)=>state&&!effect.disabled&&!effect.isSuppressed&&!sta
   (!Number.isFinite(state.endsAt)||now(state)<state.endsAt);
 const escape=value=>foundry.utils.escapeHTML(String(value));
 
+export function fogReport(actor,effect){
+  const state=effect&&timer(effect),f=state?.sightFx,p=state?.scenePoint;
+  if(!game.user.isGM||!f?.fogDetect||!p||!active(effect,state)||p.sceneId!==canvas.scene?.id)
+    throw Error('Abra a cena da bruma ativa.');
+  const scene=canvas.scene,source=scene.tokens.get(f.fogToken);
+  if(!f.fogAll&&source?.actor?.uuid!==actor.uuid)throw Error('Confira o token do evocador.');
+  const rows=[];
+  for(const token of scene.tokens){
+    if(!token.actor||token.id===f.fogToken)continue;
+    const pos=center(token);
+    if(!pos)continue;
+    const distance=Math.hypot(pos.x-p.x,pos.y-p.y)*scene.grid.distance/scene.grid.size;
+    if(distance>f.fogRadius+0.001||!f.fogAll&&meters(scene,source,token)>f.fogReach+0.001)continue;
+    rows.push(token.name+' · '+distance.toFixed(1)+' m do centro');
+  }
+  return rows;
+}
+
+export async function finishVigil(effect,early=false){
+  const t=effect&&timer(effect),f=t?.sightFx;
+  if(!game.user.isGM||!f?.vigil||effect.disabled||effect.isSuppressed||t.expired||!Number.isFinite(t.endsAt))return;
+  const time=now(t),span=f.restSeconds;
+  if(!Number.isFinite(time)||!(span>0))return;
+  const full=time>=t.endsAt;
+  if(!full&&(!early||!f.wakeEarly))return;
+  const elapsed=Math.max(0,Math.min(1,1-(t.endsAt-time)/span));
+  const actor=effect.parent,patch={};
+  for(const [key,on] of [['ef',f.restBody],['eh',f.restHero],['karma',full&&f.restKarma>0]]){
+    const r=actor.system[key];
+    if(!on||!Number.isFinite(r?.value)||!Number.isFinite(r?.max)||r.value>=r.max||r.value<0)continue;
+    const gain=Math.floor(r.max*(key==='karma'?f.restKarma/100:elapsed));
+    if(gain>0)patch['system.'+key+'.value']=Math.min(r.max,r.value+gain);
+  }
+  if(full&&f.restHero&&actor.system.eh?.deficitFis>0)patch['system.eh.deficitFis']=0;
+  if(early)await effect.update({disabled:true,['flags.'+MODULE_ID+'.spellTimer.expired']:true});
+  if(Object.keys(patch).length)await actor.update(patch);
+}
+
+export function soundBoost(actor){
+  let bonus=0;
+  for(const effect of actor?.effects??[]){
+    const state=timer(effect);
+    if(state?.amplifier?.automatic&&active(effect,state))bonus=Math.max(bonus,state.amplifier.meters);
+  }
+  return bonus;
+}
+
 function meters(scene,first,second){
   const a=center(first),b=center(second),scale=scene.grid.size/scene.grid.distance;
   return a&&b&&scale>0?Math.hypot(a.x-b.x,a.y-b.y)/scale:Infinity;
@@ -38,24 +85,36 @@ export function inspectPerception(actor,effect,scene){
   if(!rule||!active(effect,state)||!scene||scene.id!==canvas.scene?.id)throw Error('Abra a cena da magia enquanto o efeito estiver ativo.');
   const source=sourceFor(scene,actor,state);
   if(!source)throw Error('Selecione o token do evocador nesta cena.');
-  const entries=inRange(scene,source,rule.range);
+  const entries=inRange(scene,source,rule.range??Infinity);
+  if(rule.kind==='eyes'){
+    const v=state.sightFx;
+    const lines=entries.map(({token,actor:other,distance})=>{
+      const location=token.name+' · '+Number(distance.toFixed(1))+' m';
+      if(!v?.auras||!v.compare)return location;
+      const rm=Number(other.system.rm??other.system.rm_npc);
+      return location+(Number.isFinite(rm)&&Number.isFinite(rule.force)?
+        ' · FA '+rule.force+(rule.force>rm?' supera ':' não supera ')+'RM '+rm:' · conferir RM');
+    });
+    return {kind:'eyes',range:rule.range,lines};
+  }
   if(rule.kind==='sound')return {kind:rule.kind,range:rule.range,entries};
   const level=state.effectLevel,elapsed=Math.floor((now(state)-rule.started)/15);
   const category=(entry,code)=>entry.actor.flags?.tagmarSync?.categoryCode===code;
   const countAura=value=>entries.filter(({actor})=>Number.isFinite(actor.system.atributos?.AUR)&&actor.system.atributos.AUR>=value).length;
   const lines=[];
   for(const [min,code,label] of [[11,'DE','Demônios'],[13,'EL','Elementais'],[17,'MV','Mortos-vivos']]){
-    if(level<min)continue;
+    if(!(rule[{DE:'demons',EL:'elementals',MV:'undead'}[code]]??(level>=min)))continue;
     const qty=entries.filter(entry=>category(entry,code)).length;
-    lines.push(label+': '+(level>=17?qty:qty>0?'presença percebida':'sem presença registrada'));
+    lines.push(label+': '+((rule.countKinds??(level>=17))?qty:qty>0?'presença percebida':'sem presença registrada'));
   }
-  for(const [present,count,value] of [[11,13,9],[14,15,7],[17,18,5],[19,19,3],[20,20,0]]){
-    if(level<present||value===0&&elapsed<2)continue;
+  for(const [i,[present,count,base]] of [[11,13,9],[14,15,7],[17,18,5],[19,19,3],[20,20,0]].entries()){
+    if(level<present&&rule['aura'+i]==null||i===4&&elapsed<(rule.delay??2))continue;
+    const value=rule['aura'+i]??base;
     const qty=countAura(value);
-    lines.push('Criaturas com Aura ≥ '+value+': '+(level>=count?qty:qty?'presença percebida':'sem presença registrada'));
+    lines.push('Criaturas com Aura ≥ '+value+': '+((rule['count'+i]??(level>=count))?qty:qty?'presença percebida':'sem presença registrada'));
   }
-  if(level>=15)lines.push('Para identificar um item, confira duas rodadas de observação a menos de 1 m.');
-  if(level>=18&&elapsed>=1){
+  if(rule.item??(level>=15))lines.push('Para identificar um item, confira '+(rule.observe??2)+' rodada(s) de observação a menos de '+(rule.meters??1)+' m.');
+  if((rule.magic??(level>=18))&&elapsed>=(rule.listen??1)){
     const scopes=new Set([source.actor,...entries.map(entry=>entry.actor)]);
     const found=[...scopes].some(a=>a.effects.some(e=>{
       const f=timer(e);
@@ -63,7 +122,7 @@ export function inspectPerception(actor,effect,scene){
     }));
     lines.push(found?'Há efeito de magia registrado no alcance.':'Sem outro efeito de magia registrado nas fichas.');
   }
-  if(level>=19){
+  if(rule.objects??(level>=19)){
     const actors=[source.actor,...entries.map(entry=>entry.actor)];
     const items=actors.flatMap(actor=>Array.from(actor.items));
     const objects=items.filter(item=>item.type==='Combate'&&Number(item.system.bonus_magico)!==0&&Number.isFinite(item.system.bonus_magico)||
@@ -71,7 +130,7 @@ export function inspectPerception(actor,effect,scene){
     const focus=actors.some(actor=>Number(actor.system.focus?.value)>0)||items.some(item=>Number(item.system.focus?.valor??item.system.focus?.value)>0);
     lines.push('Indícios nas fichas: '+objects.length+' arma(s) com bônus mágico ou conjuradas; '+(focus?'foco registrado.':'sem foco registrado.'));
   }
-  if(level>=20&&elapsed>=2)lines.push('Para uma ilusão no campo de visão, a mesa resolve Percepção (Médio) e os ajustes de nova tentativa.');
+  if((rule.illusions??(level>=20))&&elapsed>=(rule.delay??2))lines.push('Para uma ilusão no campo de visão, a mesa resolve Percepção ('+(rule.difficulty??'Médio')+') e os ajustes de nova tentativa.');
   return {kind:rule.kind,range:rule.range,lines};
 }
 
@@ -80,9 +139,9 @@ const gm=()=>game.users.filter(user=>user.isGM).map(user=>user.id);
 export async function postPerception(actor,effect){
   const report=inspectPerception(actor,effect,canvas.scene);
   const lines=report.kind==='sound'?report.entries.map(({token,distance})=>token.name+' · '+Number(distance.toFixed(1))+' m'):report.lines;
-  const content='<h3>'+escape(effect.name)+' · '+report.range+' m</h3>'+
+  const content='<h3>'+escape(effect.name)+(report.range==null?'':' · '+report.range+' m')+'</h3>'+
     (lines.length?'<ul>'+lines.map(line=>'<li>'+escape(line)+'</li>').join('')+'</ul>':'<p>Sem tokens elegíveis no raio.</p>')+
-    '<p>'+escape(report.kind==='sound'?'Verifique quais conversas estão acontecendo e se há isolamento acústico ou magia interferindo.':'Confira a classificação, objetos e magias que ainda não estejam registrados na cena antes de narrar a percepção.')+'</p>';
+    '<p>'+escape(report.kind==='eyes'?'O mestre decide o que pode ser visto e quais indícios revelar.':report.kind==='sound'?'Verifique quais conversas estão acontecendo e se há isolamento acústico ou magia interferindo.':'Confira a classificação, objetos e magias que ainda não estejam registrados na cena antes de narrar a percepção.')+'</p>';
   await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),whisper:gm(),content});
 }
 
@@ -95,7 +154,7 @@ export function registerMysticChord(isPrimary){
       if(!actor||actor.uuid===source.actor.uuid||notified.has(actor.uuid))continue;
       const chord=actor.effects.find(effect=>{
         const f=timer(effect);
-        return f?.perception?.kind==='chord'&&f.effectLevel>=14&&active(effect,f)&&
+        return f?.perception?.kind==='chord'&&(f.perception.notice??(f.effectLevel>=14))&&active(effect,f)&&
           f.perception.tokenId===token.id&&meters(scene,token,source)<=f.perception.range+0.001;
       });
       if(!chord)continue;

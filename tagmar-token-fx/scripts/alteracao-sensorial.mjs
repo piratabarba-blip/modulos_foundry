@@ -38,16 +38,17 @@ export function readSensory(row,limit){
 
 export function sensoryMarker(config,choice){
   const {senses:affected,extras:options}=choice;
+  const {distance:penalty=4,hearing=4,pain=25,perception=2}=config.sensory??{};
   const descriptions=[
-    'Sentidos: '+affected.map(id=>senses[id]).join(', ')+'. −2 em testes de percepção que usem um desses sentidos.',
-    affected.includes('hearing')?'−4 para evitar ataques surpresa.':'',
-    options.includes('distance')?'Distâncias alteradas: −4 em testes que dependam da visão. O combate e a Defesa recebem o redutor. Em Luta às Cegas, a mesa ajusta esses valores conforme a técnica.':'',
-    options.includes('pain')?'Dano acima de 100% na EH ou dano na EF aumenta 25%.':'',
+    'Sentidos: '+affected.map(id=>senses[id]).join(', ')+'. −'+perception+' em testes de percepção que usem um desses sentidos.',
+    affected.includes('hearing')?'−'+hearing+' para evitar ataques surpresa.':'',
+    options.includes('distance')?'Distâncias alteradas: −'+penalty+' em testes que dependam da visão. O combate e a Defesa recebem o redutor. Em Luta às Cegas, a mesa ajusta esses valores conforme a técnica.':'',
+    options.includes('pain')?'Dano acima de 100% na EH ou dano na EF aumenta '+pain+'%.':'',
     config.effectNote
   ].filter(Boolean);
   const distance=options.includes('distance');
-  return {...config,effectNote:descriptions.join(' '),sensoryState:{pain:options.includes('pain')},
-    ...(distance?{combatModifier:-4,resourceMode:'bonuses',bonuses:[{attribute:'DEF',value:-4}]}:{})};
+  return {...config,effectNote:descriptions.join(' '),sensoryState:{pain:options.includes('pain'),painPercent:pain},
+    ...(distance?{combatModifier:-penalty,resourceMode:'bonuses',bonuses:[{attribute:'DEF',value:-penalty}]}:{})};
 }
 
 export async function resolveSensoryNausea(actor,item,config,choice,token,message,applyMarker){
@@ -60,8 +61,8 @@ export async function resolveSensoryNausea(actor,item,config,choice,token,messag
   if(typeof result?.success!=='boolean')throw Error('A segunda RM não retornou resultado.');
   if(result.success)return;
   await applyMarker(actor,item,{...config,
-    effectName:item.name+' · náusea',effectNote:'−4 em todas as ações. Encerre se a vítima sair do cheiro ou afastá-lo.',
-    sensoryLink:parent.id,markerKey:'nausea-sensorial',combatModifier:-4,skillModifier:-4
+    effectName:item.name+' · náusea',effectNote:'−'+(config.sensory?.nausea??4)+' em todas as ações. Encerre se a vítima sair do cheiro ou afastá-lo.',
+    sensoryLink:parent.id,markerKey:'nausea-sensorial',combatModifier:-(config.sensory?.nausea??4),skillModifier:-(config.sensory?.nausea??4)
   },token,message.id,message.whisper);
 }
 
@@ -69,7 +70,8 @@ export function sensoryPainDamage(actor,damage,percent,directEF){
   const suffix=actor.type==='NPC'?'_npc':'';
   const eh=actor.system['eh'+suffix]?.value;
   if(wildPainImmune(actor)||!(damage>0)||!(directEF||eh===0||eh>0&&percent>100))return damage;
-  return actor.effects.some(effect=>live(effect)&&timer(effect)?.sensoryState?.pain)?Math.ceil(damage*1.25):damage;
+  const modifiers=actor.effects.filter(effect=>live(effect)&&timer(effect)?.sensoryState?.pain).map(effect=>timer(effect).sensoryState.painPercent??25);
+  return modifiers.length?Math.ceil(damage*(100+Math.max(...modifiers))/100):damage;
 }
 
 export function registerSensoryEffects(enqueue,primary){

@@ -22,6 +22,9 @@ export function validateAnimalGroup(source,targets,c) {
   if(group.count&&targets.length!==group.count)throw Error('Marque '+group.count+' fichas distintas.');
   const limit=group.doubleStage?2*Number(source.system.estagio):group.stageMax;
   for(const {actor} of targets){
+    if(!actor)throw Error('Marque um alvo com ficha.');
+    if(group.chosenByTable)continue;
+    if(!group.kind && ['elo-animal','elo-sombrio','convocacao-animal'].includes(group.bond))continue;
     const stage=Number(actor.system.estagio),category=actor.flags?.tagmarSync?.categoryCode;
     if(actor.type!=='NPC'||!Number.isInteger(stage)||stage<(group.stageMin??0)||stage>limit||group.exactStage!==undefined&&stage!==group.exactStage)
       throw Error('Estágio incompatível para '+actor.name+'.');
@@ -88,7 +91,7 @@ export function animalTrainingBonus(item){
 export function animalBondState(c,actor,source,whisper) {
   const group=c.animalGroup;
   if(!group?.bond)return null;
-  return {family:group.bond,owner:source.uuid,permanent:!!group.permanent,wounds:group.wounds,
+  return {family:group.bond,owner:source.uuid,permanent:!!group.permanent,wounds:group.wounds,threshold:group.threshold??50,
     startedAt:calendarNow(game)??game.time.worldTime,eff:energy(actor)?.value,fa:c.fa,whisper};
 }
 
@@ -102,7 +105,8 @@ async function onWound(actor) {
       await effect.update({disabled:true,[flag+'.expired']:true});
     }else if(bond.wounds==='half'&&value!==bond.eff){
       await effect.update({[flag+'.animalBond.eff']:value});
-      if(value<=max/2&&bond.eff>max/2){
+      const threshold=max*(bond.threshold??50)/100;
+      if(value<=threshold&&bond.eff>threshold){
         const outcome=await spellResistance(actor,bond.fa,'Magía',{whisper:bond.whisper});
         if(outcome?.success===true)await effect.update({disabled:true,[flag+'.expired']:true});
       }

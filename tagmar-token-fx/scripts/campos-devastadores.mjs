@@ -49,7 +49,7 @@ export function verminPenalty(item,target,scene){
 
 export function destructiveFieldNote(field){
   if(field.kind==='starfall')return '<button type=button data-destructive-action="attack">Lançar feixes nos alvos marcados</button>'+
-    '<label>Novo raio em metros <input type=number min=25 max="'+field.maxRadius+'" value="'+field.radius+'" data-destructive-radius></label>'+
+    '<label>Novo raio em metros <input type=number min="'+(field.minRadius??25)+'" max="'+field.maxRadius+'" value="'+field.radius+'" data-destructive-radius></label>'+
     '<button type=button data-destructive-action="resize">Alterar raio nesta rodada</button>';
   if(field.kind==='vermin')return '<button type=button data-destructive-action="attack">Concentrar e atacar os alvos marcados</button>';
   if(field.kind==='weeds')return '<button type=button data-destructive-action="burn">Atear fogo</button>'+
@@ -110,7 +110,7 @@ async function attackField(scene,field,item,sender,request,applyMarker){
     const actor=token.actor,whisper=token.hidden?gmWhisper():field.whisper;
     if(field.kind==='vermin'&&field.fleeing?.[token.id])continue;
     const size=Math.max(token.width,token.height)*scene.grid.distance;
-    const rays=field.kind==='starfall'?Math.max(1,Math.min(30,Math.floor(size/4))):1;
+    const rays=field.kind==='starfall'?Math.max(1,Math.min(30,Math.floor(size/(field.raySize??4)))):1;
     for(let i=0;i<rays;i++){
       const roll=await new Roll('1d20').evaluate();
       const result=attackResult(game.tagmar.tabela_resol,field.force,roll.total,field.damage);
@@ -152,7 +152,7 @@ export async function destructiveFieldAction({item,sender,request,message,applyM
     await attackField(scene,field,item,sender,request,applyMarker);
   }else if(request.mode==='resize'&&field.kind==='starfall'){
     const radius=request.radius,round=activity(scene,field);
-    if(!Number.isSafeInteger(radius)||radius<25||radius>field.maxRadius||round===field.actionRound)
+    if(!Number.isSafeInteger(radius)||radius<(field.minRadius??25)||radius>field.maxRadius||round===field.actionRound)
       throw Error('Informe um raio permitido. Alterar o raio usa a ação da rodada.');
     const region=scene.regions.get(field.regionId),scale=scene.grid.size/scene.grid.distance;
     if(!region)throw Error('A região de Chuva Estelar foi removida.');
@@ -161,7 +161,7 @@ export async function destructiveFieldAction({item,sender,request,message,applyM
     field.radius=radius;
     await saveField(scene,field);
   }else if(request.mode==='burn'&&field.kind==='weeds'&&sender.isGM&&!field.burnEnds){
-    field.burnEnds=clock(field)+30;
+    field.burnEnds=clock(field)+15*(field.burnTurns??2);
     field.endsAt=field.burnEnds;
     const marker=item.actor.effects.find(effect=>timer(effect)?.weatherOrigin?.id===field.id);
     if(marker)await marker.update({['flags.'+MODULE_ID+'.spellTimer.endsAt']:field.endsAt});
@@ -172,7 +172,7 @@ export async function destructiveFieldAction({item,sender,request,message,applyM
     const actor=scene.tokens.get(request.targets[0])?.actor,entry=actor&&field.clinging?.[keyFor(actor.uuid)];
     if(!entry||entry.removal)throw Error('Marque uma ficha com esporos aderidos, sem remoção em curso.');
     if(!sender.isGM&&!actor.testUserPermission(sender,'OWNER'))throw Error('A remoção exige controle da ficha atingida.');
-    entry.removal=clock(field)+30*entry.rounds;
+    entry.removal=clock(field)+15*(field.removeTurns??2)*entry.rounds;
     await saveField(scene,field);
   }else throw Error('Ação indisponível para este campo.');
   await message.update({[status]:'done',content:'<p>'+esc(field.name)+' · ação resolvida.</p>'});
@@ -208,7 +208,7 @@ async function reconcileWeeds(scene,field,item,applyMarker){
       await applyTargetMarker(token,item,field,'terrain',{
         effectName:'Erva daninha · Terreno difícil',combatModifier:-field.penalty,skillModifier:-field.penalty,
         weedsSense:field.senses??0,
-        effectNote:'Em deslocamento a pé, custo adicional de VB +2. '+(field.senses?'Usar os Sentidos tem −4.':'')
+        effectNote:'Em deslocamento a pé, custo adicional de VB +2. '+(field.senses?'Usar os Sentidos tem −'+field.senses+'.':'')
       },applyMarker,field.originalEnds);
       if(field.disease&&!Object.hasOwn(field.resistance,id)){
         const rf=await actor._rollResistencia(field.force,'Física',{whisper:token.hidden?gmWhisper():field.whisper});
@@ -235,13 +235,13 @@ async function reconcileWeeds(scene,field,item,applyMarker){
     if(!actor.effects.some(effect=>active(effect)&&timer(effect)?.useKey===effectKey(field,'spores'))){
       const token=scene.tokens.find(entry=>entry.actor?.uuid===uuid);
       if(token)await applyTargetMarker(token,item,field,'spores',{effectName:'Erva daninha · Esporos sanguessuga',
-        effectNote:'2 de dano por rodada até o fim da magia ou da retirada. Para retirar, gaste duas rodadas por rodada de exposição.'},
+        effectNote:(field.damage??2)+' de dano por rodada até o fim da magia ou da retirada. Para retirar, gaste '+(field.removeTurns??2)+' rodada(s) por rodada de exposição.'},
         applyMarker,field.originalEnds);
     }
     const token=scene.tokens.find(entry=>entry.actor?.uuid===uuid);
     if(token&&data.hit!==round){
       data.hit=round;
-      await actor._aplicarDano({valor:2,isCura:false,curaTipo:null,isCritico:false},token.object??token);
+      await actor._aplicarDano({valor:field.damage??2,isCura:false,curaTipo:null,isCritico:false},token.object??token);
     }
   }
   if(burning)for(const token of targets.values()){

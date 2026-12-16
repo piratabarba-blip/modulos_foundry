@@ -109,7 +109,7 @@ async function eligible(actor,c,uuid,user){
   return {formUuid:uuid,formName:form.name,stage:form.system.estagio,quantity:1,blueprint};
 }
 function validateForm(actor,c,form){
-  if(c.ganisAid && form.flags?.tagmarSync?.categoryCode==='DE')throw Error('Demônios não podem ser escolhidos para Ajuda de Ganis.');
+  if(c.ganisAid && !c.animalGroup?.chosenByTable && form.flags?.tagmarSync?.categoryCode==='DE')throw Error('Demônios não podem ser escolhidos para Ajuda de Ganis.');
   if(c.animalGroup)validateAnimalGroup(actor,[{actor:form}],{...c,animalGroup:{...c.animalGroup,count:1}});
 }
 async function ganisCandidates(actor,preferred){
@@ -138,6 +138,7 @@ export async function ganisModes(item,levels,preferred){
   for(const level of levels){
     const keys=Object.keys(reviewedRule(item,level).variants).filter(key=>{
       const rule=reviewedRule(item,level,key);
+      if(rule.ganisFixed!=null)return true;
       return forms.some(({form})=>{
         try{validateForm(item.actor,rule,form);return true;}catch{return false;}
       });

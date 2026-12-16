@@ -64,13 +64,13 @@ export async function applyPotionCondition({effect,target,source,level,request,m
   const time=type();
   if(effect.kind==='skin'){
     if(!['NPC','Personagem'].includes(target.actor.type))throw Error('Esta poção precisa de um usuário com EF.');
-    if(await resisted(target.actor,fa,message.whisper))return target.actor.name+' passou na RM.';
-    const bonuses=[{attribute:'EF',value:effect.ef}];
+    if(effect.rollRM!==false&&await resisted(target.actor,fa,message.whisper))return target.actor.name+' passou na RM.';
+    const bonuses=effect.ef?[{attribute:'EF',value:effect.ef}]:[];
     if(effect.defense)bonuses.push({attribute:'DEF',value:effect.defense});
     await applyMarker(target.actor,source,{
-      effectName:'PeIe Cascarocha'.replace('I','l'),reviewedLevel:level,useKey:'pele-cascarocha',
+      effectName:'Pele Cascarocha',reviewedLevel:level,useKey:'pele-cascarocha',
       duration:effect.seconds,unit:'seconds',effectNote:effect.note,temporaryEF:effect.ef,
-      recoverableEF:true,defenseCategory:effect.category,resourceMode:'bonuses',bonuses
+      recoverableEF:effect.recover!==false,strictTemporaryEF:effect.recover===false,defenseCategory:effect.category,resourceMode:'bonuses',bonuses
     },target.token,message.id,message.whisper,{clock:time,castKarma});
     return target.actor.name+' · '+effect.note;
   }

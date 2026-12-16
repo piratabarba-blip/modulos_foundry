@@ -13,13 +13,17 @@ export function darkMagicEffect(actor){
   });
 }
 
+const attack=(item,rule)=>item.type==='Magia'&&!rule?.healing&&(rule?.resolution==='attack'||rule?.damage>0);
+const mantle=item=>darkMagicEffect(item.actor)?.getFlag(MODULE_ID,'spellTimer').darkMagicAttack;
+
 export function canDeclareDarkMagic(item,rule){
-  return item.type==='Magia'&&!darkName(item)&&Boolean(darkMagicEffect(item.actor)&&
-    !rule?.healing&&(rule?.resolution==='attack'||rule?.damage>0));
+  if(!attack(item,rule))return false;
+  const fx=mantle(item);
+  return !!fx&&fx.mode!=='all'&&(fx.mode==='declare'||!darkName(item));
 }
 
 export function darkMagicAugment(item,rule,declared){
-  if(item.type!=='Magia'||rule.healing||
-    !(darkName(item)||declared===true&&canDeclareDarkMagic(item,rule)))return null;
-  return darkMagicEffect(item.actor)?.getFlag(MODULE_ID,'spellTimer').darkMagicAttack??null;
+  if(!attack(item,rule))return null;
+  const fx=mantle(item);
+  return fx&&(fx.mode==='all'||declared===true||fx.mode!=='declare'&&darkName(item))?fx:null;
 }

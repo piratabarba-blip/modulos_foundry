@@ -13,6 +13,7 @@ function waterState(effect){
   const timer=effect.getFlag(MODULE_ID,'spellTimer');
   if(!timer?.hydrotolerance||timer.expired)return null;
   const now=timer.clock==='world'?game.time.worldTime:calendarNow(game);
+  if(timer.hydrotolerance.edited&&timer.condition&&timer.endsAt==null)return timer.hydrotolerance;
   return Number.isFinite(now)&&now<timer.endsAt?timer.hydrotolerance:null;
 }
 
@@ -23,10 +24,10 @@ export async function toggleSubmersion(effect){
   try{
     const next={...old,submerged:!old.submerged};
     const changes=effect.changes.filter(change=>!ownedChanges.has(change.key));
-    if(next.submerged&&next.penalty){
+    if(next.submerged&&(next.penalty||next.noAgility)){
       const agility=Number(effect.parent.system.atributos?.AGI)||0;
-      changes.push({key:'system.tagmarFxCombatAdjustment',mode:2,value:String(-next.penalty),priority:20});
-      if(agility)changes.push({key:'system.d_ativa.valor',mode:2,value:String(-agility),priority:20});
+      if(next.penalty)changes.push({key:'system.tagmarFxCombatAdjustment',mode:2,value:String(-next.penalty),priority:20});
+      if(agility&&next.noAgility!==false)changes.push({key:'system.d_ativa.valor',mode:2,value:String(-agility),priority:20});
     }
     await effect.update({[prefix+'.hydrotolerance']:next,changes});
   }finally{switching.delete(effect.uuid);}
@@ -46,7 +47,7 @@ function manifestation(item){
 
 export function checkSubmergedUse(item,{declared,authoritative=false}={}){
   const state=submersion(item.actor);
-  if(!state||state.level===10)return false;
+  if(!state||state.edited||state.level===10)return false;
   const group=item.system.tipo??'';
   const magic=item.type==='Magia'||item.type==='Combate'&&['','MAG'].includes(group);
   if(item.type==='Combate'&&rangedGroups.has(group)&&state.level>=6)

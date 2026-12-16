@@ -20,7 +20,7 @@ export function validateArcaneLimit(caster,profile,target){
   const marks=caster.effects.map(activeTimer).map(timer=>timer?.trackMark)
     .filter(mark=>mark?.kind==='arcane'&&tattooPresent(mark));
   if(marks.some(mark=>mark.targetUuid===target.uuid))return;
-  if(marks.length>=profile.limit)throw Error('Este nível permite até '+profile.limit+' elo(s) arcano(s) ativo(s).');
+  if(profile.limit>0&&marks.length>=profile.limit)throw Error('Este nível permite até '+profile.limit+' elo(s) arcano(s) ativo(s).');
 }
 
 export function makeTrackMark(profile,scene,source,target){
@@ -29,7 +29,7 @@ export function makeTrackMark(profile,scene,source,target){
 }
 
 export function arcaneTattooConfig(config,caster){
-  return {reviewedLevel:config.reviewedLevel,duration:config.duration,unit:config.unit,
+  return {reviewedLevel:config.reviewedLevel,longDuration:config.longDuration,duration:config.duration,unit:config.unit,
     effectName:'Marca Arcana · tatuagem',effectNote:'Tatuagem vinculada ao evocador. Pode ser desfeita por Quebra de Encantos.',
     arcaneTattoo:true,useKey:'arcane-tattoo-'+caster.uuid};
 }
@@ -42,7 +42,7 @@ function distanceStatus(mark,distance){
   if(mark.detail==='meters')return Math.round(distance)+' m.';
   if(mark.detail==='fifty')return distance<50?'A menos de 50 m.':'A aproximadamente '+Math.round(distance/50)*50+' m.';
   if(mark.detail==='km')return distance<1000?'A menos de 1 km.':'A aproximadamente '+Math.round(distance/1000)+' km.';
-  if(mark.detail==='arcane')return distance<=50?'Muito próximo.':distance<=100?'Perto.':'Longe.';
+  if(mark.detail==='arcane')return distance<=(mark.close??50)?'Muito próximo.':distance<=(mark.far??100)?'Perto.':'Longe.';
   if(mark.detail==='coarse')return distance<=mark.near/2?'Muito perto.':distance<=mark.near?'Perto.':'Longe.';
   return '';
 }

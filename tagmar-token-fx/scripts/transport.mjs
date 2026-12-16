@@ -31,41 +31,43 @@ export function prepareTransport(scene,source,c,request,sender){
   if(!rule)return null;
   const scale=scaleFor(scene),origin=center(source),dest=request.origin;
   if(!Number.isFinite(scale)||scale<=0||!origin||!rectContains(scene,dest))throw Error('Escolha um destino dentro da cena.');
+  const tooFar=(a,b)=>rule.limitDistance!==false&&distance(a,b)>rule.distance*scale+0.001;
   const ids=Array.isArray(request.targets)?[...new Set(request.targets)]:[];
   if(rule.kind==='portal'){
     const entry=request.transitPoint;
-    if(!rectContains(scene,entry)||distance(entry,dest)>rule.distance*scale+0.001||distance(entry,dest)<0.01)
-      throw Error('Escolha duas entradas distintas, separadas por até '+rule.distance+' m.');
+    if(!rectContains(scene,entry)||distance(entry,dest)<0.01)throw Error('Escolha duas entradas distintas dentro da cena.');
+    if(tooFar(entry,dest))throw Error('Separe as entradas por até '+rule.distance+' m.');
     checkDimensionalWards(scene,origin,{origin:dest,summonPoints:[entry]});
     return {rule,entry,dest,scale};
   }
   const entry=rule.kind==='mist'?request.transitPoint:origin;
-  if(!rectContains(scene,entry)||rule.kind==='mist'&&distance(entry,origin)>30*scale+0.001)
-    throw Error('Posicione as brumas a até 30 m do evocador.');
-  if(distance(entry,dest)>rule.distance*scale+0.001)throw Error('O destino deve estar a até '+rule.distance+' m do ponto de partida.');
+  if(!rectContains(scene,entry))throw Error('Escolha a partida dentro da cena.');
+  if(rule.kind==='mist'&&rule.limitSource!==false&&distance(entry,origin)>(rule.sourceRange??30)*scale+0.001)
+    throw Error('Posicione as brumas a até '+(rule.sourceRange??30)+' m do evocador.');
+  if(tooFar(entry,dest))throw Error('O destino deve estar a até '+rule.distance+' m do ponto de partida.');
   const objects=rule.kind==='object'||rule.objects;
   const tokens=rule.kind==='self'?[source]:ids.map(id=>scene.tokens.get(id));
-  const maximum=rule.maxTargets??(objects&&rule.kind==='mist'?Infinity:1);
+  const maximum=rule.maxTargets??(rule.unlimitedTargets||objects&&rule.kind==='mist'?Infinity:1);
   if(!tokens.length||tokens.length>maximum||tokens.some(token=>!token?.actor||token.hidden&&!sender.isGM))
-    throw Error(Number.isFinite(maximum)?'Marque até '+maximum+' token(s) elegíveis nesta cena.':'Marque os tokens dos objetos nesta cena.');
+    throw Error(Number.isFinite(maximum)?'Marque até '+maximum+' token(s) elegíveis nesta cena.':'Marque os tokens nesta cena.');
   if(new Set(tokens.map(token=>token.actor.uuid)).size!==tokens.length)throw Error('Marque apenas um token por ficha.');
   const eligible=[],rejected=[];
   let totalWeight=0;
   for(const token of tokens){
-    const current=center(token),at=rule.kind==='mist'?20:rule.sourceRange??2;
+    const current=center(token),at=rule.kind==='mist'?rule.radius??20:rule.limitSource===false?Infinity:rule.sourceRange??2;
     if(rule.kind!=='self'&&(!current||distance(current,entry)>at*scale+0.001)){rejected.push(token.name+' fora do alcance');continue;}
     if(rule.maxHeight){
       const size=height(token.actor);
       if(!Number.isFinite(size)||size<=0||size>rule.maxHeight){rejected.push(token.name+' com altura ausente ou acima do limite');continue;}
     }
     if(objects){
-      const mass=weight(token.actor);
-      if(!token.actor.testUserPermission(sender,'OWNER')||!Number.isFinite(mass)||mass<=0||mass>rule.maxWeight){
+      const mass=rule.checkWeight===false?0:weight(token.actor);
+      if(!token.actor.testUserPermission(sender,'OWNER')||rule.checkWeight!==false&&(!Number.isFinite(mass)||mass<=0||mass>rule.maxWeight)){
         rejected.push(token.name+' sem controle ou acima do limite de peso');continue;
       }
       totalWeight+=mass;
     }
-    eligible.push({token,resist:!objects&&rule.kind!=='self'&&token.id!==source.id});
+    eligible.push({token,resist:rule.rm!==false&&!objects&&rule.kind!=='self'&&token.id!==source.id});
   }
   if(!eligible.length)throw Error('Nenhum alvo elegível. '+rejected.join('. '));
   if(totalWeight>rule.maxWeight)throw Error('Os objetos juntos ultrapassam '+rule.maxWeight+' kg.');
@@ -93,16 +95,17 @@ export async function applyTransport(scene,plan,fa,whisper){
   if(rule.kind==='portal'){
     const time=clockType(),current=clock(time);
     const id=foundry.utils.randomID();
+    const diameter=rule.diameter??2,rounds=rule.rounds??2,radius=diameter/2;
     const ends=[plan.entry,dest],portals=scene.getFlag(MODULE_ID,flag)??[];
     const regions=await scene.createEmbeddedDocuments('Region',ends.map(({x,y},index)=>({
       name:'Portal dimensional '+(index+1),color:'#789bdf',
       visibility:CONST.REGION_VISIBILITY.ALWAYS,
-      shapes:[{type:'ellipse',x,y,radiusX:plan.scale,radiusY:plan.scale}],
+      shapes:[{type:'ellipse',x,y,radiusX:plan.scale*radius,radiusY:plan.scale*radius}],
       flags:{[MODULE_ID]:{transportPortal:id}}
     })));
-    try{await scene.setFlag(MODULE_ID,flag,[...portals,{id,time,until:current+30,ends,regionIds:regions.map(region=>region.id)}]);}
+    try{await scene.setFlag(MODULE_ID,flag,[...portals,{id,time,until:current+15*rounds,radius,ends,regionIds:regions.map(region=>region.id)}]);}
     catch(error){await scene.deleteEmbeddedDocuments('Region',regions.map(region=>region.id));throw error;}
-    return 'Portal de 2 m de diâmetro criado por duas rodadas.';
+    return 'Portal de '+diameter+' m de diâmetro criado por '+rounds+' rodada(s).';
   }
   const moved=[];
   for(const {token,resist} of plan.eligible){
@@ -133,8 +136,9 @@ export function registerPortals(enqueue,primaryGM){
       if(!point||!Number.isFinite(scale)||scale<=0)return;
       for(const portal of scene.getFlag(MODULE_ID,flag)??[]){
         if(clock(portal.time)>=portal.until)continue;
-        const index=portal.ends.findIndex(end=>distance(end,point)<=scale+0.001);
-        if(index<0||previous&&distance(portal.ends[index],previous)<=scale+0.001)continue;
+        const radius=(portal.radius??1)*scale;
+        const index=portal.ends.findIndex(end=>distance(end,point)<=radius+0.001);
+        if(index<0||previous&&distance(portal.ends[index],previous)<=radius+0.001)continue;
         const destination=portal.ends[1-index];
         try{checkDimensionalWards(scene,point,{origin:destination});}
         catch(error){ui.notifications.warn(error.message);return;}

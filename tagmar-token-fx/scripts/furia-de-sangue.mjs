@@ -29,18 +29,21 @@ export function bloodFuryEFMinimum(actor){
   return effect?timer(effect).bloodFury.minimumEF:0;
 }
 
-export function bloodFuryAttackBonus(item,target,scene){
-  if(!bloodFuryWeapon(item))return 0;
-  const fury=timer(bloodFuryEffect(item.actor)).bloodFury;
+function multiplierFor(fury,target,scene){
   const combat=scene&&battleInScene(scene);
   const doubled=combat?.id&&combat.id===fury.hitCombat&&fury.wounded.includes(target?.uuid);
-  return fury.bonus*(doubled?2:1);
+  return doubled?(fury.multiplier??2):1;
+}
+export function bloodFuryAttackBonus(item,target,scene,damage=false){
+  if(!bloodFuryWeapon(item))return 0;
+  const fury=timer(bloodFuryEffect(item.actor)).bloodFury;
+  return (damage?fury.damage??fury.bonus:fury.bonus)*multiplierFor(fury,target,scene);
 }
 
 export async function bloodFuryKnockdown(item,target,scene){
   const fury=timer(bloodFuryEffect(item.actor)).bloodFury;
   if(!fury.knockdown)return '';
-  const multiplier=bloodFuryAttackBonus(item,target,scene)/fury.bonus;
+  const multiplier=multiplierFor(fury,target,scene);
   const {other,blunt}=fury.knockdown;
   const weight=Number(target.system.peso);
   if(!Number.isFinite(weight)||weight<=0)
@@ -76,26 +79,42 @@ export async function recordBloodFuryAttack(item,token,scene,result,beforeEF,bef
   if(Object.keys(update).length)await effect.update(update);
 }
 
-export function prepareBloodFury(item,scene){
+export function prepareBloodFury(item,scene,cost=2){
   if(bloodFuryEffect(item.actor))throw Error('O evocador já está sob Fúria de Sangue.');
   const ef=foundry.utils.getProperty(item.actor,energy(item.actor,'ef'));
-  if(!Number.isFinite(ef)||ef<2)throw Error('O sacrifício da Fúria de Sangue exige 2 EF disponíveis.');
+  if(!Number.isSafeInteger(cost)||cost<0||cost&&(!Number.isFinite(ef)||ef<cost))throw Error('O sacrifício da Fúria de Sangue exige '+cost+' EF disponíveis.');
   const combat=battleInScene(scene);
-  return {changes:{[energy(item.actor,'ef')]:ef-2},
+  return {changes:cost?{[energy(item.actor,'ef')]:ef-cost}:{},
     tracking:{hitCombat:combat?.id??null,wounded:[],attackCombat:null,attackRound:null,
       startCombat:combat?.id??null,startRound:combat?.round??null}};
+}
+
+export function bloodFuryDegrees(item){
+  const e=item?.type==='Habilidade'&&bloodFuryEffect(item.actor);
+  const profile=e&&timer(e).bloodFury;
+  if(profile?.strength==null)return {shift:0,scent:0};
+  const attribute=item.system.ajuste?.atributo;
+  return {
+    shift:attribute==='FOR'?-profile.strength:attribute==='CAR'?profile.charisma:0,
+    scent:/^(seguir trilhas|usar (os )?sentidos)$/i.test(item.name)?profile.scent:0
+  };
 }
 
 export function bloodFurySkillNote(item){
   if(item.type!=='Habilidade'||!bloodFuryEffect(item.actor))return '';
   const attribute=item.system.ajuste?.atributo;
-  const note=attribute==='FOR'?'reduza a dificuldade em um nível':
-    attribute==='CAR'?'aumente a dificuldade em um nível; o autocontrole usa dificuldade Média':null;
+  const fury=timer(bloodFuryEffect(item.actor)).bloodFury;
+  if(fury.strength!=null&&item.id)return '';
+  const force=fury.strength??1, charisma=fury.charisma??1;
+  const scent=fury.scent&&/^(seguir trilhas|usar (os )?sentidos)$/i.test(item.name);
+  const note=[attribute==='FOR'&&force?'reduza a dificuldade em '+force+' grau(s)':null,
+    attribute==='CAR'&&charisma?'aumente a dificuldade em '+charisma+' grau(s). O autocontrole usa dificuldade Média':null,
+    scent?'contra quem perdeu EF, reduza a dificuldade em '+fury.scent+' grau(s)':null].filter(Boolean).join('. ');
   return note?'<p><strong>Fúria de Sangue</strong> · '+escape(note)+'.</p>':'';
 }
 
 export function blockIntellect(actor,attribute){
-  if(attribute!=='INT'||!bloodFuryEffect(actor))return false;
+  if(attribute!=='INT'||!bloodFuryEffect(actor)||timer(bloodFuryEffect(actor)).bloodFury.blockInt===false)return false;
   ui.notifications.warn('O teste de Intelecto falha automaticamente durante Fúria de Sangue.');
   return true;
 }
@@ -109,9 +128,8 @@ export function registerBloodFury(enqueue,primary){
   const isGM=()=>primary()?.id===game.user.id;
   function onEnd(effect){
     const actor=effect.parent;
-    if(!isGM()||!timer(effect)?.bloodFury||!actor?.system)return;
+    if(!isGM()||!(timer(effect)?.bloodFury||timer(effect)?.paint?.floor)||!actor?.system)return;
     void enqueue(async()=>{
-      if(bloodFuryEffect(actor))return;
       const status=CONFIG.specialStatusEffects?.DEFEATED??'dead';
       const value=foundry.utils.getProperty(actor,energy(actor,'ef'));
       if(value<(game.modules.get(MODULE_ID)?.api?.bloodFuryEFMinimum?.(actor)??0)&&!actor.statuses.has(status))await actor.toggleStatusEffect(status,{active:true,overlay:false});
@@ -139,6 +157,7 @@ export function registerBloodFury(enqueue,primary){
         const effect=bloodFuryEffect(actor);
         if(!effect)continue;
         const state=timer(effect).bloodFury;
+        if(state.track===false)continue;
         if(state.startCombat!==combat.id){
           await effect.update({[flag+'.bloodFury.startCombat']:combat.id,[flag+'.bloodFury.startRound']:combat.round});
           continue;

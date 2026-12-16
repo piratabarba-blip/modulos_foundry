@@ -18,6 +18,8 @@ export async function fieldDamage(actor,damage,mode) {
   if(!key)return 0;
   const old=Number(actor.system[key]?.value);
   if(!Number.isFinite(old))return 0;
+  const cover=game.modules.get('tagmar-token-fx')?.api?.redirectCoverage;
+  if(cover&&damage>0)damage=await cover(actor,damage);
   const loss=key===eh?Math.min(old,damage):damage;
   if(loss>0){
     const changes={['system.'+key+'.value']:old-loss};
@@ -40,7 +42,7 @@ export async function pulseElementalAura(area,scene,token,sourcePoint,targetPoin
   const aura=area.config.auraElemental;
   if(!aura||!(scale>0)||!sourcePoint||!targetPoint)return {damage:0,absorbed:0};
   const distance=Math.hypot(targetPoint.x-sourcePoint.x,targetPoint.y-sourcePoint.y)/scale;
-  const damage=auraDamageAt(distance,area.config.distance,aura.damage);
+  const damage=auraDamageAt(distance,area.config.distance,aura.damage,aura);
   return auraDamageOn(token.actor,token.object??{document:token,center:targetPoint},aura.element,damage);
 }
 
@@ -53,15 +55,16 @@ function wards(scene) {
   }).map(timer));
 }
 
-export function checkAntimagicSpacing(scene,point) {
+export function checkAntimagicSpacing(scene,point,spacing=20) {
+  if(!spacing)return;
   const scale=scene.grid.size/scene.grid.distance;
-  if(wards(scene).some(ward=>Math.hypot(ward.scenePoint.x-point.x,ward.scenePoint.y-point.y)<=20*scale+0.001))
-    throw Error('O novo campo deve ficar a mais de 20 metros de outro campo de Anulação Mística.');
+  if(wards(scene).some(ward=>Math.hypot(ward.scenePoint.x-point.x,ward.scenePoint.y-point.y)<=spacing*scale+0.001))
+    throw Error('O novo campo deve ficar a mais de '+spacing+' metros de outro campo de Anulação Mística.');
 }
 
 export function antimagicAt(scene,token,actor,name,level) {
   const breaker=name.trim().normalize('NFC').toLocaleLowerCase('pt-BR')==='quebra de encantos';
-  const blocks=rule=>breaker?level<rule.level:level<=rule.level;
+  const blocks=rule=>breaker&&rule.allowBreak!==false?level<rule.level:level<=rule.level;
   const calendar=calendarNow(game),scale=scene.grid.size/scene.grid.distance;
   if(actor.effects.some(e=>{
     const rule=timer(e)?.antimagic;

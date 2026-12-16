@@ -28,10 +28,10 @@ async function otherEnd(mark){
   return recipient?{target,recipient,data}:null;
 }
 
-function matchingAilment(level,state){
-  if(Number.isInteger(state?.venomRank))return state.venomRank>=1&&state.venomRank<=(level>=5?4:level>=3?2:1);
+function matchingAilment({level,settings},state){
+  if(Number.isInteger(state?.venomRank))return state.venomRank>=1&&state.venomRank<=(settings?.venomLimit??(level>=5?4:level>=3?2:1));
   const disease=state?.diseaseRank??state?.disease;
-  return Number.isInteger(disease)&&disease>=1&&(disease<=3||level>=3);
+  return Number.isInteger(disease)&&disease>=1&&disease<=(settings?.diseaseLimit??(level>=3?Infinity:3));
 }
 
 function mirroredEffectData(effect,target,bond){
@@ -47,7 +47,7 @@ function mirroredEffectData(effect,target,bond){
 
 async function echoNewAilment(effect,bond){
   const {target,data}=bond;
-  if(!matchingAilment(data.level,timer(effect)))return;
+  if(!matchingAilment(data,timer(effect)))return;
   const actor=target.actor;
   if(actor.effects.some(row=>row.getFlag(MODULE_ID,echoFlag)?.source===effect.uuid))return;
   await actor.createEmbeddedDocuments('ActiveEffect',[mirroredEffectData(effect,target,data.id)],{reciprocityEcho:true});
@@ -85,7 +85,7 @@ export async function applyReciprocity({item,c,source,target,message,request,kar
     throw Error('Marque uma vítima com ficha distinta da do sacerdote.');
   if(!karma)throw Error('Confira o Karma de Reciprocidade.');
   const rounds=Number(request.amount),timed=c.reciprocity==='timed';
-  if(timed&&(!Number.isSafeInteger(rounds)||rounds<1||rounds>2102400))throw Error('Confira o prazo em rodadas acordado pela mesa.');
+  if(timed&&(!Number.isSafeInteger(rounds)||rounds<(c.amountMin??1)||rounds>(c.amountMax??2102400)))throw Error('Confira o prazo em rodadas acordado pela mesa.');
   await message.update({[status]:'running'});
   await pay(actor,karma);
   const answer=await spellResistance(recipient,karma.force,'Magía',{whisper:message.whisper,card:message});
@@ -101,7 +101,7 @@ export async function applyReciprocity({item,c,source,target,message,request,kar
   if(!recipient.effects.some(effect=>timer(effect)?.reciprocityTarget===message.id))
     throw Error('O vínculo de Reciprocidade não pôde ser aplicado à vítima.');
   await applyMarker(actor,item,{...common,effectName:'Reciprocidade · vínculo '+target.name,
-    [originFlag]:{id:message.id,level:c.reviewedLevel,target:target.uuid},
+    [originFlag]:{id:message.id,level:c.reviewedLevel,target:target.uuid,settings:c.reciprocitySettings},
     effectNote:'Vítima: '+target.name+'. O prazo acompanha o efeito na ficha da vítima.'},source.object,message.id,message.whisper);
   await message.update({[status]:'done',content:'<p>'+esc(target.name)+' falhou na RM. Reciprocidade está ativa.</p>'});
 }
@@ -129,7 +129,8 @@ export function registerReciprocity(enqueue,primary){
         const fromAffliction=options.reciprocityAffliction&&recipient.effects.some(effect=>eligible(effect)&&effect.getFlag(MODULE_ID,echoFlag)?.source===options.reciprocityAffliction);
         const changes={};
         for(const [key,damage] of Object.entries(options.reciprocityLoss)){
-          if(!fromAffliction&&data.level<(key==='ef'?9:7))continue;
+          const allowed=key==='ef'?(data.settings?.echoBody??data.level>=9):(data.settings?.echoHero??data.level>=7);
+          if(!fromAffliction&&!allowed)continue;
           const field=statPath(recipient,key),value=Number(foundry.utils.getProperty(recipient,field));
           if(Number.isFinite(value))changes[field]=key==='eh'?Math.max(0,value-damage):value-damage;
         }

@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {MODULE_ID} from './core.mjs';
 import {spellFingerprint} from './catalogue-spell-text.mjs';
 import {beginSummon,resolveSummonForm,summonPosition,dismissSummon} from './summoning.mjs';
@@ -14,7 +15,12 @@ function contains(actor,entries){
     entries.get(fold(item.name))===spellFingerprint(item.system.efeito?.trim()||item.system.descricao));
 }
 
-export const specterPhysicalImmune=actor=>contains(actor,specters);
+export function specterPhysicalImmune(actor){
+  if(!fxEnabled())return contains(actor,specters);
+  return actor?.type==='NPC'&&actor.items.some(item=>item.type==='Magia'&&
+    specters.get(fold(item.name))===spellFingerprint(item.system.efeito?.trim()||item.system.descricao)&&
+    item.getFlag(MODULE_ID,'curseEdits')?.find(row=>row.variant==='terror')?.values?.physicalImmune!==false);
+}
 export const phoenixElementImmune=(actor,element)=>['fire','cold','ice'].includes(element)&&contains(actor,phoenix);
 
 export function terrorForce(actor,config){
@@ -25,13 +31,20 @@ export function terrorForce(actor,config){
 
 export async function summonSpecters({item,c,scene,source,request,message,sender,consume}){
   const blueprint='403ae9d9dc946d7d';
-  const form=await resolveSummonForm('Compendium.'+game.system.id+'.criaturas-t3er.Actor.'+blueprint,sender,blueprint);
-  const roll=await new Roll('2d10 + 1').evaluate(),size=scene.grid.size;
+  const spec=c.summonSpecters===true?{roll:true,dice:2,faces:10,extra:1}:c.summonSpecters;
+  const custom=spec.form?.trim();
+  const uuid=custom?(custom.includes('.')?custom:'Actor.'+custom):'Compendium.'+game.system.id+'.criaturas-t3er.Actor.'+blueprint;
+  const form=await resolveSummonForm(uuid,sender,blueprint);
+  const max=spec.roll?spec.dice*spec.faces+spec.extra:spec.count;
+  if(!Number.isSafeInteger(max)||max<1||max>100||spec.roll&&(![spec.dice,spec.faces,spec.extra].every(Number.isSafeInteger)||spec.dice<1||spec.faces<2||spec.extra<0))
+    throw Error('Confira a quantidade no FX (1 a 100).');
+  const roll=spec.roll?await new Roll(spec.dice+'d'+spec.faces+' + '+spec.extra).evaluate():null;
+  const count=roll?.total??spec.count,size=scene.grid.size;
   const width=Number(form.prototypeToken.width)||1,height=Number(form.prototypeToken.height)||1;
   const area=canvas.dimensions.sceneRect,origin=center(source),spots=[];
-  for(let ring=1;ring<=6&&spots.length<roll.total;ring++){
-    for(let i=-ring;i<=ring&&spots.length<roll.total;i++){
-      for(let j=-ring;j<=ring&&spots.length<roll.total;j++){
+  for(let ring=1;ring<=6&&spots.length<count;ring++){
+    for(let i=-ring;i<=ring&&spots.length<count;i++){
+      for(let j=-ring;j<=ring&&spots.length<count;j++){
         if(Math.max(Math.abs(i),Math.abs(j))!==ring)continue;
         const point={x:origin.x+i*size*width,y:origin.y+j*size*height};
         if(point.x-width*size/2<area.x||point.x+width*size/2>=area.right||
@@ -46,15 +59,15 @@ export async function summonSpecters({item,c,scene,source,request,message,sender
       }
     }
   }
-  if(spots.length!==roll.total)throw Error('Não há espaço livre para '+roll.total+' espectros perto do evocador.');
+  if(spots.length!==count)throw Error('Não há espaço livre para '+count+' criaturas perto do evocador.');
   const status='flags.'+MODULE_ID+'.castRequest.status',created=[];
   await message.update({[status]:'running'});
   try{
     for(const [i,origin] of spots.entries())created.push(await beginSummon(item,{...c,formUuid:form.uuid},
       {...request,origin},message,sender,{generatedForm:form,generatedKind:'specter',entryId:String(i)}));
     if(consume)await consume();
-    await roll.toMessage({speaker:ChatMessage.getSpeaker({actor:item.actor}),whisper:message.whisper,flavor:'Espectros menores convocados'});
-    await message.update({[status]:'done',content:'<p>'+created.length+' espectro(s) menor(es) convocados por até um mês.</p>'});
+    if(roll)await roll.toMessage({speaker:ChatMessage.getSpeaker({actor:item.actor}),whisper:message.whisper,flavor:'Quantidade de criaturas convocadas'});
+    await message.update({[status]:'done',content:'<p>'+created.length+' criatura(s) convocada(s).</p>'});
   }catch(error){
     for(const {actor} of created)await dismissSummon(actor,'convocação interrompida',message.whisper);
     await message.update({[status]:'interrupted'});throw error;

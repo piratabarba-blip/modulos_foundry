@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {naturalMagicAttack} from './formas-revisadas.mjs';
 import {MODULE_ID} from './core.mjs';
 import {cancelsMundaneDamageRestriction} from './armas-encantadas-effects.mjs';
@@ -18,8 +19,12 @@ export function isMagmaRegeneration(item){
     spellFingerprint(item.system.efeito?.trim()||item.system.descricao)==='204:5f9ea7463f1a76ca';
 }
 
+const settings=power=>fxEnabled()?power?.getFlag(MODULE_ID,'dimensionSettings')?.[1]:undefined;
+const powerOn=(actor,match)=>actor?.items?.find(i=>match(i)&&(actor.type==='NPC'||typeof settings(i)?.regenAuto==='boolean'));
+const limited=(amount,fx)=>Math.min(amount,fx?.regenMax>0?fx.regenMax:amount);
+export const magmaWait=power=>settings(power)?.regenWait??15;
 export function magmaPower(actor){
-  return actor?.type==='NPC'?actor.items.find(isMagmaRegeneration):undefined;
+  return powerOn(actor,isMagmaRegeneration);
 }
 
 export function linkedMagmaPower(item){
@@ -33,7 +38,8 @@ export function linkedMagmaPower(item){
 }
 
 export function hasMudRegeneration(actor){
-  return actor?.type==='NPC'&&actor.items.some(isMudRegeneration);
+  const power=powerOn(actor,isMudRegeneration);
+  return !!power&&settings(power)?.regenAuto!==false;
 }
 
 export function isOrdinaryWeapon(item,augments){
@@ -46,26 +52,30 @@ export function isOrdinaryWeapon(item,augments){
 
 export function mudWound(actor,item,augments,damage){
   if(!isOrdinaryWeapon(item,augments))return 0;
-  const eh=Number(actor.system.eh_npc?.value);
+  const fx=settings(magmaPower(actor)??powerOn(actor,isMudRegeneration));
+  if(fx?.regenAuto===false)return 0;
+  const eh=Number(actor.system[actor.type==='NPC'?'eh_npc':'eh']?.value);
   if(!Number.isFinite(eh)||eh>0)return 0;
   const absorption=Math.max(0,Number(actor.system.absorcao?.value)||0);
-  return Math.max(0,damage-absorption);
+  return limited(Math.max(0,damage-absorption),fx);
 }
 
 export async function queueMagmaWound({actor,power,amount,token,message,applyMarker}){
   if(!power||!Number.isSafeInteger(amount)||amount<1||amount>10000)
     throw Error('Informe quanto a arma não mágica causou na EF.');
-  await applyMarker(actor,power,{effectName:'Regeneração do Magma',reviewedLevel:1,duration:1,unit:'rounds',
-    markerKey:'magma-wound-'+message.id,nonmagicalPower:true,affliction:{interval:15,magmaRecovery:amount},
-    effectNote:amount+' EF serão recuperadas após uma rodada se o paraelemental sobreviver.'},token,message.id,message.whisper);
+  const delay=magmaWait(power);
+  amount=limited(amount,settings(power));
+  await applyMarker(actor,power,{effectName:'Regeneração do Magma',reviewedLevel:1,duration:delay,unit:'seconds',
+    markerKey:'magma-wound-'+message.id,nonmagicalPower:true,affliction:{interval:delay,magmaRecovery:amount},
+    effectNote:amount+' EF serão recuperadas após '+delay+' s se o paraelemental sobreviver.'},token,message.id,message.whisper);
 }
 
 export async function restoreMudWound(actor,amount){
-  const ef=actor.system.ef_npc;
-  if(!hasMudRegeneration(actor)||!Number.isFinite(ef?.value)||!Number.isFinite(ef?.max))
+  const field=actor.type==='NPC'?'ef_npc':'ef',ef=actor.system[field],power=powerOn(actor,isMudRegeneration);
+  if(!power||!Number.isFinite(ef?.value)||!Number.isFinite(ef?.max))
     throw Error('Confira a ficha do Paraelemental da Lama.');
   if(!Number.isSafeInteger(amount)||amount<1||amount>10000)throw Error('Informe quanto do ferimento foi causado pela arma não mágica.');
-  const restored=Math.min(amount,Math.max(0,ef.max-ef.value));
-  if(restored)await actor.update({'system.ef_npc.value':ef.value+restored});
+  const restored=Math.min(limited(amount,settings(power)),Math.max(0,ef.max-ef.value));
+  if(restored)await actor.update({['system.'+field+'.value']:ef.value+restored});
   return restored;
 }

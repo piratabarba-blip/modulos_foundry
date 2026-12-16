@@ -1,0 +1,62 @@
+.spell-columns table:has([data-spell-row-fx]) th:last-child {
+  width: 7rem;
+}
+.spell-columns .item-controls:has([data-spell-row-fx]) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+}
+.tagmar-fireball-editor.application.dialog {
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+}
+.tagmar-fireball-editor .window-content,
+.tagmar-fireball-editor .dialog-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.tagmar-fireball-editor .dialog-content {
+  display: block;
+  min-height: 0;
+  max-height: max(6rem, calc(100dvh - 11rem));
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.tagmar-fireball-editor .dialog-content > * + * { margin-block-start: .75rem; }
+.tagmar-fireball-editor :is(.dialog-buttons, .form-footer) { flex-shrink: 0; }
+.tagmar-fireball-editor fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .6rem;
+  min-width: 0;
+}
+.tagmar-fireball-editor details,
+.tagmar-fireball-editor label {
+  min-width: 0;
+  max-width: 100%;
+}
+.tagmar-fireball-editor select,
+.tagmar-fireball-editor input:not([type="checkbox"]) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.tagmar-fireball-editor table { width: 100%; table-layout: fixed; }
+.tagmar-fireball-editor .form-footer { flex-wrap: wrap; }
+.tagmar-fireball-editor td input { width: 100%; min-width: 0; }
+.tagmar-fireball-editor fieldset[hidden] { display: none; }
+
+.tagmar-fireball-editor .fx-visual-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .65rem;
+  padding: .65rem .75rem;
+  border: 1px solid rgb(173 143 198 / 35%);
+  border-radius: 6px;
+  background: rgb(150 114 180 / 14%);
+}

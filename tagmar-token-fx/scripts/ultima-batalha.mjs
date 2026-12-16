@@ -7,7 +7,11 @@ const timer=effect=>effect.getFlag(MODULE_ID,'spellTimer');
 const read=actor=>actor?.getFlag(MODULE_ID,'lastBattle');
 const ef=actor=>'system.'+(actor.type==='NPC'?'ef_npc':'ef')+'.value';
 const eh=actor=>'system.'+(actor.type==='NPC'?'eh_npc':'eh')+'.value';
-const defeated=()=>CONFIG.specialStatusEffects?.DEFEATED??'dead';
+// O sistema sincroniza a condição derrotado em updateActor. Não duplicar a criação/remoção.
+export function lastBattleFloor(actor){
+  const state=read(actor);
+  return state?.status==='fighting'?(state.fall??-1)+1:0;
+}
 const markerOf=actor=>actor.effects.find(effect=>timer(effect)?.markerKey==='ultima-batalha'&&!effect.disabled);
 export const lastBattleDamage=actor=>read(actor)?.status==='fighting'?read(actor).damage:0;
 
@@ -17,7 +21,6 @@ async function die(actor,state){
   await actor.update({[ef(actor)]:Math.min(-16,current),[eh(actor)]:0,[flag]:{...state,status:'fallen'}});
   const effect=markerOf(actor);
   if(effect)await effect.delete({tagmarLastBattle:true});
-  if(!actor.statuses.has(defeated()))await actor.toggleStatusEffect(defeated(),{active:true});
 }
 
 async function rise(actor,state,applyMarker){
@@ -35,7 +38,6 @@ async function rise(actor,state,applyMarker){
   await actor.update({[ef(actor)]:state.ef,[eh(actor)]:state.eh,[flag]:active});
   if(previous&&actor.effects.has(previous.id)&&markerOf(actor)?.id!==previous.id)
     await previous.delete({tagmarLastBattle:true});
-  if(actor.statuses.has(defeated()))await actor.toggleStatusEffect(defeated(),{active:false});
 }
 
 export async function resolveLastBattle({item,c,source,scene,message,karma,pay,applyMarker}){
@@ -49,16 +51,17 @@ export async function resolveLastBattle({item,c,source,scene,message,karma,pay,a
   }
   if(old)throw Error('Já existe uma Última Batalha registrada nesta ficha.');
   if(!karma)throw Error('Informe o Karma do milagre.');
-  if(!(foundry.utils.getProperty(actor,ef(actor))>-16))throw Error('O milagre precisa ser evocado antes da morte.');
-  const state={status:'waiting',level:c.reviewedLevel,karma:karma.spent,item:item.uuid,
+  const wake=rule.wake??-16,fall=rule.fall??-1;
+  if(!(foundry.utils.getProperty(actor,ef(actor))>wake))throw Error('Prepare a magia antes que a EF atinja o limite de retorno.');
+  const state={status:'waiting',level:c.reviewedLevel,karma:rule.extra===false?0:karma.spent,wake,fall,item:item.uuid,
     scene:scene.id,token:source.id,cast:message.id,eh:rule.eh,ef:rule.ef,column:rule.column,damage:rule.damage};
   await message.update({[status]:'running'});
   await pay(actor,karma,{[flag]:state});
   await applyMarker(actor,item,{reviewedLevel:state.level,markerKey:'ultima-batalha',
-    effectName:'Última Batalha · em espera',effectCondition:'Até a morte',
-    effectNote:'Retorno acionado ao chegar a −16 de EF, sem novo gasto de Karma.'
+    effectName:'Última Batalha · em espera',effectCondition:'Até chegar a '+wake+' de EF',
+    effectNote:'Retorno ao chegar a '+wake+' de EF, sem novo gasto de Karma.'
   },source.object,message.id,message.whisper);
-  await message.update({[status]:'done',content:'<p>Última Batalha preparada para quando a EF ficar abaixo de −15.</p>'});
+  await message.update({[status]:'done',content:'<p>Última Batalha preparada para quando a EF atingir '+wake+' ou menos.</p>'});
 }
 
 export function registerLastBattle(enqueue,activeGM,applyMarker){
@@ -66,8 +69,8 @@ export function registerLastBattle(enqueue,activeGM,applyMarker){
     if(!activeGM()||!Object.hasOwn(foundry.utils.flattenObject(changes),ef(actor))||!read(actor))return;
     void enqueue(async()=>{
       const state=read(actor),value=foundry.utils.getProperty(actor,ef(actor));
-      if(state?.status==='waiting'&&value<=-16)await rise(actor,state,applyMarker);
-      if(state?.status==='fighting'&&value<0)await die(actor,state);
+      if(state?.status==='waiting'&&value<=(state.wake??-16))await rise(actor,state,applyMarker);
+      if(state?.status==='fighting'&&value<=(state.fall??-1))await die(actor,state);
     });
   });
   const finishCombat=combat=>{

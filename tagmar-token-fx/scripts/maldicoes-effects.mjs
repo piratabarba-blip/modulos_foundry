@@ -20,7 +20,7 @@ export async function prepareDeathPronouncement({item,c,target,request,message,k
       weaponEnchantment:{...c.deathPronouncement,kind:'pronouncement',id:weapon.id,
         targetUuid:target.actor.uuid,spellUuid:item.uuid,force:karmaCost.force,level:c.reviewedLevel}
     },null,message.id,message.whisper);
-    await message.update({[path]:'done',content:'<p>Morte Anunciada · '+escape(weapon.name)+' contra '+escape(target.name)+' por dez rodadas.</p>'});
+    await message.update({[path]:'done',content:'<p>Morte Anunciada · '+escape(weapon.name)+' contra '+escape(target.name)+' por '+c.duration+' '+(c.unit==='rounds'?'rodada(s)':({hours:'hora(s)',minutes:'minuto(s)',days:'dia(s)'})[c.unit])+'.</p>'});
   }catch(error){await message.update({[path]:'interrupted'});throw error;}
 }
 
@@ -49,7 +49,7 @@ export async function applyDeathPronouncement({weapon,target,beforeEF,beforeEH,r
   await actor.update(applyAmuletLoss(actor,{['system.'+eh+'.value']:heroic.value-losses.eh,['system.'+ef+'.value']:physical.value-losses.ef}));
   await applyMarker(actor,spell,{
     reviewedLevel:rule.level,effectName:'Morte Anunciada · penalidade',useKey:'morte-anunciada-penalidade',
-    duration:5,unit:'rounds',combatModifier:-rule.penalty,skillModifier:-rule.penalty,
+    duration:rule.penaltyTurns??5,unit:'rounds',combatModifier:-rule.penalty,skillModifier:-rule.penalty,
     effectNote:'Perda de '+losses.eh+' EH e '+losses.ef+' EF. A recuperação desses pontos segue a regra normal.'
   },target,message.id,message.whisper);
   await ChatMessage.create({whisper:message.whisper,content:'<p>Morte Anunciada · '+escape(target.name)+' perdeu '+losses.eh+' EH e '+losses.ef+' EF.</p>'});

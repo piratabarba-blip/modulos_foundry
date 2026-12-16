@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 const normalize=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
 
 export function isStygianTouch(item){
@@ -8,11 +9,11 @@ export function isStygianTouch(item){
 
 const energyPath=(actor,key)=>key+(actor.type==='NPC'?'_npc':'');
 
-export async function drainStygianEnergy(caster,target){
+export async function drainStygianEnergy(caster,target,spec={}){
   if(caster.uuid===target.uuid)throw Error('Marque a vítima do toque.');
   const draw={},gain={},previous={};
   const losses=[];
-  for(const [type,amount] of [['ef',2],['eh',1]]){
+  for(const [type,amount] of [['ef',spec.ef??2],['eh',spec.eh??1]]){
     const sourceKey=energyPath(caster,type),targetKey=energyPath(target,type);
     const source=caster.system[sourceKey],victim=target.system[targetKey];
     if(![source?.value,source?.max,victim?.value].every(Number.isFinite))throw Error('Confira a EF e a EH nas duas fichas.');
@@ -41,11 +42,19 @@ export function stygianFever(){
     combatModifier:-7,skillModifier:-7,effectNote:'Febre por 7 dias. Ajuste de −7 em combates, habilidades e feitiços. A mesa aplica o ajuste nas rolagens de feitiços.'};
 }
 
-export async function resolveStygianHit(item,token,message,applyMarker){
+export async function resolveStygianHit(item,token,message,applyMarker,reviewedRule){
   const target=token.actor;
   const result=await target._rollResistencia(7+(Number(item.actor.system.atributos?.AUR)||0),'Magía',{whisper:message.whisper});
   if(typeof result?.success!=='boolean')throw Error('Confira a RM do alvo antes de aplicar a febre.');
-  const drained=await drainStygianEnergy(item.actor,target);
-  if(!result.success)await applyMarker(target,item,stygianFever(),token,message.id,message.whisper);
+  const power=item.actor.items.find(i=>i.type==='Magia'&&normalize(i.name)==='dreno de energia vital');
+  const spec=power?.getFlag('tagmar-token-fx','damageCatalogueEdits')&&fxEnabled()?reviewedRule?.(power,1)?.stygianDrain:undefined;
+  const drained=await drainStygianEnergy(item.actor,target,spec);
+  if(!result.success){
+    const fever=item.actor.items.find(i=>i.type==='Magia'&&normalize(i.name)==='toque piretico');
+    const edited=fever?.getFlag('tagmar-token-fx','enchantmentLevels');
+    const rule=fxEnabled()&&edited?.some(t=>t.level===7)
+      ?reviewedRule?.(fever,7):null;
+    await applyMarker(target,fever??item,rule??stygianFever(),token,message.id,message.whisper);
+  }
   return drained+(result.success?' A RM evitou a febre.':' Febre registrada por sete dias.');
 }

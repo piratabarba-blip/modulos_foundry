@@ -95,6 +95,51 @@ async function endVisual(token,state){
   await item.unsetFlag(MODULE_ID,'activeJb2a');
 }
 
+const partnerKey='fusionPartner';
+export async function releasePartner(token,id){
+  const backup=token?.getFlag(MODULE_ID,partnerKey);
+  if(!backup||backup.id!==id)return;
+  await token.update({hidden:backup.hidden,['flags.'+MODULE_ID+'.-='+partnerKey]:null});
+}
+async function separatePair(token,state,remaining,reason){
+  const p=state.body,partner=token.parent.tokens.get(p.partner);
+  const other=partner?.actor?.uuid===p.partnerActor?partner.actor:null;
+  const first=token.actor;
+  await releasePartner(partner,state.castId);
+  if(reason==='falha ao aplicar a forma')return;
+  const left={},right={};
+  for(const [key,entry] of Object.entries(p.resources)){
+    const name=key.replace(/_npc$/,''),value=remaining[key];
+    if(!Number.isFinite(value)||!Number.isFinite(entry.transformed))continue;
+    const change=value-entry.transformed;
+    if(!change)continue;
+    const secondKey=name+(other?.type==='NPC'?'_npc':'');
+    const share=other?.system[secondKey],pool=first.system[key];
+    if(!Number.isFinite(pool?.value))continue;
+    const ratio=name==='karma'?p.joinKarma/100:p[name];
+    let split=ratio&&p.splitLoss&&Number.isFinite(share?.value)?Math.trunc(change/2):0;
+    if(split){
+      split=Math.min(split,share.max-share.value);
+      if(name!=='ef')split=Math.max(-share.value,Math.min(split,change+pool.value));
+      right['system.'+secondKey+'.value']=share.value+split;
+    }
+    const next=Math.min(pool.max,pool.value+change-split);
+    left['system.'+key+'.value']=name==='ef'?next:Math.max(0,next);
+  }
+  if(Object.keys(left).length)await first.update(left);
+  if(Object.keys(right).length)await other.update(right);
+  if(!p.stunValue||!p.stunSeconds||!applyReturnMarker)return;
+  const item=await fromUuid(state.source);
+  for(const member of [token,...(other?[partner]:[])]){
+    const origin=item??member.actor.items.get(p.item);
+    if(!origin)continue;
+    await applyReturnMarker(member.actor,origin,{reviewedLevel:p.level,duration:p.stunSeconds,unit:'seconds',
+      markerKey:state.castId+'-stun',effectName:'Fusão Corpórea · Atordoamento',combatModifier:p.stunValue,
+      skillModifier:p.stunValue,fusionFA:p.stunValue,effectNote:'Ajuste em ataques, habilidades e FA: '+p.stunValue},
+      member.object,state.castId,p.whisper);
+  }
+}
+
 export async function returnTransformation(token,reason='retorno manual',expectedId=null){
   if(!primary())return false;
   const state=transformationState(token);
@@ -108,10 +153,11 @@ export async function returnTransformation(token,reason='retorno manual',expecte
   try {await endVisual(token,state);}catch(error){console.warn('Tagmar FX | visual da transformação',error);}
   const remaining=state.body?Object.fromEntries(Object.keys(state.body.resources).map(name=>[name,token.actor.system[name]?.value])):null;
   await changeTokenActor(token,()=>token.update({...structuredClone(state.original),flags},{recursive:false,diff:false}));
-  if(remaining)await carryBodyResources(state.original.actorLink?game.actors.get(state.original.actorId):token.actor,state.body.resources,remaining,state.body);
+  if(state.body?.kind==='pair')await separatePair(token,state,remaining,reason);
+  else if(remaining)await carryBodyResources(state.original.actorLink?game.actors.get(state.original.actorId):token.actor,state.body.resources,remaining,state.body);
   if(state.body?.returnPain&&applyReturnMarker){
     const item=await fromUuid(state.source);
-    if(item)await markShapePain(token.actor,item,state.body.level,token.object,state.castId,state.body.whisper,applyReturnMarker);
+    if(item)await markShapePain(token.actor,item,state.body.level,token.object,state.castId,state.body.whisper,applyReturnMarker,state.body.shapePain);
   }
   await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor:token.actor,token}),
     whisper:token.hidden?game.users.filter(u=>u.isGM).map(u=>u.id):[],
@@ -121,11 +167,13 @@ export async function returnTransformation(token,reason='retorno manual',expecte
 
 export async function checkTransformation(token){
   const state=transformationState(token);if(!state||!primary())return;
+  if(state.body?.kind==='pair'&&token.parent.tokens.get(state.body.partner)?.actor?.uuid!==state.body.partnerActor)
+    return returnTransformation(token,'parceiro ausente',state.id);
   const ef=physicalEnergy(token.actor),now=state.clock==='world'?game.time.worldTime:calendarNow(game);
   if(state.body?.fromPotion&&ef!==null&&ef<=-16)return returnTransformation(token,'morte na forma assumida',state.id);
   if(state.body?.untilSleep&&(['sleep','unconscious','dead'].some(status=>token.actor.statuses.has(status))||ef!==null&&ef<-5))
     return returnTransformation(token,'sono ou perda de consciência',state.id);
-  if((!state.body||state.body.shapeConcentration)&&ef!==null&&ef<=0)return returnTransformation(token,'EF da forma chegou a zero',state.id);
+  if((!state.body||state.body.shapeConcentration&&state.body.breakZero!==false)&&ef!==null&&ef<=0)return returnTransformation(token,'EF da forma chegou a zero',state.id);
   if(now!==null&&Number.isFinite(state.endsAt)&&now>=state.endsAt)return returnTransformation(token,'duração encerrada',state.id);
 }
 
@@ -162,7 +210,13 @@ export function registerTransformations(enqueue,applyMarker){
   Hooks.on('updateActor',actor=>{if(actor.isToken)check(actor.token);});
   Hooks.on('updateToken',check);Hooks.on('createToken',check);
   Hooks.on('createActiveEffect',effect=>{if(effect.parent?.isToken)check(effect.parent.token);});
-  Hooks.on('deleteToken',token=>tracked.delete(token.uuid));
+  Hooks.on('deleteToken',token=>{
+    tracked.delete(token.uuid);
+    if(!primary())return;
+    const s=transformationState(token);
+    if(s?.body?.kind==='pair')enqueue(()=>releasePartner(token.parent.tokens.get(s.body.partner),s.castId));
+    if(token.getFlag(MODULE_ID,partnerKey))tick();
+  });
   Hooks.on('canvasReady',scan);Hooks.on('updateWorldTime',tick);
   Hooks.on('updateSetting',setting=>{if(setting.key?.startsWith('tagmar-calendario.'))tick();});
   const effectEnded=effect=>{

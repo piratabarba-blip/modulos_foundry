@@ -1,5 +1,5 @@
 import {spellResistance} from './spell-resistance.mjs';
-import {MODULE_ID} from './core.mjs';
+import {MODULE_ID,edgeDistance} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 import {isOrdinaryWeapon} from './regeneracao.mjs';
 
@@ -27,12 +27,13 @@ export function phaseItemAccess(item,actor=item.actor){
     return !effect.disabled&&!timer?.expired&&Number.isFinite(now)&&timer?.endsAt>now&&timer?.immaterialForm?.weaponIn==='ordinary';
   })||state(actor).some(entry=>entry.kind==='construct');
   const gloves=actor?.items?.some(item=>item.type==='Pertence'&&/\bluvas? m[áa]gicas?\b/i.test(item.name));
+  if(phase.edited)return Boolean(!phase.access||immaterial||phase.owner&&actor?.uuid===phase.caster||phase.gloves&&gloves);
   return Boolean(immaterial||(phase.restricted?actor?.uuid===phase.caster:gloves));
 }
 
 export function assertPhaseItemUse(item){
   if(!phaseItemAccess(item))throw Error('Esvaecimento impede manipular este item na forma material.');
-  if(item.type==='Combate'&&state(item.actor).some(entry=>entry.kind==='construct'))
+  if(item.type==='Combate'&&state(item.actor).some(entry=>entry.kind==='construct'&&entry.outgoing!==false))
     throw Error('A criatura esvaecida não consegue causar dano enquanto intangível.');
 }
 
@@ -43,10 +44,10 @@ function harms(item,c){
 export function phaseDamageBlocked(item,target,c,augments=[]){
   if(!harms(item,c))return false;
   const phases=state(target);
-  return phases.some(entry=>entry.kind==='construct'||entry.kind==='prop'&&(item.type!=='Combate'||isOrdinaryWeapon(item,augments)));
+  return phases.some(entry=>entry.kind==='construct'&&entry.incoming!==false||entry.kind==='prop'&&entry.protect!==false&&(item.type!=='Combate'||isOrdinaryWeapon(item,augments)));
 }
 export function phasePreventDamage(item,c){
-  if(harms(item,c)&&state(item.actor).some(entry=>entry.kind==='construct')&&!c.healing)
+  if(harms(item,c)&&state(item.actor).some(entry=>entry.kind==='construct'&&entry.outgoing!==false)&&!c.healing)
     throw Error('A criatura esvaecida não consegue causar dano enquanto intangível.');
 }
 
@@ -57,6 +58,21 @@ function weightOf(doc){
 }
 
 function selectSubject(profile,query,scene,source,sender,request){
+  if(profile.edited){
+    const marked=[...new Set(request.phaseCarriers??[])].map(id=>scene.tokens.get(id)).filter(t=>detectable(t,sender));
+    const near=t=>profile.reach===null||edgeDistance(scene,source,t)<=profile.reach+0.00001;
+    if(profile.kind!=='item'){
+      if(marked.length!==1)throw Error('Marque um alvo no mapa.');
+      if(!near(marked[0]))throw Error('Confira o alcance do efeito.');
+      const token=marked[0];
+      return {token,actor:token.actor,object:token.actor};
+    }
+    const carriers=[...new Map([source,...marked.filter(near)].map(t=>[t.actor.uuid,t])).values()];
+    const found=carriers.flatMap(token=>token.actor.items.filter(i=>['Pertence','Combate','Defesa'].includes(i.type)&&
+      (i.id===query||i.uuid===query||key(i.name)===key(query))).map(object=>({object,actor:token.actor,token})));
+    if(found.length!==1)throw Error('Indique um único item e confira o alcance do portador marcado.');
+    return found[0];
+  }
   if(profile.kind==='item'){
     const carriers=(request.phaseCarriers??[]).map(id=>scene.tokens.get(id)).filter(token=>
       detectable(token,sender)&&distance(scene,source,token)<=2.00001);
@@ -77,14 +93,14 @@ export async function applyPhaseOut({item,c,source,scene,sender,record,message,r
   const profile=c.phaseOut,level=c.reviewedLevel;
   const {actor,object,token}=selectSubject(profile,record?.subject,scene,source,sender,request);
   const weight=weightOf(object);
-  if(!(weight>0&&weight<=profile.kg))throw Error('Confira o peso registrado do alvo. Máximo neste nível: '+profile.kg+' kg.');
-  const phase={kind:profile.kind,caster:item.actor.uuid,itemUuid:profile.kind==='item'?object.uuid:null,restricted:level>=9&&profile.kind!=='construct'};
+  if(!profile.edited&&!(weight>0&&weight<=profile.kg))throw Error('Confira o peso registrado do alvo. Máximo neste nível: '+profile.kg+' kg.');
+  const phase={...(profile.edited?profile:{}),kind:profile.kind,caster:item.actor.uuid,itemUuid:profile.kind==='item'?object.uuid:null,restricted:level>=9&&profile.kind!=='construct'};
   if(state(actor).some(entry=>entry.kind===phase.kind&&entry.itemUuid===phase.itemUuid))throw Error('O alvo já está sob Esvaecimento.');
   await message.update({[status]:'running'});
   try{
     await pay(item.actor,karma);
-    if(profile.kind==='construct'||profile.kind==='prop'&&Number(actor.system.rm)>0){
-      const save=await spellResistance(actor,karma.force,'Magía',{whisper:message.whisper,card:message});
+    if(profile.edited?profile.test:profile.kind==='construct'||profile.kind==='prop'&&Number(actor.system.rm)>0){
+      const save=await spellResistance(actor,profile.force||karma.force,'Magía',{whisper:message.whisper,card:message});
       if(save?.success!==false){
         await message.update({[status]:'done',content:'<p>'+esc(object.name)+' · '+(save?.success?'passou na RM.':'Confira a RM na mesa.')+'</p>'});
         return;
@@ -92,7 +108,7 @@ export async function applyPhaseOut({item,c,source,scene,sender,record,message,r
     }
     await applyMarker(actor,item,{...c,markerKey:'esvaecimento-'+(phase.itemUuid??token.id),
       phaseOutState:phase,effectName:'Esvaecimento '+level+' · '+object.name,
-      effectNote:profile.kind==='construct'?'Sem causar ou sofrer dano. A criatura não sofre os efeitos da gravidade.':
+      effectNote:profile.edited?c.effectNote:profile.kind==='construct'?'Sem causar ou sofrer dano. A criatura não sofre os efeitos da gravidade.':
         'Só armas mágicas danificam o objeto. Não pode ser transportado dentro de recipientes. '+
           (phase.restricted?'Só o alquimista evocador pode interagir sem assumir forma intangível.':'Interação exige forma intangível ou luvas mágicas.')
     },token?.object,message.id,message.whisper,{castKarma:karma.spent});

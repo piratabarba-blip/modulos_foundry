@@ -1,5 +1,5 @@
 import {spellResistance} from './spell-resistance.mjs';
-import {MODULE_ID} from './core.mjs';
+import {MODULE_ID,edgeDistance} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 import {animalBondActive} from './desenvolvimento-animal.mjs';
 
@@ -19,13 +19,34 @@ const valid=(effect,id)=>{
   return !effect.disabled&&!data?.expired&&data?.[mark]?.id===id&&data.endsAt>now;
 };
 
-function donorSelection(scene,owner,source,target,spec,quota,sender){
+async function donorSelection(scene,owner,source,target,spec,quota,sender){
   const entries=String(spec).split(/\r?\n/u).map(line=>line.trim()).filter(Boolean);
   if(!entries.length||entries.length>quota.capabilities)throw Error('Escolha até '+quota.capabilities+' capacidades naturais.');
   const seen=new Set(), donors=new Map();
   for(const line of entries){
+    if(quota.beast&&quota.copyText&&!line.includes('|')&&/^especial:\s*\S/iu.test(line)){
+      if(!donors.has(owner.uuid))donors.set(owner.uuid,{actor:owner,deceased:false,abilities:[]});
+      donors.get(owner.uuid).abilities.push(line);continue;
+    }
     const [name,ability,hours,...unexpected]=line.split('|').map(value=>value.trim());
     if(!name||!ability||unexpected.length||seen.has(fold(ability)))throw Error('Use uma linha por capacidade, como Doador | Capacidade.');
+    if(quota.edited){
+      const visible=scene.tokens.filter(t=>t.actor&&(!t.hidden||sender.isGM));
+      const perfect=visible.filter(t=>[t.id,t.uuid,t.actor.id,t.actor.uuid].includes(name));
+      const choices=perfect.length?perfect:visible.filter(t=>fold(t.name)===fold(name)||fold(t.actor.name)===fold(name));
+      if(choices.length>1)throw Error('Há mais de uma ficha com esse nome. Use o ID do token.');
+      const t=choices[0];
+      let donor=t?.actor;
+      if(!donor&&!quota.limited){
+        donor=game.actors.get(name)??(/^Actor\.|^Compendium\./.test(name)?await fromUuid(name):null);
+        if(donor?.documentName!=='Actor'||!sender.isGM&&!donor.testUserPermission(sender,'OBSERVER'))donor=null;
+      }
+      if(!donor||donor.uuid===target.actor.uuid)throw Error('Informe um doador distinto e acessível. Com alcance limitado, use uma ficha da cena.');
+      if(quota.limited&&edgeDistance(scene,source,t)>quota.reach+.00001)throw Error('Doador fora do alcance configurado.');
+      if(!donors.has(donor.uuid))donors.set(donor.uuid,{actor:donor,deceased:dead(donor),abilities:[]});
+      donors.get(donor.uuid).abilities.push(ability);
+      seen.add(fold(ability));continue;
+    }
     const matches=scene.tokens.filter(token=>token.id===name||fold(token.name)===fold(name));
     const token=matches.length===1?matches[0]:null,actor=token?.actor;
     if(!actor||!token.object||actor.uuid===target.actor.uuid||actor.uuid===owner.uuid||token.hidden&&!sender.isGM||
@@ -42,47 +63,58 @@ function donorSelection(scene,owner,source,target,spec,quota,sender){
   return donors.values();
 }
 
-function adaptedAttack(donor,item,recipient){
+function adaptedAttack(donor,item,recipient,quota){
   const data=foundry.utils.deepClone(item.toObject().system);
   const maximum=recipient.items.filter(mundane).reduce((max,entry)=>Math.max(max,Number(entry.system.dano?.d100)||0),0);
-  if(!maximum)throw Error('A ficha receptora precisa de um ataque de referência para calcular o dano.');
-  const loss=Math.max(0,Number(donor.system.estagio)-Number(recipient.system.estagio));
+  if(!maximum&&!quota.edited)throw Error('A ficha receptora precisa de um ataque de referência para calcular o dano.');
+  const loss=quota.adjustColumns===false?0:Math.max(0,(Number(donor.system.estagio)||0)-(Number(recipient.system.estagio)||0))*(quota.stageLoss??1);
   const attr=Number(donor.system.atributos?.[data.bonus])||0;
   for(const suffix of ['l','m','p'])data['def_'+suffix]=(Number(data['def_'+suffix])||0)+attr-loss;
   data.bonus='';
-  for(const key of Object.keys(data.dano??{}))if(/^d\d+$/.test(key))
-    data.dano[key]=Math.ceil(maximum*Number(key.slice(1))/100);
+  if(maximum&&quota.adaptDamage!==false){
+    for(const key of Object.keys(data.dano??{}))if(/^d\d+$/.test(key))
+      data.dano[key]=Math.ceil(maximum*Number(key.slice(1))/100);
+    if(quota.edited)data.dano_base={...data.dano};
+  }
   return data;
 }
 
-function pickAbility(donor,recipient,ability,id){
+function pickAbility(donor,recipient,ability,id,quota){
   if(fold(ability)==='vb'){
-    const vb=Number(donor.system.vb);
+    if(quota.copySpeed===false)throw Error('Ative Velocidade Base no FX deste nível.');
+    const vb=Number(donor.system.v_base||donor.system.vb);
     if(!Number.isFinite(vb)||vb<1)throw Error('Confira a velocidade base do doador.');
     return {speed:vb,name:'Velocidade base '+vb};
   }
-  if(/^especial:\s*\S/iu.test(ability))return {name:ability.replace(/^especial:\s*/iu,''),special:true};
+  if(quota.copyText!==false&&/^especial:\s*\S/iu.test(ability))return {name:ability.replace(/^especial:\s*/iu,''),special:true};
   const sources=donor.items.filter(item=>(['Habilidade','Tecnica_Combate'].includes(item.type)||mundane(item))&&
+    (!quota.edited||quota[({Habilidade:'copyTraits',Tecnica_Combate:'copyTech',Combate:'copyAttacks'})[item.type]])&&
     Number(item.system.nivel)>0&&fold(item.name)===fold(ability));
   if(sources.length!==1)throw Error('A capacidade '+ability+' precisa constar da ficha do doador.');
   const item=sources[0],data=item.toObject();
   for(const field of ['_id','folder','_stats','ownership','sort'])delete data[field];
   data.flags={...data.flags,[MODULE_ID]:{[borrowed]:id}};
-  if(mundane(item))data.system=adaptedAttack(donor,item,recipient);
+  if(quota.edited)data.effects=[];
+  if(mundane(item))data.system=adaptedAttack(donor,item,recipient,quota);
+  else if(quota.beast&&quota.beastLevel!=='source'){
+    const level=quota.beastLevel==='tier'?quota.level:quota.beastLevel==='custom'?quota.beastValue:recipient.system.estagio;
+    data.system.nivel=Math.max(1,Math.floor(Number(level)||1));
+  }
   return {doc:data,name:item.name};
 }
 
 export async function mimicAnimals({item,c,source,target,scene,record,message,sender,karma,pay,applyMarker}){
-  const owner=item.actor,recipient=target?.actor,quota=c.animalMimic;
-  if(!recipient||!candidates(recipient)||dead(recipient)||recipient.uuid===owner.uuid||!animalBondActive(recipient,owner)||
-    !karma||distance(scene,source,target)>2.001)throw Error('Marque um animal vivo com Elo Animal, ao lado do evocador.');
-  const donors=[...donorSelection(scene,owner,source,target,record?.subject,quota,sender)];
-  const planned=donors.map(donor=>({...donor,picks:donor.abilities.map(ability=>pickAbility(donor.actor,recipient,ability,message.id))}));
+  const owner=item.actor,recipient=target?.actor,quota={...c.animalMimic,level:c.reviewedLevel};
+  const label=quota.beast?'Bestializar':'Mimetismo Animal';
+  if(!recipient||!karma)throw Error('Marque uma ficha para receber a capacidade.');
+  if(!quota.edited&&(!candidates(recipient)||dead(recipient)||recipient.uuid===owner.uuid||!animalBondActive(recipient,owner)||distance(scene,source,target)>2.001))throw Error('Marque um animal vivo com Elo Animal, ao lado do evocador.');
+  const donors=[...await donorSelection(scene,owner,source,target,record?.subject,quota,sender)];
+  const planned=donors.map(donor=>({...donor,picks:donor.abilities.map(ability=>pickAbility(donor.actor,recipient,ability,message.id,quota))}));
   const accepted=[];
   await message.update({[status]:'running'});
   await pay(owner,karma);
   for(const donor of planned){
-    if(!donor.deceased&&!animalBondActive(donor.actor,owner)){
+    if(!donor.deceased&&donor.actor.uuid!==owner.uuid&&(quota.edited?quota.rm:!animalBondActive(donor.actor,owner))){
       const rm=await spellResistance(donor.actor,karma.force,'Magía',{whisper:message.whisper,card:message});
       if(rm?.success!==false)continue;
     }
@@ -96,17 +128,17 @@ export async function mimicAnimals({item,c,source,target,scene,record,message,se
   let created=[];
   try{
     if(docs.length)created=await recipient.createEmbeddedDocuments('Item',docs);
-    await applyMarker(recipient,item,{...c,markerKey:message.id,effectName:'Mimetismo Animal · '+recipient.name,
+    await applyMarker(recipient,item,{...c,markerKey:message.id,effectName:label+' · '+recipient.name,
       animalMimicState:{id:message.id,owner:owner.uuid},vbOverride:accepted.find(entry=>entry.speed)?.speed,
-      effectNote:'Capacidades copiadas: '+accepted.map(entry=>entry.name).join(', ')+'. A mestragem conduz adaptações narrativas.'},
+      effectNote:(quota.beast?quota.note+' ':'')+'Capacidades copiadas: '+accepted.map(entry=>entry.name).join(', ')+'. A mestragem conduz adaptações narrativas.'},
       target.object,message.id,message.whisper);
     if(!recipient.effects.some(effect=>valid(effect,message.id)))throw Error('Não foi possível registrar o Mimetismo Animal.');
   }catch(error){
     if(created.length)await recipient.deleteEmbeddedDocuments('Item',created.map(entry=>entry.id));
     throw error;
   }
-  await message.update({[status]:'done',content:'<p>Mimetismo Animal · '+esc(accepted.map(entry=>entry.name).join(', '))+
-    '.</p><button type=button data-tagmar-clear-mimic="'+esc(target.uuid)+'">Encerrar Mimetismo</button>'});
+  await message.update({[status]:'done',content:'<p>'+label+' · '+esc(accepted.map(entry=>entry.name).join(', '))+
+    '.</p><button type=button data-tagmar-clear-mimic="'+esc(target.uuid)+'">Encerrar '+label+'</button>'});
 }
 
 export async function endAnimalMimic(item,sender,request,message){
@@ -115,7 +147,7 @@ export async function endAnimalMimic(item,sender,request,message){
   const effect=actor?.effects.find(entry=>valid(entry,request.original)&&timer(entry)[mark].owner===item.actor.uuid);
   if(!effect)throw Error('Mimetismo ativo indisponível.');
   await effect.delete();
-  await message.update({[status]:'done',content:'<p>Mimetismo Animal encerrado.</p>'});
+  await message.update({[status]:'done',content:'<p>'+esc(item.name)+' encerrado.</p>'});
 }
 
 export function registerMimicAnimals(enqueue,isGM){
@@ -141,8 +173,8 @@ export function registerMimicAnimals(enqueue,isGM){
       const item=await fromUuid(message.getFlag(MODULE_ID,'castRequest')?.itemUuid);
       if(!item?.isOwner)return;
       await ChatMessage.create({whisper:[...new Set([game.user.id,...game.users.filter(user=>user.isGM).map(user=>user.id)])],
-        content:'<p>Encerrando Mimetismo Animal.</p>',flags:{[MODULE_ID]:{castRequest:{
-          kind:'end-animal-mimic',status:'pending',itemUuid:item.uuid,target:button.dataset.tagmarClearMimic,original:message.id}}}});
+        content:'<p>Encerrando '+esc(item.name)+'.</p>',flags:{[MODULE_ID]:{castRequest:{
+          kind:'end-animal-mimic',status:'pending',itemUuid:item.uuid,sceneId:message.getFlag(MODULE_ID,'castRequest')?.sceneId,target:button.dataset.tagmarClearMimic,original:message.id}}}});
     });
   });
 }

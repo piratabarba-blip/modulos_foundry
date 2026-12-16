@@ -9,7 +9,7 @@ const spiritItem='possessionSkill';
 const stamp=()=>calendarNow(game)??game.time.worldTime;
 const timer=effect=>effect.getFlag(MODULE_ID,'spellTimer');
 const soulAttrs=['INT','AUR','CAR'];
-const unitSeconds={rounds:15,hours:3600,days:86400,weeks:604800};
+const unitSeconds={seconds:1,minutes:60,rounds:15,hours:3600,days:86400,weeks:604800};
 const field=(actor,name)=>name+(actor.type==='NPC'?'_npc':'');
 const states=()=>new Map([...game.actors,...Array.from(game.scenes).flatMap(scene=>scene.tokens.map(token=>token.actor))]
   .filter(Boolean).map(actor=>[actor.uuid,actor]));
@@ -35,6 +35,7 @@ function race(actor){
 }
 
 function permittedMagic(c,caster,victim,record){
+  if(typeof c.possession.allowMagic==='boolean')return c.possession.allowMagic;
   const word=normalName(record?.subject);
   if(c.possession.mode==='race'){
     const a=race(caster),b=race(victim);
@@ -62,6 +63,7 @@ function spiritDocs(soul,record,magic){
 export function assertPossessionUse(item){
   const state=active(item.actor);
   if(!state||!['Habilidade','Magia','Tecnica_Combate','Combate'].includes(item.type))return;
+  if(state.spectral&&state.caster===item.actor.uuid&&!state.suspended)return;
   if(state.suspended)throw Error('O corpo original está em animação suspensa.');
   if(item.type==='Habilidade'&&item.getFlag(MODULE_ID,spiritItem)!==state.id)
     throw Error('Use as habilidades do espírito que está no corpo.');
@@ -91,11 +93,12 @@ export async function possessBodies({item,c,source,target,record,message,karma:c
   const priest=item.actor,victim=target?.actor;
   if(!cost||!victim||victim.uuid===priest.uuid||dead(priest)||dead(victim)||active(priest)||active(victim))
     throw Error('Escolha dois corpos vivos e livres de outra Possessão.');
-  const silver=priest.system.dinheiro?.mp,price=c.spectralPossession?0:c.reviewedLevel*5;
+  const silver=priest.system.dinheiro?.mp,price=c.spectralPossession?0:(c.possession.price??c.reviewedLevel*5);
   if(price&&(!Number.isFinite(silver)||silver<price))throw Error('A evocação exige '+price+' moedas de prata.');
   await message.update({[status]:'running'});
-  await pay(priest,cost,price?{'system.dinheiro.mp':silver-price}:{});
-  const rm=await spellResistance(victim,cost.force,'Magía',{whisper:message.whisper,card:message});
+  if(!(c.spectralPossession&&c.possession.unlimited))await pay(priest,cost,price?{'system.dinheiro.mp':silver-price}:{});
+  const rm=c.spectralPossession&&c.possession.test===false?{success:false}:
+    await spellResistance(victim,cost.force,'Magía',{whisper:message.whisper,card:message});
   if(typeof rm?.success!=='boolean')throw Error('Confira a RM da vítima.');
   if(rm.success){
     if(c.possession.stun)await applyMarker(priest,item,{reviewedLevel:c.reviewedLevel,duration:c.possession.stun,unit:'rounds',
@@ -108,10 +111,12 @@ export async function possessBodies({item,c,source,target,record,message,karma:c
     ends:stamp()+c.duration*unitSeconds[c.unit],whisper:message.whisper};
   if(c.spectralPossession){
     const spectral={...start,spectral:true,originalKarma:karma(victim)};
-    const ghost=snapshot(priest,start.id,false);
+    const magic=c.possession.allowMagic===true;
+    const suspended=c.possession.test==null||c.possession.suspend!==false;
+    const ghost=snapshot(priest,start.id,magic);
     try{
-      await attachSpirit(priest,{...ghost,items:[]},item,source,c,spectral,message,applyMarker,false,true);
-      await attachSpirit(victim,{...ghost,karma:spectral.originalKarma},item,target,c,spectral,message,applyMarker,false,false);
+      await attachSpirit(priest,{...ghost,items:[]},item,source,c,spectral,message,applyMarker,false,suspended);
+      await attachSpirit(victim,{...ghost,karma:spectral.originalKarma},item,target,c,spectral,message,applyMarker,magic,false);
     }catch(error){
       await dismantle(priest,spectral,ghost.karma);
       await dismantle(victim,spectral,spectral.originalKarma);

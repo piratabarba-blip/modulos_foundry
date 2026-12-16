@@ -19,6 +19,12 @@ const patch='flags.'+MODULE_ID+'.spellTimer.manaDrainState';
 const knownToken=(token,sender)=>token?.object&&token.actor&&(sender.isGM||!token.hidden);
 const distance=(scene,a,b)=>Math.hypot(a.object.center.x-b.object.center.x,a.object.center.y-b.object.center.y)*scene.grid.distance/scene.grid.size;
 
+function nearContact(scene,a,b,data){
+  if(data?.contactReach==null)return distance(scene,a,b)<=2.00001;
+  const unit=scene.grid.size;
+  const axis=(key,size)=>Math.max(0,Math.abs(a.object.center[key]-b.object.center[key])-(a[size]+b[size])*unit/2);
+  return Math.hypot(axis('x','width'),axis('y','height'))*scene.grid.distance/unit<=data.contactReach+0.00001;
+}
 function current(actor){
   return actor.effects.find(effect=>{
     const data=timer(effect);
@@ -27,21 +33,21 @@ function current(actor){
 }
 const armed=entry=>['prepare','guard'].includes(entry?.kind)&&entry.deadline>now();
 
-export function drainLifePlan(target,cap){
+export function drainLifePlan(target,cap,ratio=10){
   const karma=Math.min(cap,Math.max(0,value(target,'karma')));
   const eh=Math.min(cap-karma,Math.max(0,value(target,'eh')));
   const fromEF=Math.max(0,cap-karma-eh);
-  return {karma,eh,ef:Math.ceil(fromEF/10),total:karma+eh+fromEF};
+  return {karma,eh,ef:Math.ceil(fromEF/ratio),total:karma+eh+fromEF};
 }
 async function credit(actor,amount){
   if(amount>0)await actor.update({[path(actor,'karma')]:Math.min(max(actor,'karma'),value(actor,'karma')+amount)});
 }
 
-async function transferLiving(actor,target,cap,force,whisper){
+async function transferLiving(actor,target,cap,force,whisper,ratio){
   if(cap<=0)return {applied:false,total:0,result:'Karma do evocador já está no máximo.'};
   const save=await spellResistance(target,force,'Magía',{whisper});
   if(save?.success!==false)return {applied:false,total:0,result:save?.success?'Alvo passou na RM.':'Confira a RM na mesa.'};
-  const loss=drainLifePlan(target,Math.min(cap,room(actor)));
+  const loss=drainLifePlan(target,Math.min(cap,room(actor)),ratio);
   const changes={};
   for(const resource of ['karma','eh','ef'])if(loss[resource])changes[path(target,resource)]=value(target,resource)-loss[resource];
   if(loss.total){
@@ -72,14 +78,14 @@ async function transferObject(actor,held,detail,cap){
   return take+' Karma drenado'+(take>=remaining?'. Objeto desfeito.':'.');
 }
 
-function touchedToken(scene,source,sender,name){
-  const found=scene.tokens.filter(token=>knownToken(token,sender)&&norm(token.name)===norm(name)&&distance(scene,source,token)<=2.00001);
+function touchedToken(scene,source,sender,name,data){
+  const found=scene.tokens.filter(token=>knownToken(token,sender)&&norm(token.name)===norm(name)&&nearContact(scene,source,token,data));
   if(found.length!==1)throw Error('Indique o nome único de um token ao toque.');
   return found[0];
 }
-function touchedItem(scene,source,sender,request,name){
+function touchedItem(scene,source,sender,request,name,data){
   const candidates=[source,...(request.drainCarriers??[]).map(id=>scene.tokens.get(id))]
-    .filter(token=>knownToken(token,sender)&&distance(scene,source,token)<=2.00001);
+    .filter(token=>knownToken(token,sender)&&nearContact(scene,source,token,data));
   const members=new Map(candidates.map(token=>[token.actor.uuid,token.actor]));
   const found=[...members.values()].flatMap(actor=>actor.items.filter(item=>['Pertence','Combate','Defesa'].includes(item.type)&&
     (norm(item.name)===norm(name)||item.uuid===name)));
@@ -111,15 +117,15 @@ export async function resolveManaDrain({item,c,record,scene,source,sender,reques
     if(mark)throw Error('Encerre o Dreno de Mana existente antes de preparar outro.');
     if(!karma)throw Error('Informe o Karma de Dreno de Mana.');
     const time=now(),fight=battleInScene(scene);
-    const state={kind:mode.kind,cap:mode.cap,force:karma.force,level:c.reviewedLevel,
-      scene:scene.id,source:source.id,deadline:time+30,end:time+150,round:fight?.round??0,
+    const state={contactReach:mode.contactReach??null,efRatio:mode.efRatio??10,kind:mode.kind,cap:mode.cap,force:karma.force,level:c.reviewedLevel,
+      scene:scene.id,source:source.id,deadline:time+15*(mode.contactTurns??2),end:time+15*(mode.rounds??10),round:fight?.round??0,
       combat:fight?.id??null,whisper:message.whisper};
     await message.update({[status]:'running'});
     await pay(actor,karma);
     await applyMarker(actor,item,{...c,markerKey:marker,effectName:'Dreno de Mana · preparado',manaDrainState:state,
-      effectNote:'Toque o alvo até o fim da próxima rodada.'
-    },source.object,message.id,message.whisper,{clock:'world',endsAt:time+150});
-    await message.update({[status]:'done',content:'<p>Toque uma criatura, objeto ou encanto até o fim da próxima rodada.</p>'});
+      effectNote:'Prazo do contato em rodadas: '+(mode.contactTurns??2)
+    },source.object,message.id,message.whisper,{clock:'world',endsAt:state.end});
+    await message.update({[status]:'done',content:'<p>Toque uma criatura, objeto ou encanto em até '+(mode.contactTurns??2)+' rodadas.</p>'});
     return;
   }
   if(!mark||data.level!==c.reviewedLevel)throw Error('Prepare Dreno de Mana no mesmo nível antes de ativar.');
@@ -132,21 +138,21 @@ export async function resolveManaDrain({item,c,record,scene,source,sender,reques
   const [name,detail]=String(record?.subject??'').split('|').map(value=>value.trim());
   let reply;
   if(mode.kind==='life'){
-    const target=touchedToken(scene,source,sender,name);
+    const target=touchedToken(scene,source,sender,name,data);
     if(target.actor.uuid===actor.uuid||value(target.actor,'ef')<=-16)throw Error('Escolha outra criatura viva.');
-    const res=await transferLiving(actor,target.actor,data.cap,data.force,message.whisper);
+    const res=await transferLiving(actor,target.actor,data.cap,data.force,message.whisper,data.efRatio);
     await mark.update({name:'Dreno de Mana · contato', [patch]:{...data,kind:'life',target:target.id,tickAt:now(),
       lastRound:battleInScene(scene)?.round??0}});
     reply=res.result;
   }else if(mode.kind==='object'){
-    const held=touchedItem(scene,source,sender,request,name);
+    const held=touchedItem(scene,source,sender,request,name,data);
     reply=await transferObject(actor,held,detail,data.cap);
     if(await fromUuid(held.uuid))await mark.update({name:'Dreno de Mana · objeto',[patch]:{...data,kind:'object',item:held.uuid,
       holder:held.actor.uuid,detail,tickAt:now(),lastRound:battleInScene(scene)?.round??0}});
     else await mark.delete();
   }else{
     if(!detail)throw Error('Informe o token e o nome do efeito separados por |.');
-    const target=touchedToken(scene,source,sender,name);
+    const target=touchedToken(scene,source,sender,name,data);
     reply=await touchedEnchantment(actor,target,detail,data.cap);
     await mark.delete();
   }
@@ -193,11 +199,11 @@ export function registerManaDrain(enqueue,activeGM){
         let result;
         if(data.kind==='life'){
           const target=scene.tokens.get(data.target);
-          if(!target?.object||distance(scene,source,target)>2.00001||value(target.actor,'ef')<=-16){await effect.delete();continue;}
-          result=(await transferLiving(actor,target.actor,data.cap,data.force,data.whisper)).result;
+          if(!target?.object||!nearContact(scene,source,target,data)||value(target.actor,'ef')<=-16){await effect.delete();continue;}
+          result=(await transferLiving(actor,target.actor,data.cap,data.force,data.whisper,data.efRatio)).result;
         }else{
           const object=await fromUuid(data.item);
-          const near=scene.tokens.some(token=>token.actor?.uuid===data.holder&&token.object&&distance(scene,source,token)<=2.00001);
+          const near=scene.tokens.some(token=>token.actor?.uuid===data.holder&&token.object&&nearContact(scene,source,token,data));
           if(!object||!near){await effect.delete();continue;}
           result=await transferObject(actor,object,data.detail,data.cap);
           if(!await fromUuid(data.item)){await effect.delete();continue;}

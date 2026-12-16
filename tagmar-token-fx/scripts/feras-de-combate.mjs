@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {MODULE_ID} from './core.mjs';
 import {spellFingerprint} from './catalogue-spell-text.mjs';
 import {center} from './resistance-areas.mjs';
@@ -5,6 +6,9 @@ import {fieldExposureStamp} from './persistent-fields.mjs';
 import {calendarNow} from './timers.mjs';
 import {rollSkillRank} from './seducao-effects.mjs';
 import {reconcileWeatherFields} from './weather-fields.mjs';
+
+import {curseRule} from './curse-editor.mjs';
+import {catalogueSpellData} from './catalogue-spell-data.mjs';
 
 const root='flags.'+MODULE_ID+'.',status=root+'castRequest.status';
 const surgeKey='bruteEnergy',sizeKey='bruteOriginalSize',reductionKey='bruteReduction',deathKey='fullyDisintegrated';
@@ -26,12 +30,14 @@ const profiles=new Map([
   ['<brutamontes efeitos especiais>',['brute','923:2541f2cd3cfb10ea']],
   ['<cerberus efeitos especiais>',['hound','2792:f716ed328075418b']]
 ]);
+const adjusted=i=>fxEnabled()?i?.getFlag(MODULE_ID,'dimensionSettings')?.[1]:undefined;
+const bruteFX=actor=>adjusted(battleBeast(actor)?.item);
 export function battleBeast(actor){
-  if(actor?.type!=='NPC')return null;
+  if(!actor?.items||actor.type!=='NPC'&&!fxEnabled())return null;
   for(const item of actor.items){
     if(item.type!=='Magia')continue;
     const row=profiles.get(fold(item.name));
-    if(row&&spellFingerprint(item.system.efeito?.trim()||item.system.descricao)===row[1])return {kind:row[0],item};
+    if(row&&(actor.type==='NPC'||row[0]==='brute'&&adjusted(item)?.bruteTerm)&&spellFingerprint(item.system.efeito?.trim()||item.system.descricao)===row[1])return {kind:row[0],item};
   }
   return null;
 }
@@ -50,16 +56,16 @@ export function battleBeastWeapon(item){
   return null;
 }
 export function bruteSpellWard(actor,item,c){
-  if(!isBrute(actor)||item.type!=='Magia'||c.nonmagicalPower||!['targets','touch-choice'].includes(c.targetMode))return null;
+  if(!isBrute(actor)||bruteFX(actor)?.bruteDirect===false||item.type!=='Magia'||c.nonmagicalPower||!['targets','touch-choice'].includes(c.targetMode))return null;
   return 'imunidade do Brutamontes a magias diretas';
 }
 export function bruteReduce(actor,damage){
   if(damage<=0||!isBrute(actor))return damage;
-  const percent=Number(actor.getFlag(MODULE_ID,reductionKey))||0;
+  const percent=Number(actor.getFlag(MODULE_ID,reductionKey)??bruteFX(actor)?.brutePct)||0;
   return damage-Math.floor(damage*percent/100);
 }
 export function bruteOrdinaryCritical(actor,result,baseDamage){
-  if(isBrute(actor)&&result.color==='cinza')Object.assign(result,{critical:false,color:'azul',percent:100,damage:baseDamage});
+  if(isBrute(actor)&&bruteFX(actor)?.bruteCrit!==false&&result.color==='cinza')Object.assign(result,{critical:false,color:'azul',percent:100,damage:baseDamage});
   return result;
 }
 function readChange(data,key){
@@ -71,17 +77,17 @@ function writeChange(data,key,value){
 }
 function protectBrute(actor,changes,options){
   if(options.tagmarFxBruteAdjustment||!isBrute(actor)||actor.getFlag(MODULE_ID,deathKey))return;
-  const combat=inBattle(actor),previous=actor.getFlag(MODULE_ID,surgeKey);
+  const combat=inBattle(actor),previous=actor.getFlag(MODULE_ID,surgeKey),s=bruteFX(actor);
   const hp=at(actor,'ef'),hero=at(actor,'eh'),max='system.'+actorField(actor,'ef')+'.max';
-  const rawBody=readChange(changes,hp),body=Number.isFinite(rawBody)?Math.max(-15,rawBody):value(actor,'ef');
+  const rawBody=readChange(changes,hp),body=Number.isFinite(rawBody)?(s?.bruteAlive===false?rawBody:Math.max(-15,rawBody)):value(actor,'ef');
   const rawHero=readChange(changes,hero),loss=Number.isFinite(rawHero)?Math.max(0,value(actor,'eh')-rawHero):0;
   if(Number.isFinite(rawBody)&&rawBody<body)writeChange(changes,hp,body);
   if(!loss&&!(previous?.remaining>0&&body<value(actor,'ef')))return;
-  const base=previous?.base??maximum(actor,'ef'),cap=Math.max(0,310-base);
+  const base=previous?.base??maximum(actor,'ef'),cap=s?.bruteConvert===false?0:s?.bruteCap===0?Infinity:Math.max(0,(s?.bruteCap??310)-base);
   const oldBonus=previous?.bonus??0,remaining=Math.max(0,(previous?.remaining??0)-Math.max(0,value(actor,'ef')-body));
   const addition=min(loss,Math.max(0,cap-oldBonus));
-  const boost={base,bonus:oldBonus+addition,remaining:remaining+addition,giant:!!previous?.giant||rawHero===0,
-    battle:combat?.id??previous?.battle??null,ends:combat?null:previous?.ends??now()+3600};
+  const boost={base,bonus:oldBonus+addition,remaining:remaining+addition,giant:!!previous?.giant||s?.bruteGrow!==false&&rawHero===0,
+    battle:combat?.id??previous?.battle??null,ends:combat?null:previous?.ends??now()+(s?.bruteWait??3600)};
   if(addition){
     writeChange(changes,hp,body+addition);
     writeChange(changes,max,base+boost.bonus);
@@ -108,8 +114,23 @@ async function lowerBrute(actor,state){
     ['system.'+actorField(actor,'ef')+'.max']:state.base,[root+'-='+surgeKey]:null},{tagmarFxBruteAdjustment:true});
   await reflectBruteSize(actor,false);
 }
-const grips=(target,source)=>target.effects.filter(effect=>!effect.disabled&&!effect.isSuppressed&&timer(effect)?.creatureState?.kind===gripKind&&
+const grips=(target,source)=>target.effects.filter(effect=>!effect.disabled&&!effect.isSuppressed&&!timer(effect)?.expired&&timer(effect)?.creatureState?.kind===gripKind&&
   (!source||timer(effect).creatureState.source===source.actor.uuid));
+const houndCache=new WeakMap();
+function houndSettings(actor,key){
+  if(!fxEnabled())return;
+  const power=battleBeast(actor);
+  if(power?.kind!=='hound')return;
+  const item=power.item,edits=item.getFlag(MODULE_ID,'curseEdits');
+  let entry=houndCache.get(item);
+  if(!entry||entry.edits!==edits){
+    const base=catalogueSpellData['<cérberus efeitos especiais>']['2792:f716ed328075418b'];
+    entry={edits,modes:curseRule(item,base).levels[1].variants};
+    houndCache.set(item,entry);
+  }
+  return entry.modes[key]?.houndFx;
+}
+const gripSettings=e=>timer(e).creatureState.fx;
 const holding=source=>source.parent.tokens.some(token=>token.actor&&grips(token.actor,source).length);
 const houndStamp=source=>{
   const data=source.actor.getFlag(MODULE_ID,houndKey),round=stamp(source.parent);
@@ -122,8 +143,16 @@ export async function reserveBattleBeastAttack(source,item,target){
   const kind=battleBeastWeapon(item);
   if(!kind)return;
   const ledger=houndStamp(source),next={...ledger};
+  if(kind.startsWith('hound')&&houndSettings(item.actor,'charge')){
+    if(kind==='hound-paw')next.paws++;
+    if(kind==='hound-bite')next.bites++;
+    if(kind==='hound-tail')next.tail++;
+    await source.actor.setFlag(MODULE_ID,houndKey,next);
+    return;
+  }
   if(kind==='brute-punch'){
-    if(ledger.punches>=4)throw Error('O Brutamontes já usou seus quatro punhos nesta rodada.');
+    const max=bruteFX(item.actor)?.bruteBlows??4;
+    if(max&&ledger.punches>=max)throw Error('Limite de golpes nesta rodada: '+max+'.');
     next.punches++;
   }else if(kind==='hound-tail'){
     if(ledger.tail||!ledger.rear)throw Error('A cauda só pode responder a um ataque recebido pelas costas nesta rodada.');
@@ -146,9 +175,15 @@ export function houndAttackColumn(source,item,target){
   const kind=battleBeastWeapon(item);
   if(!kind||!kind.startsWith('hound')||!target?.actor)return 0;
   const state=houndStamp(source);
-  if(state.mode==='charge'&&state.target===target.id)
-    return kind==='hound-paw'?2*techTotal(item.actor,'carga'):kind==='hound-bite'?techTotal(item.actor,'ataque oportuno'):0;
-  return kind==='hound-bite'&&grips(target.actor,source).length?5:0;
+  const charge=state.chargeFx;
+  const fury=item.actor.effects.find(e=>!e.disabled&&!timer(e)?.expired&&timer(e)?.creatureState?.kind==='cerberus-fury');
+  const bonus=fury?timer(fury).creatureState.fx?.bonus??0:0;
+  if(state.mode==='charge'&&state.target===target.id){
+    if(kind==='hound-paw'&&(!charge||state.paws<=1))return bonus+(charge?.factor??2)*techTotal(item.actor,'carga')+(charge?.paw??0);
+    if(kind==='hound-bite'&&(!charge||state.bites<=1))return bonus+(charge?.opportunity===false?0:techTotal(item.actor,'ataque oportuno'))+(charge?.bite??0);
+  }
+  const grip=kind==='hound-bite'&&grips(target.actor,source)[0];
+  return bonus+(grip?(gripSettings(grip)?.advantage??5):0);
 }
 const strong=(target,body,hero,result)=>value(target.actor,'ef')<body||result.percent>=100&&value(target.actor,'eh')<hero;
 function rear(source,target){
@@ -161,49 +196,55 @@ export async function reactHoundHit(source,target,body,hero,result){
   if(!isHound(target.actor)||!target.document?.parent)return;
   const ledger=houndStamp(target.document);
   if(rear(target.document,source))await target.actor.setFlag(MODULE_ID,houndKey,{...ledger,rear:true});
-  if(strong(target,body,hero,result)){
-    for(const doc of target.document.parent.tokens)if(doc.actor)
-      for(const effect of grips(doc.actor,target.document))await effect.delete();
-  }
+  for(const doc of target.document.parent.tokens)if(doc.actor)
+    for(const effect of grips(doc.actor,target.document)){
+      const g=gripSettings(effect);
+      if(g?.hit!==false&&(value(target.actor,'ef')<body||result.percent>=(g?.percent??100)&&value(target.actor,'eh')<hero))await effect.delete();
+    }
 }
 export async function houndAfterHit({weapon,token,source,beforeEF,beforeEH,result,message,applyMarker}){
   source??=location(weapon.actor).find(doc=>doc.parent===token.document.parent);
-  if(!source||!strong(token,beforeEF,beforeEH,result)||!alive(token.actor))return;
-  const ledger=houndStamp(source),kind=battleBeastWeapon(weapon),item=battleBeast(weapon.actor).item;
-  if(kind==='hound-paw'&&ledger.mode==='charge'&&result.percent>=100){
+  if(!source||!alive(token.actor))return;
+  const ledger=houndStamp(source),kind=battleBeastWeapon(weapon),item=battleBeast(weapon.actor).item,fx=ledger.chargeFx;
+  if(!fx&&!strong(token,beforeEF,beforeEH,result))return;
+  if(kind==='hound-paw'&&ledger.mode==='charge'&&result.percent>=(fx?.percent??100)&&
+    (!fx||fx.fall&&ledger.paws===1&&ledger.target===token.id)){
     const weight=Number(String(token.actor.system.peso).replace(/\s*kg/iu,'').replace(',','.'));
     const mass=Number(String(weapon.actor.system.peso).replace(/\s*kg/iu,'').replace(',','.'));
-    if(weight>0&&mass>0&&weight<=mass*2)await applyMarker(token.actor,item,{reviewedLevel:1,conditionStatus:'prone',
-      duration:1,unit:'rounds',effectName:'Cérberus · derrubado pela carga',effectNote:'A carga devastadora derrubou o alvo.'
+    if(fx||weight>0&&mass>0&&weight<=mass*2)await applyMarker(token.actor,item,{reviewedLevel:1,conditionStatus:'prone',
+      duration:fx?.rounds??1,unit:'rounds',effectName:'Cérberus · derrubado pela carga',effectNote:'A carga devastadora derrubou o alvo.'
     },token,message.id,message.whisper);
   }else if(kind==='hound-bite'&&ledger.mode!=='charge')
     await weapon.actor.setFlag(MODULE_ID,houndKey,{...ledger,struck:[...new Set([...ledger.struck,token.id])]});
 }
 export function houndEvocationPenalty(actor){
-  return actor?grips(actor).length?3:0:0;
+  return actor?Math.max(0,...grips(actor).map(effect=>gripSettings(effect)?.magic??3)):0;
 }
 export async function tryHoundEscape(item){
   if(item.type!=='Habilidade'||fold(item.name)!=='escapar'||!item.actor)return false;
   const effects=grips(item.actor);
   if(!effects.length)return false;
-  if(await rollSkillRank(item)>=3)for(const effect of effects)await effect.delete();
+  const rank=await rollSkillRank(item);
+  for(const effect of effects)if(rank>=(gripSettings(effect)?.escape??3))await effect.delete();
   return true;
 }
 export function houndPerceptionColor(item,color){
   if(!isHound(item.actor)||item.type!=='Habilidade'||item.system.atributo!=='PER'&&fold(item.name)!=='usar os sentidos')return color;
   const rank=['branco','amarelo','laranja','vermelho','azul','roxo'],order=rank.indexOf(color);
-  return order>=0?rank[min(order+1,rank.length-1)]:color;
+  return order>=0?rank[min(order+(houndSettings(item.actor,'vision')?.perception??1),rank.length-1)]:color;
 }
 export async function markCerberusCritical({actor,token,item,criticalKind,message,applyMarker}){
   if(!isHound(actor)||!alive(actor)||!item||!applyMarker)return;
-  const type=fold(criticalKind).toUpperCase();
+  const type=fold(criticalKind).toUpperCase(),fx=houndSettings(actor,'critical');
   if(['CD','DESARMADO','COMBATE DESARMADO','SEM ARMA'].includes(type)){
+    if(fx?.knock===false)return;
     const count=Number(actor.getFlag(MODULE_ID,headKey))||0;
-    await actor.setFlag(MODULE_ID,headKey,min(3,count+1));
+    await actor.setFlag(MODULE_ID,headKey,min(fx?.heads??3,count+1));
     return;
   }
-  await applyMarker(actor,item,{reviewedLevel:1,markerKey:'cerberus-lethal-critical',duration:1,unit:'minutes',
-    effectName:'Cérberus · ferimento crítico fatal',creatureState:{kind:'cerberus-fatal'},effectNote:'O ferimento mata o Cérberus em um minuto.'
+  if(fx?.lethal===false)return;
+  await applyMarker(actor,item,{reviewedLevel:1,markerKey:'cerberus-lethal-critical',duration:fx?.delay??60,unit:'seconds',
+    effectName:'Cérberus · ferimento crítico fatal',creatureState:{kind:'cerberus-fatal'},effectNote:'O ferimento será fatal em '+(fx?.delay??60)+' segundos.'
   },token,message.id,message.whisper);
 }
 export async function advanceHound(actor,state,now){
@@ -216,20 +257,28 @@ export async function advanceHound(actor,state,now){
 }
 async function houndAction({item,c,source,scene,targetIds,message,applyMarker}){
   const {actor}=item,action=c.combatBeast,target=scene.tokens.get(targetIds[0]),ledger=houndStamp(source);
+  const fx=c.houndFx;
+  if(action==='heads'&&fx){
+    await actor.unsetFlag(MODULE_ID,headKey);
+    return report(message,'Cabeças em atividade: '+fx.heads+'.');
+  }
   if(action==='charge'){
-    if(!target?.actor||ledger.mode||ledger.tail||!techTotal(actor,'carga'))throw Error('Marque o alvo e declare a carga antes de atacar.');
-    await actor.setFlag(MODULE_ID,houndKey,{...ledger,mode:'charge',target:target.id});
+    if(!target?.actor||!fx&&(ledger.mode||ledger.tail||!techTotal(actor,'carga')))throw Error('Marque o alvo e declare a carga antes de atacar.');
+    await actor.setFlag(MODULE_ID,houndKey,{...ledger,mode:'charge',target:target.id,...(fx?{chargeFx:fx,paws:0,bites:0}:{})});
     return report(message,'Carga devastadora pronta: patada de abertura e, em seguida, uma mordida com Ataque Oportuno.');
   }
   if(action==='grip'){
-    if(!target?.actor||!ledger.struck.includes(target.id)||holding(source)||ledger.bites>=houndHeadCount(actor))
+    if(fx&&(!target?.actor||grips(target.actor,source).length))throw Error('Marque uma vítima livre.');
+    if(!fx&&(!target?.actor||!ledger.struck.includes(target.id)||holding(source)||ledger.bites>=houndHeadCount(actor)))
       throw Error('Marque a vítima de uma mordida forte recente e deixe uma cabeça livre para segurar.');
     await applyMarker(target.actor,item,{reviewedLevel:1,markerKey:source.uuid,effectName:'Cérberus · agarrado',
-      effectCondition:'Até Escapar Médio ou um golpe forte contra o Cérberus',conditionStatus:'restrained',blocksMovement:true,
-      combatModifier:-3,influenceSkill:{attributes:['AGI','FOR','FIS'],value:-3},creatureState:{kind:gripKind,source:actor.uuid},
-      effectNote:'−3 nas atividades físicas e na evocação. Escapar fica livre.'
+      ...(fx?.timed?{duration:c.duration,unit:c.unit}:{effectCondition:'Até escapar ou ser solto'}),
+      ...(fx?.hold===false?{}:{conditionStatus:'restrained',blocksMovement:true}),
+      combatModifier:fx?.combat??-3,influenceSkill:{attributes:['AGI','FOR','FIS'],value:fx?.skill??-3,...(fx?{except:'Escapar'}:{})},
+      creatureState:{kind:gripKind,source:actor.uuid,...(fx?{fx}:{})},
+      effectNote:'Combate '+(fx?.combat??-3)+', habilidades físicas '+(fx?.skill??-3)+', redução de FA '+(fx?.magic??3)+'. Escapar fica livre.'
     },target.object,message.id,message.whisper);
-    return report(message,'Uma cabeça segura a vítima. Mordidas contra ela recebem +5.');
+    return report(message,'Uma cabeça segura a vítima. Ajuste de mordida: '+(fx?.advantage??5)+'.');
   }
   if(action==='release'){
     const effect=target?.actor&&grips(target.actor,source)[0];
@@ -238,6 +287,15 @@ async function houndAction({item,c,source,scene,targetIds,message,applyMarker}){
     return report(message,'Vítima solta.');
   }
   if(action==='fury'){
+    if(fx){
+      const prior=actor.effects.find(e=>!e.disabled&&!timer(e)?.expired&&timer(e)?.creatureState?.kind==='cerberus-fury');
+      if(prior){await prior.delete();return report(message,'Fúria encerrada.')}
+      await applyMarker(actor,item,{reviewedLevel:1,effectName:'Cérberus · Fúria',markerKey:'cerberus-fury',
+        ...(fx.timed?{duration:c.duration,unit:c.unit}:{effectCondition:fx.finish?'Até o fim do combate':'Até desativar'}),
+        creatureState:{kind:'cerberus-fury',fx,...(fx.finish?{combat:inBattle(actor)?.id}:{})},
+        effectNote:'+'+fx.bonus+' coluna(s) de ataque.'},source.object,message.id,message.whisper);
+      return report(message,'Cérberus em Fúria, +'+fx.bonus+' coluna(s).');
+    }
     if(value(actor,'ef')>maximum(actor,'ef')/2)throw Error('A Fúria só fica disponível ao atingir metade da EF.');
     const available=actor.items.find(doc=>doc.type==='Tecnica_Combate'&&fold(doc.name)==='furia');
     if(!available)throw Error('A técnica Fúria precisa estar na ficha.');
@@ -259,20 +317,25 @@ async function switchVision(source,message){
     'sight.visionMode':'darkvision','sight.enabled':true});
   return report(message,isBrute(source.actor)?'Visão térmica ativa. A mesa confirma sinais de calor e barreiras.':'Visão Noturna ativa.');
 }
+const bruteField=s=>({kind:'earthquake',preparation:0,weight:s.quakeLimit,penalty:s.stormPenalty,physicalDifficulty:s.quakePhysical,onlyGround:s.quakeGround,
+  acrobatics:[[s.quakeMedium,3],[s.quakeEasy,2]].filter(([kg])=>kg>0),note:s.note});
 async function tremor({item,scene,source,applyMarker,message,weather,rounds=15}){
-  const origin=center(source),stampNow=stamp(scene);
-  if(!origin||!canvas.ready||canvas.scene.id!==scene.id||source.getFlag(MODULE_ID,'bruteTremor')===stampNow)return;
-  const c={weatherField:weather,reviewedLevel:1,effectName:'Brutamontes · tremor',distance:10,duration:rounds,unit:'rounds'};
+  const origin=center(source),stampNow=stamp(scene),s=adjusted(item),radius=s?.bruteDist??10;
+  rounds=s?.bruteTerm??rounds;
+  if(s)weather=bruteField(s);
+  if(!origin||!canvas.ready||canvas.scene.id!==scene.id||s?.bruteOnce!==false&&source.getFlag(MODULE_ID,'bruteTremor')===stampNow)return false;
+  const c={weatherField:weather,reviewedLevel:1,effectName:'Brutamontes · tremor',distance:radius,duration:rounds,unit:'rounds'};
   await applyMarker(item.actor,item,{reviewedLevel:1,duration:rounds,unit:'rounds',effectName:c.effectName,markerKey:message.id,
-    effectNote:'A cada rodada, resolva Acrobacias e o impacto do terreno pelo efeito de Terremoto 10 em até 10 m.'
+    effectNote:'A cada rodada, resolva Acrobacias e o impacto do terreno em até '+radius+' m.'
   },source.object,message.id,message.whisper);
   await scene.setFlag(MODULE_ID,'weatherFields',[...(scene.getFlag(MODULE_ID,'weatherFields')??[]),{
     ...weather,id:message.id,itemUuid:item.uuid,name:c.effectName,img:item.img,level:1,casterUuid:item.actor.uuid,force:Number(item.actor.system.estagio),
     clock:'world',started:game.time.worldTime,endsAt:game.time.worldTime+rounds*15,ready:game.time.worldTime,
-    sourceId:source.id,radius:10,x:origin.x,y:origin.y,inside:[],hits:{},resistance:{},whisper:message.whisper
+    sourceId:source.id,radius,x:origin.x,y:origin.y,inside:[],hits:{},resistance:{},whisper:message.whisper
   }]);
   await source.setFlag(MODULE_ID,'bruteTremor',stampNow);
   await reconcileWeatherFields(scene,applyMarker);
+  return true;
 }
 export async function resolveCombatBeast(ctx){
   const {item,c,source,scene,request,record,sender,message}=ctx,action=c.combatBeast;
@@ -281,6 +344,10 @@ export async function resolveCombatBeast(ctx){
   if(action==='vision')return switchVision(source,message);
   if(profile.kind==='hound')return houndAction(ctx);
   if(action==='reduction'){
+    if(sender.isGM&&adjusted(item)&&!record?.subject?.trim()){
+      if(item.actor.getFlag(MODULE_ID,reductionKey)!=null)await item.actor.unsetFlag(MODULE_ID,reductionKey);
+      return report(message,'Redução inicial restaurada: '+adjusted(item).brutePct+'%.');
+    }
     const percent=Number(record?.subject);
     if(!sender.isGM||!Number.isInteger(percent)||percent<0||percent>100)throw Error('O mestre informa a redução em porcentagem, de 0 a 100.');
     await item.actor.setFlag(MODULE_ID,reductionKey,percent);
@@ -295,14 +362,16 @@ export async function resolveCombatBeast(ctx){
     return report(message,'Desintegração total confirmada. A alma foi libertada.');
   }
   if(action==='jump'){
-    const point=request.origin,start=center(source),scale=scene.grid.size/scene.grid.distance;
-    if(!point||!start||Math.hypot(point.x-start.x,point.y-start.y)>200*scale+0.001||
-      !scene.dimensions.rect.contains(point.x,point.y))throw Error('Escolha um ponto na cena a até 200 m.');
+    const point=request.origin,start=center(source),scale=scene.grid.size/scene.grid.distance,s=adjusted(item);
+    if(!point||!start||s?.limited!==false&&Math.hypot(point.x-start.x,point.y-start.y)>(s?.reach??200)*scale+0.001||
+      !scene.dimensions.rect.contains(point.x,point.y))throw Error('Escolha um ponto válido na cena e confira o alcance do salto.');
     await source.update({x:Math.round(point.x-source.width*scene.grid.size/2),y:Math.round(point.y-source.height*scene.grid.size/2)},
       {animate:false,tagmarFxForcedMovement:true,tagmarFxBruteJump:true});
   }
-  await tremor({...ctx,weather:c.bruteTremor});
-  return report(message,action==='jump'?'Salto concluído sem dano de queda. Tremor de 10 m no local de chegada.':'Tremor de 10 m ao redor.');
+  const s=adjusted(item);
+  if(action==='jump'&&s?.bruteJump===false)return report(message,'Salto concluído.');
+  const done=await tremor({...ctx,weather:c.bruteTremor});
+  return report(message,(action==='jump'?'Salto concluído. ':'')+(done?'Tremor de '+(s?.bruteDist??10)+' m.':'Sem novo tremor nesta rodada.'));
 }
 export function registerBattleBeasts(enqueue,isGM,applyMarker,weather){
   Hooks.on('preUpdateActor',protectBrute);
@@ -318,7 +387,8 @@ export function registerBattleBeasts(enqueue,isGM,applyMarker,weather){
       const actors=new Map(combat.combatants.filter(row=>row.actor&&isBrute(row.actor)).map(row=>[row.actor.uuid,row.actor]));
       for(const actor of actors.values()){
         const hero=value(actor,'eh'),max=maximum(actor,'eh');
-        if(Number.isFinite(hero)&&hero<max&&alive(actor))await actor.update({[at(actor,'eh')]:min(max,hero+1)});
+        const regen=bruteFX(actor)?.bruteHeal??1;
+        if(regen&&Number.isFinite(hero)&&hero<max&&alive(actor))await actor.update({[at(actor,'eh')]:min(max,hero+regen)});
       }
     });
   });
@@ -329,7 +399,7 @@ export function registerBattleBeasts(enqueue,isGM,applyMarker,weather){
       const actors=new Map(candidates.filter(Boolean).map(actor=>[actor.uuid,actor]));
       for(const actor of actors.values()){
         const context=actor.getFlag(MODULE_ID,surgeKey);
-        if(context?.battle===combat.id)await actor.setFlag(MODULE_ID,surgeKey,{...context,battle:null,ends:now()+3600});
+        if(context?.battle===combat.id)await actor.setFlag(MODULE_ID,surgeKey,{...context,battle:null,ends:now()+(bruteFX(actor)?.bruteWait??3600)});
         for(const effect of actor.effects.filter(effect=>timer(effect)?.creatureState?.kind==='cerberus-fury'&&
           timer(effect).creatureState.combat===combat.id))await effect.delete();
       }
@@ -351,12 +421,12 @@ export function registerBattleBeasts(enqueue,isGM,applyMarker,weather){
     });
   });
   Hooks.on('updateToken',(source,changes,options)=>{
-    if(!isGM()||options.tagmarFxForcedMovement||options.tagmarFxBruteJump||!isBrute(source.actor)||
+    if(!isGM()||options.tagmarFxForcedMovement||options.tagmarFxBruteJump||!isBrute(source.actor)||bruteFX(source.actor)?.bruteAuto===false||
       !['x','y','elevation'].some(key=>key in changes)||source.elevation>0||!canvas.ready||canvas.scene.id!==source.parent.id||
-      source.getFlag(MODULE_ID,'bruteTremor')===stamp(source.parent))return;
+      bruteFX(source.actor)?.bruteOnce!==false&&source.getFlag(MODULE_ID,'bruteTremor')===stamp(source.parent))return;
     void enqueue(async()=>{
       const item=battleBeast(source.actor)?.item;
-      if(!item||!alive(source.actor)||source.getFlag(MODULE_ID,'bruteTremor')===stamp(source.parent))return;
+      if(!item||!alive(source.actor)||adjusted(item)?.bruteOnce!==false&&source.getFlag(MODULE_ID,'bruteTremor')===stamp(source.parent))return;
       const message=await ChatMessage.create({content:'<p>O movimento do Brutamontes faz o chão tremer.</p>'});
       await tremor({item,scene:source.parent,source,applyMarker,message,weather});
     });

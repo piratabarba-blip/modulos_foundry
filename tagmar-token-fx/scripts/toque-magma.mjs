@@ -38,7 +38,7 @@ export function validateMagmaWeapon(actor,choice){
   return weapon;
 }
 
-async function weaponResists(weapon,rm,force,whisper){
+export async function weaponResists(weapon,rm,force,whisper){
   const actor=weapon.actor,roll=await new Roll('1d20').evaluate();
   const diff=rm-force;
   const fallback=diff===0?11:diff>0?Math.max(1,11-[1,2,3,5,7,9,11,13,15,Infinity].findIndex(bound=>diff<=bound)-1):
@@ -64,7 +64,7 @@ export async function resolveMagmaEnchantment({item,c,choice,token,message,karma
     if(!resisted)await applyMarker(actor,item,{...c,
       effectName:item.name+' '+c.reviewedLevel+' · '+weapon.name,
       effectNote:'+'+c.magmaEnchantDamage+' no dano de acertos com esta arma. Após dez rodadas, ela vira cinzas.',
-      useKey:'toque-magma:'+weapon.id,attackAugment:{weaponId:weapon.id,damage:c.magmaEnchantDamage},
+      useKey:'toque-magma:'+weapon.id,attackAugment:{...c.attackAugment,weaponId:weapon.id,damage:c.magmaEnchantDamage+(c.attackAugment?.damage??0)},
       magmaWeapon:{id:weapon.id,name:weapon.name,whisper:[...message.whisper]}
     },token,message.id,message.whisper,{castKarma:karma.spent});
     await message.update({[flag]:'done',content:'<p>Toque de Magma · '+(resisted?'A arma resistiu.':'Bônus registrado em Efeitos.')+

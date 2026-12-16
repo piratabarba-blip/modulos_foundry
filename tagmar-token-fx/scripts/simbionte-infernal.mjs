@@ -25,7 +25,7 @@ const documentPair=async row=>({hostToken:await fromUuid(row.hostToken),demonTok
 const itemKey='symbiosisControl';
 
 export const symbiosisRank=actor=>tiers.findLast(tier=>baseStage(actor)>=tier.stage)?.rank;
-export const symbiosisImmune=actor=>Boolean(record(actor)?.role==='host');
+export const symbiosisImmune=actor=>Boolean(record(actor)?.role==='host'&&record(actor)?.fx?.immune!==false);
 export function assertSymbiontDomination(actor,rank){
   if(record(actor)||rank!==symbiosisRank(actor))throw Error('Use o Domínio Mental do Tipo correto antes de iniciar a simbiose.');
 }
@@ -33,6 +33,7 @@ export function assertSymbiontDomination(actor,rank){
 export function assertSymbiosisUse(item){
   const row=record(item.actor);
   if(!row||!['Magia','Tecnica_Combate','Combate','Habilidade'].includes(item.type)||item.getFlag(MODULE_ID,itemKey))return;
+  if(row.fx)return;
   if(row.role==='demon')throw Error('Durante a simbiose, as ações são feitas pela ficha do hospedeiro.');
   if(row.controller==='demon'&&!game.user.isGM)throw Error('O simbionte controla as ações do hospedeiro.');
   const divine=origin=>fold(origin).includes('sacerdot');
@@ -42,17 +43,23 @@ export function assertSymbiosisUse(item){
 
 
 async function writePair(hostToken,demonToken,entry){
-  const host=hostToken.actor,demon=demonToken.actor,mode=controller(host,demon,entry.controller),contested=disputed(host,demon);
-  const rank=symbiosisRank(demon),bonus=tiers[rank-1].bonus,shell=mode==='host'&&entry.shell;
+  const host=hostToken.actor,demon=demonToken.actor,f=entry.fx;
+  const diff=baseStage(host)-baseStage(demon);
+  const contested=f?(f.control==='contest'||f.control==='stage'&&Math.abs(diff)<f.difference):disputed(host,demon);
+  const mode=!f?controller(host,demon,entry.controller):contested?entry.controller:
+    f.control==='stage'?(diff>0?'host':'demon'):f.control;
+  const rank=f?(baseStage(demon)>=f.stage3?3:baseStage(demon)>=f.stage2?2:1):symbiosisRank(demon);
+  const bonus=f?f['bonus'+rank]:tiers[rank-1].bonus,shell=(f||mode==='host')&&entry.shell;
   const next={...entry,controller:mode,contested,rank,shell,
-    nextRM:contested?(entry.nextRM??now()+week):null};
+    nextRM:contested?(entry.nextRM??now()+(f?.interval??week)):null};
   const effect=effectOf(host,entry.id);
-  const note=(mode==='host'?'Hospedeiro controla.':'Simbionte controla.')+' '+(contested?'Experiência dividida igualmente. RM semanal.':
+  const note=(mode==='host'?'Hospedeiro controla.':'Simbionte controla.')+' '+(contested?(f?'Controle em disputa.':'Experiência dividida igualmente. RM semanal.'):
     mode==='host'?'Toda a experiência fica com o hospedeiro.':'Toda a experiência fica com o simbionte.')+
     ' Estágio efetivo +'+bonus+'. '+(shell?'Armadura escarlate e negra invocada.':'')+
     ' A mestragem ajusta as escolhas de progressão, aparência e estatísticas correspondentes.';
   if(effect)await effect.update({
-    changes:[{key:'system.estagio',mode:2,value:String(bonus),priority:20}],
+    changes:[{key:'system.estagio',mode:2,value:String(bonus),priority:20},
+      ...(shell&&f?.armor?[{key:'system.d_ativa.valor',mode:2,value:String(f.armor),priority:20}]:[])],
     [path+'spellTimer.note']:note
   });
   await host.setFlag(MODULE_ID,flag,{...next,role:'host'});
@@ -84,16 +91,17 @@ async function endSymbiosis(entry,{destroy=false,damage=0}={}){
   }
 }
 
-async function beginSymbiosis({source,target,item,message,applyMarker}){
+async function beginSymbiosis({source,target,item,message,applyMarker,fx}){
   const demon=source.actor,host=target?.actor;
-  if(!symbiosisRank(demon)||dead(demon)||dead(host)||host.uuid===demon.uuid||record(demon)||record(host)||
-    !Number.isSafeInteger(baseStage(host))||edgeDistance(source.parent,source,target,{elevation:true})>1.5+0.00001)
-    throw Error('Marque um humanoide vivo adjacente, com ambos os participantes livres de outro vínculo.');
+  if(!host||host.uuid===demon.uuid||record(demon)||record(host)||!Number.isSafeInteger(baseStage(host)))
+    throw Error('Marque outra ficha. Os dois participantes precisam estar sem vínculo anterior.');
+  if(!fx&&(!symbiosisRank(demon)||dead(demon)||dead(host)||edgeDistance(source.parent,source,target,{elevation:true})>1.5+0.00001))
+    throw Error('Marque um humanoide vivo adjacente.');
   const raw=item.toObject();
   for(const field of ['_id','_stats','folder','ownership','sort'])delete raw[field];
-  const [action]=await host.createEmbeddedDocuments('Item',[{...raw,effects:[],flags:{[MODULE_ID]:{[itemKey]:message.id}}}]);
+  const [action]=await host.createEmbeddedDocuments('Item',[{...raw,effects:[],flags:{[MODULE_ID]:{[itemKey]:message.id,...(fx?{curseEdits:item.getFlag(MODULE_ID,'curseEdits')??[]}:{} )}}}]);
   const state={id:message.id,hostToken:target.uuid,demonToken:source.uuid,controller:'demon',nextRM:null,
-    shell:false,notified:false,controlItem:action.id,wasHidden:source.hidden};
+    shell:false,notified:false,...(fx?{fx}:{}),controlItem:action.id,wasHidden:source.hidden};
   try{
     await applyMarker(host,item,{markerKey:state.id,reviewedLevel:1,effectName:'Simbiose Infernal',
       effectCondition:'Até o fim da simbiose',effectNote:'Simbiose em curso.'},target.object,message.id,message.whisper);
@@ -111,24 +119,25 @@ export async function checkSymbiosisControl({item,c,source,targetIds,scene,recor
   if(!sender.isGM)throw Error('A mestragem conduz a simbiose e seus testes.');
   const action=c.symbiosisAction,actor=item.actor;
   let note;
-  if(action==='join')note=await beginSymbiosis({source,target:scene.tokens.get(targetIds[0]),item,message,applyMarker});
+  if(action==='join')note=await beginSymbiosis({source,target:scene.tokens.get(targetIds[0]),item,message,applyMarker,fx:c.fusion});
   else{
     const entry=record(actor);
     if(!entry)throw Error('A ficha está livre de simbiose.');
     const {hostToken,demonToken}=await documentPair(entry),host=hostToken?.actor,demon=demonToken?.actor;
-    if(dead(host)||dead(demon))throw Error('Um dos participantes não está disponível.');
+    const fx=entry.fx;
+    if(!fx&&(dead(host)||dead(demon)))throw Error('Um dos participantes não está disponível.');
     if(action==='weekly'){
-      const force=Number(input?.subject);
-      if(!disputed(host,demon)||entry.nextRM===null||entry.nextRM>now()||!input?.subject||!Number.isSafeInteger(force)||force<0)
-        throw Error('A RM só fica disponível após uma semana disputada. A mestragem informa a FA da simbiose.');
-      const roll=await host._rollResistencia(force,'Magía',{whisper:message.whisper});
+      const force=fx?.force??Number(input?.subject);
+      if(!entry.contested||entry.nextRM===null||entry.nextRM>now()||!fx&&(!input?.subject||!Number.isSafeInteger(force)||force<0))
+        throw Error('Confira se o vínculo está em disputa e se o intervalo já terminou.');
+      const roll=fx?.roll===false?{success:entry.controller!=='host'}:await host._rollResistencia(force,'Magía',{whisper:message.whisper});
       if(typeof roll?.success!=='boolean')throw Error('O teste de RM não retornou resultado.');
-      note=await writePair(hostToken,demonToken,{...entry,controller:roll.success?'host':'demon',nextRM:now()+week,notified:false});
+      note=await writePair(hostToken,demonToken,{...entry,controller:roll.success?'host':'demon',nextRM:now()+(fx?.interval??week),notified:false});
     }else if(action==='armor'){
-      if(entry.controller!=='host')throw Error('O hospedeiro precisa ter o controle da simbiose para invocar a armadura.');
+      if(!fx&&entry.controller!=='host')throw Error('O hospedeiro precisa ter o controle da simbiose para invocar a armadura.');
       note=await writePair(hostToken,demonToken,{...entry,shell:!entry.shell});
     }else if(action==='leave'){
-      if(entry.controller!=='demon'||disputed(host,demon))throw Error('A saída voluntária exige controle pleno do simbionte sobre um hospedeiro mais fraco.');
+      if(!fx&&(entry.controller!=='demon'||disputed(host,demon)))throw Error('A saída voluntária exige controle pleno do simbionte sobre um hospedeiro mais fraco.');
       await endSymbiosis(entry);
       note='O simbionte abandonou o hospedeiro. O indivíduo volta à ficha sem o acréscimo de Estágio.';
     }
@@ -138,14 +147,15 @@ export async function checkSymbiosisControl({item,c,source,targetIds,scene,recor
 
 export async function trySymbiosisExorcism(target,level,message){
   const row=record(target);
-  if(row?.role!=='host'||![8,10].includes(level))return;
+  if(row?.role!=='host'||![row.fx?.minor??8,row.fx?.major??10].includes(level))return;
   const {demonToken}=await documentPair(row),demon=demonToken?.actor;
   if(!demon)return;
   const roll=await demon._rollResistencia(level,'Magía',{whisper:message.whisper});
   if(typeof roll?.success!=='boolean')throw Error('A RM do Simbionte Infernal não retornou resultado.');
   if(roll.success)return 'O simbionte passou na RM e permanece no hospedeiro';
-  await endSymbiosis(row,{damage:level===10?50:0});
-  return 'O simbionte falhou na RM e foi expulso'+(level===10?', sofrendo 50 pontos de dano':'');
+  const damage=level===(row.fx?.major??10)?(row.fx?.damage??50):0;
+  await endSymbiosis(row,{damage});
+  return 'O simbionte falhou na RM e foi expulso'+(damage?', sofrendo '+damage+' pontos de dano':'');
 }
 
 export function registerSymbiosis(enqueue,isGM){
@@ -159,7 +169,7 @@ export function registerSymbiosis(enqueue,isGM){
       if(live?.id!==row.id)return;
       const {hostToken,demonToken}=await documentPair(live);
       if(dead(demonToken?.actor)||dead(hostToken?.actor)){
-        await endSymbiosis(live,{destroy:dead(hostToken?.actor)&&live.controller==='host'&&!live.contested});
+        await endSymbiosis(live,{destroy:live.fx?.death!==false&&dead(hostToken?.actor)&&live.controller==='host'&&!live.contested});
       }else if(stageChanged)await writePair(hostToken,demonToken,live);
     });
   });
@@ -170,11 +180,11 @@ export function registerSymbiosis(enqueue,isGM){
         .filter(Boolean).map(actor=>[actor.uuid,actor]));
       for(const actor of actors.values()){
         const row=record(actor);
-        if(row?.role!=='host'||!row.contested||row.notified||now()<row.nextRM)continue;
+        if(row?.role!=='host'||!row.contested||row.fx?.interval===0||row.notified||now()<row.nextRM)continue;
         const {hostToken,demonToken}=await documentPair(row);
         if(record(demonToken?.actor)?.id!==row.id||record(hostToken?.actor)?.id!==row.id)continue;
         await writePair(hostToken,demonToken,{...row,notified:true});
-        await ChatMessage.create({content:'<p>'+escape(actor.name)+' pode rolar a RM semanal da Simbiose Infernal.</p>',whisper:gmRecipients()});
+        await ChatMessage.create({content:'<p>'+escape(actor.name)+' pode disputar o controle da Simbiose Infernal.</p>',whisper:gmRecipients()});
       }
     });
   });

@@ -19,7 +19,7 @@ export async function recalculateNativeBonuses(actor,utils){
     pertences_transporte:items.filter(i=>i.type==='Pertence'&&i.system.inTransport),transportes:items.filter(i=>i.type==='Transporte')};
   // Fachada de leitura: Actor.items é não configurável no Foundry. Um Proxy
   // sobre o Actor não pode devolver outra coleção para essa propriedade.
-  const document={...context,get system(){return actor.system;},
+  const document={...context,get system(){return actor.system;},get flags(){return actor.flags;},
     getFlag:actor.getFlag.bind(actor),
     deleteEmbeddedDocuments:actor.deleteEmbeddedDocuments.bind(actor)};
   const data={document,items,options:{editable:true}},update={},itemUpdates=[];
@@ -68,11 +68,14 @@ export async function syncNativeBonuses(actor,utilities=null){
   if(!['Personagem','NPC'].includes(actor.type))return;
   const now=calendarNow(game),desired=[];
   const strongest=new Map(),tattoos=new Map();
+  let sacredDefense;
   for(const effect of docs(actor.effects)){
     const state=effect.getFlag(MODULE_ID,'spellTimer');
     if(!state||!active(effect,state,state.clock==='world'?game.time.worldTime:now))continue;
     for(const row of state.bonuses??[]){
       if(!native(row.attribute)||!(Number(row.value)>0))continue;
+      if(state.sanctify?.bestOnly&&row.attribute==='DEF'&&(!sacredDefense||sacredDefense.value<Number(row.value)))
+        sacredDefense={id:effect.id,value:Number(row.value)};
       if(!state.traditionTattoo){strongest.set(row.attribute,Math.max(strongest.get(row.attribute)??0,Number(row.value)));continue;}
       const selected=tattoos.get(row.attribute);
       if(!selected||selected.value<Number(row.value))tattoos.set(row.attribute,{id:effect.id,value:Number(row.value)});
@@ -84,6 +87,7 @@ export async function syncNativeBonuses(actor,utilities=null){
       if(!native(row.attribute)||!Number.isFinite(Number(row.value))||Number(row.value)===0)continue;
       desired.push({name:`${effect.name} · ${bonusLabel(row.attribute)}`,type:'Efeito',img:effect.img,
         system:{atributo:row.attribute,tipo:'+',valor:Number(row.value),ativo:active(effect,timer,timer.clock==='world'?game.time.worldTime:now)&&
+          (!timer.sanctify?.bestOnly||row.attribute!=='DEF'||sacredDefense?.id===effect.id)&&
           (!timer.traditionTattoo||tattoos.get(row.attribute)?.id===effect.id&&(strongest.get(row.attribute)??0)<Number(row.value))&&
           (!timer.metalDefenseItem||metalProtectionEquipped(actor,timer.metalDefenseItem))},
         flags:{[MODULE_ID]:{spellBonus:{effectId:effect.id,index}}}});

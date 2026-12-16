@@ -11,14 +11,15 @@ export async function createLegend(item,c,source,message,record,force,applyMarke
   const legend={...c.legend,force,subject:record.subject,story:record.trigger};
   await applyMarker(item.actor,item,{...c,markerKey,
     effectName:item.name+' · '+record.subject,
-    effectNote:c.effectNote+' Lenda e local: '+record.trigger},
+    effectNote:(legend.info??c.effectNote)+' Lenda e local: '+record.trigger},
     source.object,message.id,message.whisper,{legend});
   const button=(action,label)=>'<button type="button" data-legend-action="'+action+'">'+label+'</button>';
   return '<p><strong>'+escape(item.name)+'</strong> · '+escape(record.subject)+'</p><p>'+escape(record.trigger)+'</p>'+
-    '<p>Marque em cena as fichas que viram'+(legend.kind==='vivid'?' ou tocaram':'')+' o objeto antes de aplicar.</p><p>'+
+    (legend.info?'<p>'+escape(legend.info)+'</p>':'')+
+    '<p>Marque em cena as fichas que viram'+((legend.touchLegend??legend.kind==='vivid')?' ou tocaram':'')+' o objeto antes de aplicar.</p><p>'+
     button('known','Observadores que conhecem a lenda')+
-    (legend.kind==='vivid'?button('new','Observadores que desconhecem a lenda'):'')+'</p><p>'+
-    button('test-destruction','Testar RM para destruir o objeto')+button('destroy','Confirmar destruição do objeto')+'</p>';
+    ((legend.allowNew??legend.kind==='vivid')?button('new','Observadores que desconhecem a lenda'):'')+'</p><p>'+
+    (legend.breakRM===false?'':button('test-destruction','Testar RM para destruir o objeto'))+button('destroy','Confirmar destruição do objeto')+'</p>';
 }
 
 function candidates(){
@@ -33,7 +34,7 @@ async function resolveLegendAction(item,marker,message,action,targets,applyMarke
   const timer=timerOf(marker),legend=timer?.legend,now=nowFor(timer?.clock);
   if(!legend||marker.disabled||timer.expired||now===null||now>=timer.endsAt)throw Error('O objeto lendário já perdeu o encanto.');
   if(action==='destroy'){
-    if(!legend.canDestroy)throw Error('Resolva primeiro uma RM bem-sucedida para poder destruir o objeto.');
+    if(legend.breakRM!==false&&!legend.canDestroy)throw Error('Resolva primeiro uma RM bem-sucedida para poder destruir o objeto.');
     await marker.delete();
     await message.update({content:'<p><strong>'+escape(item.name)+'</strong> · Objeto destruído. Os efeitos das testemunhas conservam o prazo original.</p>'});
     return;
@@ -49,8 +50,8 @@ async function resolveLegendAction(item,marker,message,action,targets,applyMarke
       'A RM falhou. A pessoa teme ser amaldiçoada se destruir o objeto.')+'</p>'});
     return;
   }
-  if(action!=='known'&&(action!=='new'||legend.kind!=='vivid'))throw Error('Este grupo de observadores não se aplica à lenda.');
-  const automatic=legend.kind==='vivid'&&action==='known';
+  if(action!=='known'&&(action!=='new'||!(legend.allowNew??legend.kind==='vivid')))throw Error('Este grupo de observadores não se aplica à lenda.');
+  const automatic=action==='known'?!(legend.knownRM??legend.kind!=='vivid'):legend.newRM===false;
   const rows=[];
   for(const token of targets){
     const key='legend-witness-'+message.id;
@@ -58,9 +59,9 @@ async function resolveLegendAction(item,marker,message,action,targets,applyMarke
     const result=automatic?{success:false}:await spellResistance(token.actor,legend.force,'Magía',{whisper:message.whisper,card:message,token:token});
     if(typeof result?.success!=='boolean')throw Error('A RM não retornou um resultado.');
     if(!result.success)await applyMarker(token.actor,item,{reviewedLevel:timer.effectLevel,longDuration:true,unit:'days',
-      markerKey:key,effectName:item.name+' · '+legend.story,effectNote:'Acredita no retorno da lenda. A mesa interpreta os presságios.'},
+      markerKey:key,effectName:item.name+' · '+legend.story,effectNote:legend.witnessNote??'Acredita no retorno da lenda. A mesa interpreta os presságios.'},
       token,message.id,message.whisper,{clock:timer.clock,endsAt:timer.endsAt});
-    rows.push('<p><strong>'+escape(token.name)+'</strong> · '+(automatic?'Conhecia a lenda. Encanto aplicado.':result.success?'Passou na RM.':'Falhou na RM. Encanto aplicado.')+'</p>');
+    rows.push('<p><strong>'+escape(token.name)+'</strong> · '+(automatic?'Encanto aplicado sem RM.':result.success?'Passou na RM.':'Falhou na RM. Encanto aplicado.')+'</p>');
   }
   if(rows.length)await ChatMessage.create({user:game.user.id,whisper:message.whisper,content:rows.join('')});
 }
@@ -88,7 +89,21 @@ export function registerLegends(enqueue,primary,applyMarker){
   });
 }
 
-export function militaryBrief(tokens,level){
+export function militaryBrief(tokens,level,fx){
+  if(fx?.briefTime!=null){
+    const fields=tokens.map(t=>{
+      const stats=t.actor.system,suffix=t.actor.type==='NPC'?'_npc':'';
+      const data=[['briefVB','Velocidade base',stats.vb],['briefEH','EH',stats['eh'+suffix]?.value],['briefEF','EF',stats['ef'+suffix]?.value],
+        ['briefKarma','Karma',stats['karma'+suffix]?.value],['briefRM','RM',stats.rm],['briefSpec','Especialização',stats.especializacao]];
+      const picked=data.filter(([k])=>fx[k]).map(([,label,v])=>label+' '+escape(typeof v==='string'&&v.trim()||Number.isFinite(v)?String(v):'—'));
+      return '<p><strong>'+escape(t.name)+'</strong> '+picked.join(' · ')+'</p>';
+    });
+    const types=[fx.briefStrategy&&'tática',fx.briefMagic&&'mágica',fx.briefMorale&&'moral'].filter(Boolean);
+    return '<p>Observação de '+tokens.length+' indivíduo(s) · '+(fx.briefTime*tokens.length)+' s</p>'+fields.join('')+
+      (types.length?'<p>Vulnerabilidades a critério do mestre · '+types.join(', ')+'</p>':'')+
+      (fx.briefCha?'<p>+'+Number(fx.briefCha)+' nos testes de Carisma que usarem estas informações. '+escape(fx.briefTerm)+'</p>':'')+
+      '<p>'+escape(fx.note)+'</p>';
+  }
   const rows=[];
   for(const token of tokens){
     const suffix=token.actor.type==='NPC'?'_npc':'';
@@ -107,14 +122,14 @@ export function militaryBrief(tokens,level){
 export async function applyBattleVision(item,c,scene,tokens,message,applyMarker){
   const combat=game.combats.find(entry=>entry.scene?.id===scene.id&&entry.round>0);
   for(const token of tokens){
-    const combatId=combat?.combatants.some(row=>row.tokenId===token.id)?combat.id:null;
+    const combatId=c.battleVision.follow!==false&&combat?.combatants.some(row=>row.tokenId===token.id)?combat.id:null;
     await applyMarker(token.actor,item,{...c,markerKey:'battle-vision',
       ...(combatId?{effectCondition:'Até o fim do combate'}:{})},
       token.object??token,message.id,message.whisper,{
-        battleVision:{sceneId:scene.id,tokenId:token.id,combatId,initiative:c.battleVision.initiative}
+        battleVision:{sceneId:scene.id,tokenId:token.id,combatId,...c.battleVision}
       });
   }
-  return '<p>'+tokens.length+' beneficiário(s) com o bônus de iniciativa registrado em Efeitos.</p>';
+  return '<p>'+tokens.length+' beneficiário(s) com o ajuste de iniciativa registrado em Efeitos.</p><p>'+escape(c.effectNote)+'</p>';
 }
 
 export function registerBattleVisions(enqueue,primary){
@@ -127,7 +142,7 @@ export function registerBattleVisions(enqueue,primary){
       for(const token of scene.tokens)if(token.actor)actors.set(token.actor.uuid,token.actor);
       for(const actor of actors.values())for(const effect of actor.effects){
         const timer=timerOf(effect),vision=timer?.battleVision;
-        if(!vision||vision.sceneId!==scene.id||effect.disabled||timer.expired)continue;
+        if(!vision||vision.follow===false||vision.sceneId!==scene.id||effect.disabled||timer.expired)continue;
         const participating=combat.combatants.some(row=>row.tokenId===vision.tokenId&&row.actor?.uuid===actor.uuid);
         if(vision.combatId===combat.id){
           if(ended||!participating)await effect.delete();

@@ -1,4 +1,6 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {MODULE_ID} from './core.mjs';
+import {spellFingerprint} from './catalogue-spell-text.mjs';
 
 import {configureGoldenPowers,goldenSelection} from './poderes-draconianos.mjs';
 
@@ -84,7 +86,13 @@ async function catalogue(){
   return rows;
 }
 
-export async function findPlandisMiracle(name){
+export async function findPlandisMiracle(name,origin){
+  if(origin&&fxEnabled()){
+    const [title,folder]=name.split('|').map(norm);
+    const local=!folder&&origin.actor?.items?.find(i=>i.type==='Magia'&&i.id!==origin.id&&!i.getFlag(MODULE_ID,'planindeaMiracle')&&norm(i.name)===title);
+    if(local)return local;
+    return findSpell(await catalogue(),{name},'',false,true);
+  }
   const wanted=norm(name);
   const choices=(await catalogue()).filter(({entry})=>norm(entry.name)===wanted);
   const row=choices.find(({path})=>path.some(value=>/\bplandis\b/u.test(value))||
@@ -123,11 +131,12 @@ export function parseRepertoire(text,quota){
   return chosen;
 }
 
-async function findSpell(rows,pick,species,golden){
+async function findSpell(rows,pick,species,golden,flexible=false){
   const [name,folder,...extra]=pick.name.split('|').map(value=>norm(value));
   if(extra.length)throw Error('Use “Nome da magia | pasta”, se precisar indicar uma origem.');
-  const matches=rows.filter(row=>norm(row.entry.name)===name&&choiceAllowed(row,species,pick.extra,golden)&&
+  const matches=rows.filter(row=>norm(row.entry.name)===name&&(flexible||choiceAllowed(row,species,pick.extra,golden))&&
     (!folder||row.path.includes(folder)));
+  if(!matches.length&&flexible)throw Error('Magia não encontrada na ficha ou no compêndio: '+pick.name+'.');
   if(!matches.length)throw Error(pick.name+' não pertence às listas permitidas para essa criatura.');
   return matches[0].pack.getDocument(matches[0].entry._id);
 }
@@ -141,7 +150,8 @@ async function prepareNecroAdditions(item,record,id){
     const name=norm(match?.[1]?.split('|')[0]),level=Number(match?.[2]);
     if(!match||seen.has(name)||level>Number(actor.system.estagio))throw Error('Confira os nomes, as origens e os níveis das magias.');
     seen.add(name);
-    const spell=await findSpell(rows,{name:match[1],level,extra:false},'necro-dragon');
+    const flexible=fxEnabled();
+    const spell=await findSpell(rows,{name:match[1],level,extra:false},'necro-dragon',undefined,flexible);
     const raw=spell.toObject();
     for(const field of ['_id','folder','_stats','ownership','sort'])delete raw[field];
     chosen.push({...raw,system:{...raw.system,nivel:level},flags:{...raw.flags,[MODULE_ID]:{...raw.flags?.[MODULE_ID],[generated]:id}}});
@@ -153,13 +163,24 @@ async function prepareNecroAdditions(item,record,id){
   return chosen.length;
 }
 
-async function prepareRepertoire(item,species,record,id){
-  const actor=item.actor,quota=species==='scarlet'?null:repertoireQuota(actor,species);
-  const picks=quota?parseRepertoire(record?.subject,quota):scarletPicks;
+async function prepareRepertoire(item,species,record,id,rule){
+  const actor=item.actor,quota=rule.quota??(species==='scarlet'?null:repertoireQuota(actor,species));
+  let effective=quota;
+  if(rule.flexible){
+    // As quantidades sugeridas aparecem na consulta. A mesa escolhe os níveis e as magias.
+    const counts={};
+    for(const line of String(record?.subject??'').split(/\r?\n/u)){
+      const parsed=line.trim().match(/^(?:n[ií]vel\s*)?(\d+)\s*:\s*(.+)$/iu);
+      if(parsed)counts[Number(parsed[1])]=parsed[2].split(',').filter(s=>s.trim()).length;
+    }
+    if(!Object.keys(counts).length)throw Error('Informe ao menos um nível com magias.');
+    effective={counts,extras:0};
+  }
+  const picks=effective?parseRepertoire(record?.subject,effective):scarletPicks;
   const golden=species==='imperial-golden'?goldenSelection(actor):null;
-  const all=await catalogue(),spells=await Promise.all(picks.map(pick=>findSpell(all,pick,species,golden)));
+  const all=await catalogue(),spells=await Promise.all(picks.map(pick=>findSpell(all,pick,species,golden,rule.flexible)));
   const old=actor.items.filter(item=>item.getFlag(MODULE_ID,generated));
-  const managed=new Set(all.filter(row=>choiceAllowed(row,species,false,golden)||quota?.extras&&choiceAllowed(row,species,true,golden)).map(row=>norm(row.entry.name)));
+  const managed=rule.flexible?new Set():new Set(all.filter(row=>choiceAllowed(row,species,false,golden)||quota?.extras&&choiceAllowed(row,species,true,golden)).map(row=>norm(row.entry.name)));
   const blocked=actor.items.filter(row=>row.type==='Magia'&&row.id!==item.id&&!row.getFlag(MODULE_ID,generated)&&managed.has(norm(row.name))&&
     !(species==='sidhe'&&sidheFixed.has(norm(row.name)))).map(row=>row.id);
   const documents=spells.map((spell,index)=>{
@@ -187,7 +208,7 @@ async function restoreRepertoire(actor){
   await actor.unsetFlag(MODULE_ID,key);
 }
 
-async function changeAppearance(source,scene,record,sender){
+async function changeAppearance(source,scene,record,sender,copySize=true){
   const value=String(record?.subject??'').trim();
   const matches=scene.tokens.filter(token=>token.id!==source.id&&token.actor&&norm(token.name)===norm(value)&&(sender.isGM||!token.hidden));
   const model=matches.length===1?matches[0]:value.startsWith('Compendium.')||value.startsWith('Actor.')?await fromUuid(value):null;
@@ -195,26 +216,117 @@ async function changeAppearance(source,scene,record,sender){
   if(!actor||!token?.texture?.src||actor.uuid===source.actor.uuid||!sender.isGM&&!actor.testUserPermission(sender,'LIMITED'))
     throw Error('Indique um animal ou pessoa da cena pelo nome exato, ou use o UUID da ficha.');
   const prior=source.getFlag(MODULE_ID,formFlag)??{texture:foundry.utils.deepClone(source._source.texture),width:source.width,height:source.height};
-  await source.update({['flags.'+MODULE_ID+'.'+formFlag]:prior,texture:foundry.utils.deepClone(token._source.texture),width:token.width,height:token.height});
+  await source.update({['flags.'+MODULE_ID+'.'+formFlag]:prior,texture:foundry.utils.deepClone(token._source.texture),width:copySize?token.width:prior.width,height:copySize?token.height:prior.height});
   return actor.name;
 }
 
+// A lista é da mesa. Somente a sintaxe e o intervalo dos níveis são validados.
+export function repertoirePicks(settings,override){
+  const list=[],scarlet=typeof settings.head1==='string';
+  const text=String(override??'').trim();
+  const rows=scarlet&&!text?Array.from({length:7},(_,i)=>settings['head'+(i+1)]?.trim()?(i+1)+': '+settings['head'+(i+1)]:''):
+    (text||settings.bookList||'').split(/\r?\n/);
+  for(const raw of rows){
+    if(!raw.trim())continue;
+    const parts=raw.trim().match(/^(?:cabeça\s*|n[ií]vel\s*)?(\d+|extras?)\s*:\s*(.+)$/iu);
+    if(!parts)throw Error(scarlet?'Exemplo de cabeça: 1: Covardia@2, Amizade@2':'Use uma linha por nível, como 8: Amizade, Paralisia.');
+    const n=Number(parts[1]),ranked=scarlet||!Number.isFinite(n);
+    if(scarlet&&(!Number.isInteger(n)||n<1||n>7))throw Error('Indique uma cabeça de 1 a 7.');
+    for(const v of parts[2].split(',').map(x=>x.trim()).filter(Boolean)){
+      const match=ranked?v.match(/^(.+?)\s*@\s*(\d+)$/u):null;
+      if(ranked&&!match)throw Error('Indique a magia e o nível, como Amizade@2.');
+      const level=ranked?Number(match[2]):n,name=ranked?match[1].trim():v;
+      if(!name||!Number.isSafeInteger(level)||level<1||level>100)throw Error('Indique uma magia de nível 1 a 100.');
+      list.push({name,level,...(scarlet?{head:n}:{})});
+    }
+  }
+  return list;
+}
+
+const batchPath=item=>'repertoireBatches.'+item.id;
+function version(doc){
+  const data=doc.toObject();
+  delete data._stats;
+  return spellFingerprint(encodeURIComponent(JSON.stringify(data)));
+}
+async function replaceBook(item,picks,id){
+  const actor=item.actor,previous=actor.getFlag(MODULE_ID,batchPath(item))??[];
+  const all=picks.length?await catalogue():[];
+  const sources=await Promise.all(picks.map(async pick=>{
+    const [name,folder]=pick.name.split('|').map(norm);
+    const local=!folder&&actor.items.find(entry=>entry.type==='Magia'&&entry.id!==item.id&&norm(entry.name)===name&&
+      !entry.getFlag(MODULE_ID,'preparedFromBook')&&!entry.getFlag(MODULE_ID,generated));
+    if(local)return local;
+    const result=all.find(row=>norm(row.entry.name)===name&&(!folder||row.path.includes(folder)));
+    if(!result)throw Error('Magia não encontrada na ficha ou no compêndio: '+pick.name+'.');
+    return result.pack.getDocument(result.entry._id);
+  }));
+  const documents=sources.map((source,i)=>{
+    const data=source.toObject();
+    for(const field of ['_id','folder','_stats','ownership','sort'])delete data[field];
+    data.system.nivel=picks[i].level;
+    const fx=data.flags[MODULE_ID]??={};
+    fx.preparedFromBook={book:item.id,batch:id};
+    if(picks[i].head)fx.scarletHead=picks[i].head;
+    return data;
+  });
+  const created=documents.length?await actor.createEmbeddedDocuments('Item',documents):[];
+  try{
+    if(created.length!==documents.length)throw Error('Alguma cópia não foi criada.');
+    const entries=created.map(doc=>({id:doc.id,signature:version(doc),batch:id}));
+    if(entries.length)await actor.setFlag(MODULE_ID,batchPath(item),entries);
+    else if(previous.length)await actor.unsetFlag(MODULE_ID,batchPath(item));
+  }catch(error){
+    if(created.length)await actor.deleteEmbeddedDocuments('Item',created.map(d=>d.id));
+    throw error;
+  }
+  const remove=[];
+  let kept=0;
+  for(const row of previous){
+    const doc=actor.items.get(row.id),source=doc?.getFlag(MODULE_ID,'preparedFromBook');
+    if(!doc||source?.book!==item.id||source.batch!==row.batch)continue;
+    if(version(doc)===row.signature)remove.push(row.id);
+    else kept++;
+  }
+  if(remove.length)await actor.deleteEmbeddedDocuments('Item',remove);
+  return kept?' Cópias editadas preservadas: '+kept+'.':'';
+}
+
+async function editedRepertoire({item,rule,record,message}){
+  const s=rule.settings;
+  let text;
+  if(rule.action==='quota'){
+    if(rule.species==='scarlet')text=Array.from({length:7},(_,i)=>'Cabeça '+(i+1)+' · '+(s['head'+(i+1)]||'livre')).join(' / ');
+    else text='Sugestão da mesa: '+s.bookQuota+'. '+(s.bookList||'');
+    text+=' '+s.note;
+  }else if(rule.action==='clear'){
+    text='Seleção temporária removida.'+await replaceBook(item,[],message.id);
+  }else{
+    const picks=repertoirePicks(s,record?.subject);
+    if(!picks.length)throw Error('Informe a seleção na janela da magia ou salve uma lista no FX.');
+    text='Preparadas '+picks.length+' magia(s).'+await replaceBook(item,picks,message.id);
+  }
+  await message.update({[status]:'done',content:'<p>'+esc(text)+'</p>'});
+}
+
 export async function resolveCreatureRepertoire({item,c,record,source,scene,sender,message}){
-  if(item.actor.type!=='NPC'||!sender.isGM)throw Error('A mestragem prepara o repertório desta criatura.');
   const rule=c.creatureRepertoire,action=rule.action;
+  const edited=fxEnabled()&&rule.settings;
+  if(!sender.isGM||!edited&&item.actor.type!=='NPC')throw Error('A mestragem prepara o repertório desta criatura.');
+  if(edited&&['quota','prepare','clear'].includes(action))return editedRepertoire({item,rule,record,message});
   let text;
   if(action==='necro-extra'){
-    text=await prepareNecroAdditions(item,record,message.id)+' magias arcanas adicionais preparadas.';
+    text=await prepareNecroAdditions(item,record,message.id)+' magias adicionais preparadas.';
   }else if(action==='golden-powers'){
-    const chosen=await configureGoldenPowers(item.actor,record,repertoireQuota(item.actor,rule.species).powers);
+    const chosen=await configureGoldenPowers(item.actor,record,(rule.quota??repertoireQuota(item.actor,rule.species)).powers,c.goldFx);
     text='Poderes escolhidos: '+chosen+'.';
   }else if(action==='prepare'){
-    const picks=await prepareRepertoire(item,rule.species,record,message.id);
+    const picks=await prepareRepertoire(item,rule.species,record,message.id,rule);
     text='Repertório salvo com '+picks.length+' magias.';
   }else if(action==='quota'&&rule.species==='scarlet'){
     text=scarletHeads.map((spells,index)=>'Cabeça '+(index+1)+' · '+spells.map(([name,level])=>name+' '+level).join(', ')).join(' / ')+'.';
   }else if(action==='quota'){
-    const quota=repertoireQuota(item.actor,rule.species);
+    const quota=rule.quota??repertoireQuota(item.actor,rule.species);
     const rows=Object.entries(quota.counts).map(([level,count])=>'Nível '+level+' · '+count+' magias');
     if(quota.extras)rows.push('Extras · '+quota.extras+' magias perdidas ou ancestrais');
     if(quota.powers)rows.push(quota.powers+' poderes especiais');
@@ -223,7 +335,7 @@ export async function resolveCreatureRepertoire({item,c,record,source,scene,send
     await restoreRepertoire(item.actor);
     text='Repertório preparado removido. A ficha-base está disponível.';
   }else if(action==='appearance'){
-    text='Forma adotada: '+await changeAppearance(source,scene,record,sender)+'.';
+    text='Forma adotada: '+await changeAppearance(source,scene,record,sender,rule.settings?.bookSize!==false)+'.';
   }else{
     const prior=source.getFlag(MODULE_ID,formFlag);
     if(!prior)throw Error('A aparência original já está em uso.');

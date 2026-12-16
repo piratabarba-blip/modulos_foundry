@@ -1,7 +1,7 @@
 import {spellResistance} from './spell-resistance.mjs';
-import {registeredShapeSpell,revisedBodyResource,revisedBodyShape} from './formas-revisadas.mjs';
+import {editableForm,registeredShapeSpell,revisedBodyResource,revisedBodyShape} from './formas-revisadas.mjs';
 import {MODULE_ID} from './core.mjs';
-import {resolveForm,beginTransformation,transformationState} from './transformation.mjs';
+import {returnTransformation,resolveForm,beginTransformation,transformationState} from './transformation.mjs';
 import {center} from './resistance-areas.mjs';
 
 const normalize=text=>String(text??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
@@ -41,6 +41,7 @@ function checkAnimalForm(form,profile){
     throw Error('Escolha uma criatura de Maira Nil.');
 }
 function checkBody(form,target,profile){
+  if(profile.edited)return;
   const original=target.actor;
   if(profile.kind==='mutation'){
     const kind=normalize(classification(form).kind);
@@ -74,10 +75,11 @@ function bodyItems(actor,form,profile){
     data._id=foundry.utils.randomID();
     return data;
   });
-  const mutation=profile.kind==='mutation';
+  const mutation=profile.edited?profile.onlyPhysical:profile.kind==='mutation';
   if(profile.onlyAppearance||['cosmetic','sampled','metamorph'].includes(profile.kind)||profile.kind!=='animal-add'&&!profile.copyNatural&&!mutation)return original;
   const byKey=new Map(original.map(item=>[normItem(item),item]));
   for(const item of form.items){
+    if(profile.edited&&!(item.type==='Combate'?profile.copyMoves:profile.copyTalents))continue;
     if(mutation){
       const physicalSkill=item.type==='Habilidade'&&['FOR','FIS','AGI'].includes(item.system.ajuste?.atributo);
       const naturalAttack=item.type==='Combate'&&(item.system.tipo==='CD'||item.getFlag(MODULE_ID,'animalBodyAttack'));
@@ -90,7 +92,7 @@ function bodyItems(actor,form,profile){
       original.push(data);
     }else if(skillTypes.has(item.type)){
       const level=Math.max(0,number(data.system.nivel));
-      if(existing)existing.system.nivel=profile.copyNatural||mutation?Math.max(number(existing.system.nivel),level):number(existing.system.nivel)+level;
+      if(existing)existing.system.nivel=(profile.edited?!profile.addTalents:profile.copyNatural||mutation)?Math.max(number(existing.system.nivel),level):number(existing.system.nivel)+level;
       else if(level){data._id=foundry.utils.randomID();data.system.nivel=level;original.push(data);}
     }
   }
@@ -98,10 +100,26 @@ function bodyItems(actor,form,profile){
 }
 
 export function bodyShape(actor,form,profile){
+  if(profile.kind==='pair'){
+    const system=copy(actor.toObject().system),items=bodyItems(actor,form,profile);
+    for(const [key,ratio] of [['ef',profile.ef],['eh',profile.eh],['karma',profile.joinKarma/100]]){
+      const a=resource(actor,key),b=resource(form,key);
+      if(!a||!b||!ratio)continue;
+      system[key+type(actor)]={...a};
+      for(const part of ['value','max'])system[key+type(actor)][part]=number(a[part])+Math.floor(Math.max(0,number(b[part]))*ratio);
+    }
+    if(profile.shareMagic)for(const spell of form.items){
+      if(spell.type!=='Magia')continue;
+      const data=spell.toObject();
+      items.push({_id:foundry.utils.randomID(),name:data.name,img:data.img,type:data.type,system:data.system,
+        effects:[],flags:{[MODULE_ID]:{...data.flags?.[MODULE_ID],fusionCopy:true}}});
+    }
+    return {system,items};
+  }
   if(['cosmetic','sampled','metamorph'].includes(profile.kind))return revisedBodyShape(actor,form,profile,bodyItems(actor,form,profile));
-  const system=copy(actor.toObject().system),body=form.system,add=profile.kind==='animal-add';
+  const system=copy(actor.toObject().system),body=form.system,add=profile.edited?profile.addStats:profile.kind==='animal-add';
   if(profile.onlyAppearance)return {system,items:bodyItems(actor,form,profile)};
-  const stats=add?['INT','AUR','CAR',...physical]:physical.filter(name=>profile.kind!=='collective'||name!=='FIS');
+  const stats=(add?['INT','AUR','CAR',...physical]:physical).filter(name=>!(profile.edited?profile.keepFis:profile.kind==='collective')||name!=='FIS');
   for(const attr of stats){
     const value=number(body.atributos?.[attr]);
     system.atributos[attr]=value+(add?number(system.atributos[attr]):0);
@@ -112,7 +130,7 @@ export function bodyShape(actor,form,profile){
   }
   const speed=number(body.v_base??body.vb);
   if(speed>0)system[actor.type==='NPC'?'v_base':'vb']=speed;
-  if(add){
+  if(profile.edited?profile.addVital:add){
     for(const key of ['ef','eh']){
       const a=resource(actor,key),b=resource(form,key);
       system[key+type(actor)]={...a,value:number(a.value)+number(b?.value),max:number(a.max)+number(b?.max)};
@@ -185,8 +203,8 @@ async function assistCasting(scene,source,c,record,sender){
 
 export async function resolveBodyCast({item,c,record,source,scene,targetIds,sender,message,karma,pay,applyMarker}){
   if(!karma)throw Error('Informe o Karma.');
-  const profile={...c.body},form=await chooseForm(record?.subject,sender);
-  const assistants=await assistCasting(scene,source,c,record??{},sender);
+  const profile={...c.body},form=await (profile.edited?editableForm:chooseForm)(record?.subject,sender);
+  const assistants=profile.edited?[]:await assistCasting(scene,source,c,record??{},sender);
   if(assistants.length)profile.maxWeight+=assistants.length*100;
   const targets=targetIds.map(id=>scene.tokens.get(id)).filter(token=>token?.actor);
   if(!targets.length)throw Error('Escolha pelo menos um alvo.');
@@ -204,7 +222,7 @@ export async function resolveBodyCast({item,c,record,source,scene,targetIds,send
     await pay(item.actor,karma);
     for(const {actor,key,available} of assistants)await actor.update({['system.'+key+'.value']:available-c.reviewedLevel});
     for(const token of accepted){
-      if(profile.kind==='collective'||profile.kind==='basic'&&c.bodyResists&&token.id!==source.id){
+      if(profile.edited?profile.rm&&token.id!==source.id:profile.kind==='collective'||profile.kind==='basic'&&c.bodyResists&&token.id!==source.id){
         const whisper=token.hidden?game.users.filter(user=>user.isGM).map(user=>user.id):message.whisper;
         const outcome=await spellResistance(token.actor,karma.force,'Magía',{whisper,token:token});
         if(typeof outcome?.success!=='boolean')throw Error('Confira a RM de '+token.name+'.');
@@ -212,9 +230,9 @@ export async function resolveBodyCast({item,c,record,source,scene,targetIds,send
       }
       const body=await beginTransformation(token,item,c,form,message.id,profile);
       const appliedItem=token.actor.items.get(item.id)??item;
-      await applyMarker(token.actor,appliedItem,{...c,transform:true,markerKey:message.id,
+      try{await applyMarker(token.actor,appliedItem,{...c,transform:true,markerKey:message.id,
         effectName:item.name+' · '+form.name,effectNote:profile.fused?'O equipamento permanece fundido à forma.':'Forma aplicada sem alterar o Karma ou a vitalidade além da regra.'
-      },token.object,message.id,message.whisper,{clock:body.clock,endsAt:body.endsAt??undefined,castKarma:karma.spent});
+      },token.object,message.id,message.whisper,{clock:body.clock,endsAt:body.endsAt??undefined,castKarma:karma.spent});}catch(error){await returnTransformation(token,'Falha ao aplicar o efeito',body.id);throw error;}
     }
     const publicSummary=refused.map(line=>esc(line)).join('<br>');
     await message.update({[flag]:'done',content:'<p>'+esc(item.name)+' · forma '+esc(form.name)+'.</p>'+(publicSummary?'<p>'+publicSummary+'</p>':'')});

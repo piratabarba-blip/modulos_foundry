@@ -37,7 +37,7 @@ function targets(scene,source,ids,rule){
   const chosen=[...new Map(ids.map(id=>scene.tokens.get(id)).filter(ready).map(token=>[token.actor.uuid,token])).values()];
   const start=center(source);
   if(!start||!chosen.length||chosen.some(token=>token.id===source.id||!center(token)||
-    distance(scene,start,center(token))>30.001))throw Error('Marque alvos distintos a até 30 m do evocador.');
+    distance(scene,start,center(token))>(rule.range??30)+0.001))throw Error('Marque alvos distintos a até '+(rule.range??30)+' m do evocador.');
   for(const [index,first] of chosen.entries())for(const next of chosen.slice(index+1)){
     if(distance(scene,center(first),center(next))>rule.spacing+0.001)
       throw Error('A distância entre quaisquer dois alvos deve ser de até '+rule.spacing+' m.');
@@ -70,7 +70,7 @@ function acrobatics(actor){
 export async function prepareInfernalAction({item,c,scene,source,record,targetIds,sender,message,karma,pay,applyMarker,attackToChat}){
   const actor=item.actor,tier=c.reviewedLevel,rule=c.infernalManipulation,action=c.infernalAction;
   if(action==='evoke'){
-    if(!['maldicoes','putrefacao'].every(name=>book(actor).some(spell=>fold(spell.name)===name&&rank(spell)>=10)))
+    if(rule.wallCost==null&&!['maldicoes','putrefacao'].every(name=>book(actor).some(spell=>fold(spell.name)===name&&rank(spell)>=10)))
       throw Error('Manipulação Infernal exige Maldições 10 e Putrefação 10 na ficha.');
     if(!karma)throw Error('Confira o Karma da evocação.');
     await pay(actor,karma);
@@ -79,10 +79,10 @@ export async function prepareInfernalAction({item,c,scene,source,record,targetId
     await applyMarker(actor,item,{reviewedLevel:tier,markerKey:'infernal-energy',duration:rule.rounds,unit:'rounds',
       effectName:'Manipulação Infernal',effectNote:'Ataque físico ou barreira. Defesa deve ser preparada antes da iniciativa.',
       infernalManipulation:state},source.object,message.id,message.whisper);
-    await applyMarker(actor,item,{reviewedLevel:tier,markerKey:'infernal-sulfur',duration:5,unit:'days',
+    if(rule.sulfurDays!==0)await applyMarker(actor,item,{reviewedLevel:tier,markerKey:'infernal-sulfur',duration:rule.sulfurDays??5,unit:'days',
       effectName:'Manipulação Infernal · cheiro de enxofre',effectNote:'Prazo mínimo se o evocador se limpar constantemente. A mesa decide quando cessa.'},
       source.object,message.id,message.whisper);
-    await report(message,'Energia disponível por '+rule.rounds+' rodadas. Alcance de 30 m.');
+    await report(message,'Energia disponível por '+rule.rounds+' rodadas. Alcance de '+(rule.range??30)+' m.');
     return false;
   }
   const effect=active(actor),state=effect&&mark(effect);
@@ -100,7 +100,7 @@ export async function prepareInfernalAction({item,c,scene,source,record,targetId
     return false;
   }
   if(state.guard?.stamp===stamp||state.guard?.stamp===null)throw Error('A proteção declarada ocupa a rodada.');
-  const cost=selected.length*(action==='wall'?2:1);
+  const cost=selected.length*(action==='wall'?(rule.wallCost??2):1);
   if(spent+cost>state.quota)throw Error('A energia restante na rodada não cobre esta escolha.');
   await updateState(effect,{...state,turn:{stamp,spent:spent+cost}});
   if(action==='attack'){
@@ -115,7 +115,7 @@ export async function prepareInfernalAction({item,c,scene,source,record,targetId
       continue;
     }
     const extent=Math.max(token.width,token.height)*scene.grid.distance/2;
-    if(extent>1)throw Error('Confirme com a mesa a energia necessária para cercar criaturas maiores que um humano.');
+    if(rule.wallCost==null&&extent>1)throw Error('Confirme com a mesa a energia necessária para cercar criaturas maiores que um humano.');
     const wall={id:message.id+'-'+token.id,owner:actor.uuid,effect:effect.id,spell:item.uuid,
       center:center(token),radius:Math.max(0.75,extent+0.2),force:state.fa,damage:state.damage,whisper:message.whisper,hits:{}};
     await scene.setFlag(MODULE_ID,fields,[...rows(scene),wall]);

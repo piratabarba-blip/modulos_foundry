@@ -1,4 +1,5 @@
 import {spellResistance} from './spell-resistance.mjs';
+import {soundBoost} from './percepcao.mjs';
 import {isMusicSync,synchronizedAnchor} from './sincronia-musical.mjs';
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
@@ -6,8 +7,6 @@ import {center} from './resistance-areas.mjs';
 import {silenceContains} from './silencio-effects.mjs';
 import {attackResult} from './cast-rules.mjs';
 import {activeKarmaSphere,sphereBalance} from './karma-sphere.mjs';
-import {spectralSensoryImmunity} from './aura-espectral.mjs';
-import {validLivingTarget} from './attack-aftermath.mjs';
 
 const key='soundFields', cooldown='lastExhaustingNoise', round=15;
 const flag='flags.'+MODULE_ID+'.castRequest.status';
@@ -28,14 +27,14 @@ const wasMoved=(entry,source)=>{
 function close(scene,entry,token){
   const source=synchronizedAnchor(scene,entry);
   const a=center(source),b=center(token),scale=scene.grid.size/scene.grid.distance;
-  return a&&b&&scale>0&&Math.hypot(a.x-b.x,a.y-b.y)<=entry.radius*scale+0.001;
+  return a&&b&&scale>0&&(entry.kind==='fascination'&&entry.radius===0||Math.hypot(a.x-b.x,a.y-b.y)<=entry.radius*scale+0.001);
 }
 function sourceMarker(scene,entry){
   return scene.tokens.get(entry.source)?.actor?.effects.find(effect=>live(effect)&&timer(effect)?.markerKey===entry.id);
 }
 function extant(scene,entry){
   const time=clock(entry),anchor=synchronizedAnchor(scene,entry);
-  return Number.isFinite(time)&&anchor&&sourceMarker(scene,entry)&&!silenceContains(scene,anchor)&&
+  return Number.isFinite(time)&&anchor&&sourceMarker(scene,entry)&&(entry.audible===false||!silenceContains(scene,anchor))&&
     (entry.endsAt===null||time<entry.endsAt);
 }
 const coveredFlag='noiseCover';
@@ -44,7 +43,7 @@ const statusDeaf=actor=>status(actor,'deaf')||status(actor,'deafened');
 export function assertNoiseUse(item,scene){
   if(!item.actor||!['Combate','Habilidade','Tecnica_Combate','Magia'].includes(item.type))return;
   const fields=read(scene).filter(entry=>{
-    if(!extant(scene,entry))return false;
+    if(!extant(scene,entry)||entry.focus===false)return false;
     const token=scene.tokens.get(entry.source);
     if(token.actor?.uuid!==item.actor.uuid)return false;
     return !entry.musicSync&&!isMusicSync(item)&&!same(entry,item);
@@ -110,9 +109,9 @@ async function listenerMarker(token,item,entry,base,applyMarker){
   return applyMarker(token.actor,item,{
     ...base,effectName:item.name+' '+entry.level,markerKey:markId(entry),reviewedLevel:entry.level,
     effectCondition:'Enquanto ouvir o ruído',
-    soundListener:{id:entry.id,token:token.id,limit:entry.kind==='exhausting'&&entry.level>=7?entry.level:0,
-      flee:entry.kind==='exhausting'&&entry.level>=7,instant:entry.kind==='noise'&&entry.level>=2},
-    effectNote:entry.kind==='exhausting'?'A área só permite sair ou usar magia e habilidade de nível superior nos efeitos 7 e 9.':'A penalidade termina ao sair da área ou quando o evocador parar.'
+    soundListener:{id:entry.id,token:token.id,limit:!entry.noiseRadius&&entry.kind==='exhausting'&&entry.level>=7?entry.level:0,
+      flee:!entry.noiseRadius&&entry.kind==='exhausting'&&entry.level>=7,instant:!entry.noiseRadius&&entry.kind==='noise'&&entry.level>=2},
+    effectNote:!entry.noiseRadius&&entry.kind==='exhausting'?'A área só permite sair ou usar magia e habilidade de nível superior nos efeitos 7 e 9.':'A penalidade termina ao sair da área ou quando o evocador parar.'
   },token.object,entry.id,whisperFor(token,entry));
 }
 async function updateFascination(scene,entry,applyMarker){
@@ -121,13 +120,17 @@ async function updateFascination(scene,entry,applyMarker){
   const fight=game.combats.get(entry.combatId);
   const elapsed=Math.max(0,clock(entry)-entry.start,fight?.started?(fight.round-entry.startRound)*round:0);
   const seats=entry.audience,actors=new Set();
+  // Libere as vagas antes de admitir quem entrou na mesma rodada.
+  for(const id of Object.keys(seats)){
+    const token=scene.tokens.get(id);
+    if(!token?.actor||!close(scene,entry,token)||entry.audible!==false&&(statusDeaf(token.actor)||silenceContains(scene,token)))delete seats[id];
+  }
   for(const token of scene.tokens){
     const actor=token.actor;
     if(!actor)continue;
-    const kind=actor.flags?.tagmarSync?.categoryCode;
     const valid=token.id!==entry.source&&!actors.has(actor.uuid)&&!status(actor,CONFIG.specialStatusEffects?.DEFEATED??'dead')&&
-      validLivingTarget(actor)&&!spectralSensoryImmunity(actor,{name:'Amizade'}, {})&&kind!=='AN'&&
-      close(scene,entry,token)&&!statusDeaf(actor)&&!silenceContains(scene,token);
+      ['NPC','Personagem'].includes(actor.type)&&close(scene,entry,token)&&
+      (entry.audible===false||!statusDeaf(actor)&&!silenceContains(scene,token));
     if(!valid){
       delete seats[token.id];
       const old=listener(token,entry);
@@ -136,16 +139,19 @@ async function updateFascination(scene,entry,applyMarker){
     }
     actors.add(actor.uuid);
     if(!seats[token.id]&&Object.keys(seats).length>=entry.limit)continue;
-    const seat=seats[token.id]??={next:elapsed+10*round};
-    if(listener(token,entry))continue;
+    const seat=seats[token.id]??={next:elapsed+(entry.delay??10)*round};
+    if(listener(token,entry)||seat.finished)continue;
     while(seat.next<=elapsed){
       if(elapsed-seat.next>120*round)seat.next=elapsed;
-      seat.next+=round;
-      if(await resist(token,entry.force,'Magía',entry))continue;
+      seat.next+=(entry.every??1)*round;
+      if(entry.roll!==false&&await resist(token,entry.force,'Magía',entry)){
+        if(entry.every===0){seat.finished=true;break}
+        continue;
+      }
       await applyMarker(actor,item,{
         effectName:item.name+' '+entry.level,reviewedLevel:entry.level,markerKey:markId(entry),
         effectCondition:'Enquanto durar a apresentação',fascination:{tokenId:token.id},
-        effectNote:'A atenção está voltada ao evocador. Ao atacar um fascinado, toda a plateia desperta.'
+        effectNote:'A atenção está voltada ao evocador.'+(entry.breakAttack===false?'':' Ao atacar um fascinado, toda a plateia desperta.')
       },token.object??token,entry.id,whisperFor(token,entry));
       break;
     }
@@ -155,7 +161,7 @@ async function updateFascination(scene,entry,applyMarker){
 export async function endFascinationForAttack(scene,targets){
   const fields=read(scene),ended=[];
   for(const entry of fields){
-    if(entry.kind!=='fascination'||!extant(scene,entry))continue;
+    if(entry.kind!=='fascination'||entry.breakAttack===false||!extant(scene,entry))continue;
     if(!targets.some(token=>token?.actor&&listener(token,entry)))continue;
     ended.push(entry.id);
     await dispose(scene,entry);
@@ -176,12 +182,12 @@ async function pulseDamage(token,item,entry){
     await roll.toMessage({speaker:ChatMessage.getSpeaker({actor:token.actor,token}),whisper:whisperFor(token,entry),
       flavor:esc(item.name)+' · '+(result.color==='cinza'?'crítico para a mesa resolver':result.color+' · '+damage+' de dano')});
   }else{
-    damage=hearing(token.actor);
+    damage=hearing(token.actor)*(entry.hearingFactor??1);
     if(await resist(token,entry.level,'Física',entry))return;
   }
   if(damage)await token.actor._aplicarDano({valor:damage,isCura:false,curaTipo:null,isCritico:false},token.object??token);
 }
-async function updateField(scene,entry,applyMarker,{pulse=false}={}){
+export async function updateField(scene,entry,applyMarker,{pulse=false}={}){
   if(entry.kind==='fascination')return updateFascination(scene,entry,applyMarker);
   const item=await fromUuid(entry.item),source=scene.tokens.get(entry.source);
   if(!item||!source)return;
@@ -198,29 +204,29 @@ async function updateField(scene,entry,applyMarker,{pulse=false}={}){
     }
     seen.add(actor.uuid);
     const saves=entry.saves,profile=entry.profiles.includes(token.id);
-    const immune=entry.kind==='noise'&&tagmarIdentified(actor);
+    const immune=entry.kind==='noise'&&!entry.noiseRadius&&tagmarIdentified(actor);
     if(immune)continue;
     if(!Object.hasOwn(saves,token.id)){
       const success=await resist(token,entry.kind==='noise'?entry.level:entry.force,entry.kind==='noise'?'Física':'Magía',entry);
       saves[token.id]=success;
-      if(entry.kind==='noise'&&!success)await applyMarker(actor,item,{
+      if(entry.kind==='noise'&&!success&&entry.stunTime!==0)await applyMarker(actor,item,{
         effectName:'Ruído · paralisia inicial',reviewedLevel:entry.level,markerKey:'paralisia:'+entry.id,
-        duration:1,unit:'rounds',conditionStatus:'stunned',blocksMovement:true,blocksSpells:true,
+        duration:entry.stunTime??1,unit:'rounds',conditionStatus:'stunned',blocksMovement:true,blocksSpells:true,
         blocksTraining:true,blocksWeaponAttacks:true
       },token.object,entry.id,whisperFor(token,entry));
     }
     if(entry.kind==='exhausting'&&saves[token.id])continue;
     const covered=entry.kind==='exhausting'&&profile&&actor.getFlag(MODULE_ID,coveredFlag)!==false;
-    const penalty=entry.penalty*(entry.kind==='noise'&&profile?2:1);
+    const penalty=entry.penalty*(entry.kind==='noise'&&profile?(entry.noiseFactor??2):1);
     if(!old&&!covered)await listenerMarker(token,item,entry,{
       combatModifier:-penalty,skillModifier:-penalty,
-      ...(entry.kind==='exhausting'?{resourceMode:'bonuses',bonuses:[{attribute:'VB',value:-penalty}]}:{})
+      ...(entry.kind==='exhausting'?{resourceMode:'bonuses',bonuses:[{attribute:'VB',value:-(entry.vbLoss??penalty)}]}:{})
     },applyMarker);
     if(old&&covered)await old.delete();
     if(!pulse)continue;
     if(covered){
-      const damage=hearing(actor);
-      if(!await resist(token,entry.level,'Física',entry,2)&&damage)
+      const damage=hearing(actor)*(entry.hearingFactor??1);
+      if(!await resist(token,entry.level,'Física',entry,entry.earBonus??2)&&damage)
         await actor._aplicarDano({valor:damage,isCura:false,curaTipo:null,isCritico:false},token.object??token);
     }else await pulseDamage(token,item,entry);
   }
@@ -230,14 +236,14 @@ async function dispose(scene,entry){
   const marker=sourceMarker(scene,entry);
   if(marker)await marker.delete();
 }
-function cooldownCost(item,karma,at){
+function cooldownCost(item,karma,at,rule){
   const last=item.actor.getFlag(MODULE_ID,cooldown);
-  if(!last||last.clock!==at.clock||at.time-last.time>=7200)return karma;
-  const spent=karma.spent*3,available=Number(karma.available),effect=activeKarmaSphere(item.actor);
-  if(karma.prepaid)throw Error('A reserva da cópia não cobre o custo triplicado antes de duas horas.');
+  if(!last||last.clock!==at.clock||at.time-last.time>=(rule.restMinutes??120)*60||rule.repeatCost===1)return karma;
+  const spent=karma.spent*(rule.repeatCost??3),available=Number(karma.available),effect=activeKarmaSphere(item.actor);
+  if(karma.prepaid)throw Error('A reserva da cópia não cobre o custo da repetição antecipada.');
   const seed=karma.seed?.bed.balance??0,seedDraw=Math.min(spent,seed),sphereDraw=Math.max(0,spent-available-seedDraw);
   if(sphereDraw>sphereBalance(effect?.getFlag(MODULE_ID,'spellTimer')))
-    throw Error('Karma insuficiente. Repetir antes de duas horas custa '+spent+'.');
+    throw Error('Karma insuficiente. Repetir antes da recuperação custa '+spent+'.');
   return {...karma,spent,seedDraw,sphereDraw,effect};
 }
 export async function resolveNoise({item,c,scene,source,request,record,message,karma,applyMarker,pay}){
@@ -253,7 +259,7 @@ export async function resolveNoise({item,c,scene,source,request,record,message,k
       await finish(old.kind==='fascination'?'Apresentação encerrada.':'Ruído encerrado.');
     }else{
       if(action!=='adjust'||rule.kind!=='noise')throw Error('Ruído Extenuante tem raio fixo.');
-      old.radius=radius(record);
+      old.radius=radius(record,old.noiseRadius)+(old.boost??0);
       await updateField(scene,old,applyMarker);
       await scene.setFlag(MODULE_ID,key,fields);
       await finish('Raio de Ruído ajustado para '+old.radius+' m.');
@@ -262,26 +268,29 @@ export async function resolveNoise({item,c,scene,source,request,record,message,k
   }
   if(old)throw Error('Encerre o ruído atual antes de usar um novo efeito.');
   if(!karma)throw Error('Informe o Karma da evocação.');
-  if(silenceContains(scene,source))throw Error('Silêncio impede que o ruído se propague.');
+  if(rule.audible!==false&&silenceContains(scene,source))throw Error('Silêncio impede que o ruído se propague.');
   const roster=new Set(scene.tokens.map(token=>token.id)),labels=new Set((record?.subject??'').split(',').map(norm).filter(Boolean));
   const declared=scene.tokens.filter(token=>labels.has(norm(token.name))).map(token=>token.id);
   const profiles=[...new Set([...declared,...(request.soundKnown??[]).filter(id=>roster.has(id))])].filter(id=>id!==source.id);
   const selected=calendarNow(game),at={clock:selected===null?'world':'tagmar',time:selected??game.time.worldTime};
-  const cost=rule.kind==='exhausting'?cooldownCost(item,karma,at):karma;
+  const cost=rule.kind==='exhausting'?cooldownCost(item,karma,at,rule):karma;
   const encounter=game.combats.find(combat=>combat.scene?.id===scene.id&&combat.started);
-  const entry={id:message.id,item:item.uuid,source:source.id,origin:center(source),kind:rule.kind,level:c.reviewedLevel,
-    radius:rule.kind==='fascination'?50:rule.kind==='noise'?radius(record):8,damage:rule.damage??0,penalty:rule.penalty??0,force:karma.force,karmaSpent:cost.spent,
+  const boost=soundBoost(source.actor);
+  const baseRadius=rule.kind==='fascination'?(rule.radius??50):rule.kind==='noise'?radius(record,rule.noiseRadius):(rule.noiseRadius??8);
+  const entry={...(rule.noiseRadius?{...rule,focus:false}:{}),id:message.id,item:item.uuid,source:source.id,origin:center(source),kind:rule.kind,level:c.reviewedLevel,boost,
+    radius:baseRadius?baseRadius+boost:0,damage:rule.damage??0,penalty:rule.penalty??0,force:karma.force,karmaSpent:cost.spent,
     profiles,saves:{},whisper:[...message.whisper],clock:at.clock,start:at.time,ticks:0,
-    ...(rule.kind==='fascination'?{limit:rule.limit,audience:{},
+    ...(rule.kind==='fascination'?{limit:rule.limit,audience:{},delay:rule.delay??10,every:rule.every??1,
+      audible:rule.audible!==false,focus:rule.focus!==false,breakAttack:rule.breakAttack!==false,roll:rule.roll!==false,force:rule.force||karma.force,
       combatId:encounter?.id??null,startRound:encounter?.round??0}:{}),
-    endsAt:rule.kind==='exhausting'?at.time+5*round:null};
+    endsAt:rule.kind==='exhausting'?at.time+(rule.noiseTime??5)*round:null};
   await message.update({[flag]:'running'});
   await pay(item.actor,cost);
   if(rule.kind==='exhausting')await item.actor.setFlag(MODULE_ID,cooldown,at);
   await applyMarker(item.actor,item,{
     effectName:item.name+' '+entry.level+' · evocador',markerKey:entry.id,reviewedLevel:entry.level,
     effectCondition:rule.kind==='fascination'?'Enquanto durar a apresentação':'Enquanto produzir o ruído',
-    effectNote:'Use a própria magia para encerrar. Enquanto se apresenta, o evocador só realiza a apresentação.'
+    effectNote:'Use a própria magia para encerrar.'+(entry.focus===false?'':' Enquanto se apresenta, o evocador só realiza a apresentação.')
   },source.object,message.id,message.whisper);
   await updateField(scene,entry,applyMarker);
   await scene.setFlag(MODULE_ID,key,[...fields,entry]);
@@ -289,9 +298,9 @@ export async function resolveNoise({item,c,scene,source,request,record,message,k
   return entry;
 }
 
-function radius(record){
+function radius(record,max=15){
   const numeric=Number(String(record?.subject??'').trim().replace(',','.'));
-  if(!Number.isFinite(numeric)||numeric<0.5||numeric>15)throw Error('Informe um raio entre 0,5 e 15 m.');
+  if(!Number.isFinite(numeric)||numeric<0.5||numeric>max)throw Error('Informe um raio entre 0,5 e '+max+' m.');
   return numeric;
 }
 
@@ -308,9 +317,9 @@ export function registerNoise(enqueue,primary,applyMarker){
         if(!fields.length)continue;
         const active=[];
         for(const entry of fields){
-          if(!sourceMarker(scene,entry)||!synchronizedAnchor(scene,entry)||silenceContains(scene,synchronizedAnchor(scene,entry))||!Number.isFinite(clock(entry))){await dispose(scene,entry);continue;}
+          if(!sourceMarker(scene,entry)||!synchronizedAnchor(scene,entry)||entry.audible!==false&&silenceContains(scene,synchronizedAnchor(scene,entry))||!Number.isFinite(clock(entry))){await dispose(scene,entry);continue;}
           const last=Math.floor((clock(entry)-entry.start)/round);
-          const pending=Math.min(last,entry.kind==='exhausting'?5:last);
+          const pending=Math.min(last,entry.kind==='exhausting'?(entry.noiseTime??5):last);
           if(entry.kind!=='fascination'&&pending-entry.ticks>120){
             ui.notifications.warn('Ruído foi encerrado após um salto de mais de 120 rodadas. Resolva a exposição omitida na mesa.');
             await dispose(scene,entry);
@@ -375,13 +384,13 @@ export async function chooseNoiseControl(entry){
   const buttons=[{action:'stop',label:performance?'Encerrar apresentação':'Encerrar ruído',callback:()=>({noiseAction:'stop'})}];
   if(entry.kind==='noise')buttons.unshift({action:'adjust',label:'Ajustar volume',callback:(event,button)=>{
     const subject=button.form.elements.radius.value;
-    radius({subject});
+    radius({subject},entry.noiseRadius);
     return {noiseAction:'adjust',record:{subject}};
   }});
   buttons.push({action:'cancel',label:'Cancelar',callback:()=>null});
   return foundry.applications.api.DialogV2.wait({
     window:{title:performance?'Fascínio em andamento':'Ruído em andamento'},rejectClose:false,buttons,
-    content:entry.kind==='noise'?'<label>Raio (m)<input name="radius" type="number" value="'+entry.radius+'" min="0.5" max="15" step="0.5"></label>':
-      performance?'<p>Você pode encerrar a apresentação agora.</p>':'<p>O efeito dura cinco rodadas e pode ser encerrado agora.</p>'
+    content:entry.kind==='noise'?'<label>Raio (m)<input name="radius" type="number" value="'+(entry.radius-(entry.boost??0))+'" min="0.5" max="'+(entry.noiseRadius??15)+'" step="any"></label>':
+      performance?'<p>Você pode encerrar a apresentação agora.</p>':'<p>O efeito dura '+(entry.noiseTime??5)+' rodadas e pode ser encerrado agora.</p>'
   });
 }

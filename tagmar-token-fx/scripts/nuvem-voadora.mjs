@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {MODULE_ID} from './core.mjs';
 import {center} from './resistance-areas.mjs';
 import {beginSummon,dismissSummon,summonPosition,summonState} from './summoning.mjs';
@@ -19,7 +20,7 @@ export function cloudCapacity(rule,cargo){
   const total=cargo.reduce((sum,entry)=>sum+entry.kg,0);
   const people=cargo.filter(entry=>entry.tokenId).length;
   const overloaded=people>rule.people||total>rule.kg;
-  return {total,people,overloaded,speed:rule.speed*(overloaded?0.5:total<=rule.kg/2?2:1)};
+  return {total,people,overloaded,speed:rule.speed*(overloaded?(rule.heavy??0.5):total<=rule.kg*(rule.light??50)/100?(rule.factor??2):1)};
 }
 
 function prepareCargo(scene,cloud,request,sender,subject){
@@ -54,7 +55,8 @@ export async function resolveFlyingCloud({item,c,record,scene,source,sender,requ
   });
   if(rule.mode==='create'){
     if(active||!karma)throw Error(active?'Já existe uma nuvem com esse nome.':'Informe o Karma da evocação.');
-    if(pointDistance(scene,center(source),request.origin)>30.00001)throw Error('Posicione a nuvem a até 30 m.');
+    const range=rule.range??30;
+    if(rule.limited!==false&&pointDistance(scene,center(source),request.origin)>range+0.00001)throw Error('Posicione a nuvem a até '+range+' m.');
     const proto={width:1,height:1,texture:{src:item.img},displayName:CONST.TOKEN_DISPLAY_MODES.HOVER};
     const model={uuid:item.uuid,name,prototypeToken:{toObject:()=>proto},
       toObject:()=>({name,img:item.img,type:'NPC',prototypeToken:proto})};
@@ -67,7 +69,7 @@ export async function resolveFlyingCloud({item,c,record,scene,source,sender,requ
       await dismissSummon(summon.actor,'não foi possível concluir a evocação',message.whisper);
       throw error;
     }
-    await result(message,name+' foi criada por '+c.duration+' h. Limites: '+rule.people+' pessoas ou '+rule.kg+' kg.');
+    await result(message,name+' foi criada por '+c.duration+(c.unit==='seconds'?' s':' h')+'. Limites: '+rule.people+' pessoas ou '+rule.kg+' kg.');
     return;
   }
   const summon=summonState(active),token=scene.tokens.get(summon?.tokenId);
@@ -103,7 +105,67 @@ export async function resolveFlyingCloud({item,c,record,scene,source,sender,requ
   await result(message,name+' avançou '+distance.toFixed(1)+' m com sua carga.');
 }
 
+// Atualiza só as penalidades criadas por este efeito, inclusive ao sair do raio.
+function registerWings(enqueue,activeGM){
+  if(!fxEnabled())return;
+  const wing=e=>e.getFlag(MODULE_ID,'spellTimer')?.wingFx;
+  const tag=e=>e.getFlag(MODULE_ID,'wingPenalty');
+  async function reconcile(scene,deleted){
+    if(!activeGM()||!scene)return;
+    const actors=new Map(),wanted=new Map();
+    if(deleted)actors.set(deleted.uuid,deleted);
+    for(const token of scene.tokens)if(token.actor)actors.set(token.actor.uuid,token.actor);
+    for(const src of scene.tokens){
+      if(!src.actor)continue;
+      for(const effect of src.actor.effects){
+        const aura=wing(effect);
+        if(!aura||effect.disabled||aura.source!==src.uuid||aura.apply==='manual'||!aura.penalty)continue;
+        for(const token of scene.tokens){
+          if(!token.actor||src.actor.uuid===token.actor.uuid||src._source.level!==token._source.level)continue;
+          if(aura.apply==='opposing'&&!(src.disposition*token.disposition<0))continue;
+          if(pointDistance(scene,center(src),center(token))>aura.radius+0.00001)continue;
+          const entries=wanted.get(token.actor.uuid)??new Map();
+          entries.set(effect.uuid,{value:-aura.penalty,name:effect.name});
+          wanted.set(token.actor.uuid,entries);
+        }
+      }
+    }
+    for(const [uuid,actor] of actors){
+      const pending=wanted.get(uuid)??new Map();
+      const obsolete=[];
+      for(const e of actor.effects){
+        const key=tag(e);
+        if(key?.scene!==scene.id)continue;
+        if(pending.get(key.origin)?.value===key.value)pending.delete(key.origin);
+        else obsolete.push(e.id);
+      }
+      if(obsolete.length)await actor.deleteEmbeddedDocuments('ActiveEffect',obsolete);
+      if(pending.size)await actor.createEmbeddedDocuments('ActiveEffect',[...pending].map(([origin,{value,name}])=>({
+        name:name+' · Aura',changes:[{key:'system.tagmarFxCombatAdjustment',mode:2,value:String(value),priority:20}],
+        flags:{[MODULE_ID]:{wingPenalty:{scene:scene.id,origin,value}}}
+      })));
+    }
+  }
+  const update=(scene,actor)=>{
+    if(activeGM()&&scene)enqueue(()=>reconcile(scene,actor));
+  };
+  for(const event of ['createActiveEffect','updateActiveEffect','deleteActiveEffect'])Hooks.on(event,e=>{
+    const data=wing(e);
+    if(data?.source)update(game.scenes.get(data.source.split('.')[1]));
+  });
+  const moved=(token,deleted=false)=>{
+    const scene=token.parent;
+    const relevant=doc=>doc?.actor?.effects.some(e=>wing(e)||tag(e));
+    if(relevant(token)||scene?.tokens.some(relevant))update(scene,deleted?token.actor:null);
+  };
+  Hooks.on('createToken',t=>moved(t));
+  Hooks.on('deleteToken',t=>moved(t,true));
+  Hooks.on('updateToken',(t,d)=>{if(['x','y','level','width','height','disposition'].some(k=>k in d))moved(t)});
+  Hooks.on('canvasReady',()=>update(canvas.scene));
+}
+
 export function registerFlyingClouds(enqueue,activeGM){
+  registerWings(enqueue,activeGM);
   function check(){
     if(!activeGM())return;
     void enqueue(async()=>{
@@ -122,7 +184,7 @@ export function registerFlyingClouds(enqueue,activeGM){
         if(state.loadRound?.track!==round.track||state.loadRound.number>round.number){
           await actor.setFlag(MODULE_ID,setting,{...state,cargo,loadRound:round,lastEjection:null});continue;
         }
-        const recent=state.lastEjection?.track===round.track?state.lastEjection.number:state.loadRound.number+3;
+        const recent=state.lastEjection?.track===round.track?state.lastEjection.number:state.loadRound.number+(state.rule.delay??4)-1;
         const ejected=[];
         for(let step=recent+1;step<=round.number&&cloudCapacity(state.rule,cargo).overloaded;step++){
           const heaviest=cargo.reduce((a,b)=>a.kg>=b.kg?a:b);

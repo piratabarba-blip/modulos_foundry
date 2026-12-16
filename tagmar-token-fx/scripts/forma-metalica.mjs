@@ -28,6 +28,11 @@ export function checkMisshapenWeapon(item,worldTime,calendar){
 }
 
 export function prepareMetalShape(c,request,record){
+  if(c.metalShape.edited){
+    c.effectNote=[c.effectNote,record?.subject].filter(Boolean).join(' ');
+    c.markerKey=request.metalShapeWeapon??record?.subject??c.metalShape.kind;
+    return;
+  }
   if(!Number.isSafeInteger(request.amount)||request.amount<1||request.amount>c.metalShape.centimeters)
     throw Error('A maior dimensão deve ser de até '+c.metalShape.centimeters+' cm neste nível.');
   if(c.metalShape.kind==='loose'&&request.metalShapeWeapon)
@@ -41,5 +46,6 @@ export function selectMisshapenWeapon(c,request,target){
   if(!uuid)return;
   const weapon=target?.actor?.items.find(item=>item.uuid===uuid&&weaponEligible(item));
   if(!weapon)throw Error('Escolha uma arma do portador marcado para aplicar a deformação.');
-  c.misshapenWeapon=weapon.id;
+  if(c.metalShape.edited)c.effectNote+=' · '+weapon.name;
+  if(!c.metalShape.edited||c.metalShape.disableGear)c.misshapenWeapon=weapon.id;
 }

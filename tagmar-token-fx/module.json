@@ -13,13 +13,14 @@
       "url": "https://github.com/piratabarba-blip"
     }
   ],
-  "version": "1.5.9",
+  "version": "1.6.0",
   "url": "https://github.com/piratabarba-blip/modulos_foundry/tree/v14/tagmar-token-fx",
   "esmodules": [
     "scripts/main.js"
   ],
   "styles": [
-    "styles/config.css"
+    "styles/config.css",
+    "styles/editor-fx.css"
   ],
   "relationships": {
     "requires": [
@@ -38,14 +39,14 @@
         "id": "tagmar_rpg",
         "type": "system",
         "compatibility": {
-          "minimum": "2.7.0-v14.1-rc.71"
+          "minimum": "2.7.0-v14.1-rc.81"
         }
       },
       {
         "id": "tagmar3er-oficial",
         "type": "system",
         "compatibility": {
-          "minimum": "2.7.0-v14.1-official.60"
+          "minimum": "2.7.0-v14.1-official.65"
         }
       }
     ]
@@ -69,5 +70,5 @@
     }
   ],
   "manifest": "https://raw.githubusercontent.com/piratabarba-blip/modulos_foundry/v14/tagmar-token-fx/module.json",
-  "download": "https://github.com/piratabarba-blip/modulos_foundry/releases/download/tagmar-token-fx-v1.5.9/tagmar-token-fx.zip"
+  "download": "https://github.com/piratabarba-blip/modulos_foundry/releases/download/tagmar-token-fx-v1.6.0/tagmar-token-fx.zip"
 }

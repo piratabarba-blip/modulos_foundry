@@ -42,7 +42,8 @@ export async function resolveAmulet(item,config,target,message,cost,applyMarker,
   const caster=item.actor,recipient=target?.actor;
   if(!recipient||!['Personagem','NPC'].includes(recipient.type)||!cost)throw Error('Marque um doador com EF e confira o Karma.');
   const energy=Number(recipient.system[efKey(recipient)]?.value);
-  if(!Number.isFinite(energy)||energy<1)throw Error('O doador precisa fornecer 1 EF.');
+  const donationCost=config.donation??1;
+  if(!Number.isFinite(energy)||energy<donationCost)throw Error('O doador precisa fornecer '+donationCost+' EF.');
   const aura=Math.floor(Number(caster.system.atributos?.AUR));
   if(!Number.isFinite(aura)||aura<1)throw Error('É preciso Aura 1 ou maior para manter um amuleto.');
   const oldest=amuletGrants(caster,recipient),replaced=oldest.slice(0,Math.max(0,oldest.length+1-aura));
@@ -51,14 +52,14 @@ export async function resolveAmulet(item,config,target,message,cost,applyMarker,
   await message.update({[status]:'running'});
   try{
     const balance={id:amulet.id,remaining:amulet.max,inAura:true};
-    const donation={[efPath(recipient)]:energy-1,[flag]:balance};
+    const donation={[efPath(recipient)]:energy-donationCost,[flag]:balance};
     if(caster.uuid===recipient.uuid)await pay(caster,cost,donation);
     else {
       await pay(caster,cost);await recipient.update(donation);
     }
     await applyMarker(recipient,item,{...config,useKey:'amuleto-protetor',amulet},target,message.id,message.whisper,{castKarma:cost.spent});
     for(const {effect} of replaced)await effect.update({disabled:true,['flags.'+MODULE_ID+'.spellTimer.expired']:true});
-    await message.update({[status]:'done',content:'<p>Amuleto registrado na ficha do doador. A proteção de '+amulet.max+' EF fica ativa por uma semana enquanto estiver na aura.</p>'});
+    await message.update({[status]:'done',content:'<p>Amuleto registrado na ficha do doador. A proteção de '+amulet.max+' EF fica ativa enquanto estiver na aura.</p>'});
   }catch(error){
     await message.update({[status]:'interrupted',content:'<p>Ritual interrompido. Confira EF, Karma e os amuletos ativos antes de repetir.</p>'});
     throw error;

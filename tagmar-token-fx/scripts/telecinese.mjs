@@ -1,3 +1,5 @@
+import {fxEnabled} from './fx-enabled.mjs';
+import {edgeDistance} from './core.mjs';
 import {spellResistance} from './spell-resistance.mjs';
 import {calendarNow} from './timers.mjs';
 
@@ -17,9 +19,9 @@ export function telekinesisFields(rule,targets,escape){
   return targets.map(({id,actor,name})=>{
     if(!actor)return '';
     const weight=weightOf(actor);
-    const weightField=weight===null?`<label>Massa (kg)<input type="number" min="0.01" step="any" data-telekinesis-weight></label>`:`<span>${weight} kg</span>`;
+    const weightField=rule.telekinesis.limit===false?'':weight===null||rule.telekinesis.edited&&game.user.isGM?`<label>Massa (kg)<input type="number" min="0.01" step="any" value="${weight??''}" data-telekinesis-weight></label>`:`<span>${weight} kg</span>`;
     return `<fieldset data-telekinesis-target="${escape(id)}"><legend>${escape(name)}</legend>${weightField}
-      ${actor.type==='Inventario'?'<span>Objeto sem Aura</span>':game.user.isGM?'<label><input type="checkbox" data-telekinesis-no-aura> Objeto ou alvo sem Aura</label>':''}</fieldset>`;
+      ${rule.telekinesis.roll===false?'':actor.type==='Inventario'?'<span>Objeto sem Aura</span>':game.user.isGM?'<label><input type="checkbox" data-telekinesis-no-aura> Objeto ou alvo sem Aura</label>':''}</fieldset>`;
   }).join('');
 }
 
@@ -31,26 +33,27 @@ export function telekinesisChoices(row){
 }
 
 export function prepareTelekinesis(config,scene,source,targetIds,choices,sender){
-  const {mode,maxMass}=config.telekinesis;
+  const {mode,maxMass,limit}=config.telekinesis;
   if(!Object.hasOwn(modes,mode)||!Array.isArray(choices))throw Error('Confira a modalidade e os alvos de Telecinese.');
   const scale=scene.grid.size/scene.grid.distance;
   const actorUuids=new Set([source.actor.uuid]);
   const targets=targetIds.map(id=>{
     const token=scene.tokens.get(id),choice=choices.find(row=>row?.id===id);
     if(!token?.object||!token.actor||!choice||actorUuids.has(token.actor.uuid))throw Error('Escolha alvos distintos com ficha.');
-    if(config.lightningPower==='magnet'&&token.actor.type!=='Inventario')
+    if(config.lightningPower==='magnet'&&!config.telekinesis.edited&&token.actor.type!=='Inventario')
       throw Error('Magnetismo requer um token de objeto metálico, com ficha de Inventário.');
     actorUuids.add(token.actor.uuid);
     const horizontal=Math.hypot(token.object.center.x-source.object.center.x,token.object.center.y-source.object.center.y)/scale;
-    if(!Number.isFinite(horizontal)||Math.hypot(horizontal,token.elevation-source.elevation)>config.range+0.001)
+    const distance=[1,1.5].includes(config.range)?edgeDistance(scene,source,token,{elevation:true}):Math.hypot(horizontal,token.elevation-source.elevation);
+    if(config.range!=null&&(!Number.isFinite(distance)||distance>config.range+0.001))
       throw Error('Cada alvo deve estar a até '+config.range+' metros do evocador.');
-    const weight=weightOf(token.actor)??choice.weight;
-    if(!Number.isFinite(weight)||weight<=0)throw Error('Informe a massa em kg de '+token.name+'.');
+    const weight=config.telekinesis.edited&&sender.isGM&&choice.weight!=null?choice.weight:weightOf(token.actor)??choice.weight;
+    if(limit!==false&&(!Number.isFinite(weight)||weight<=0))throw Error('Informe a massa em kg de '+token.name+'.');
     if(typeof choice.noAura!=='boolean')throw Error('Confira a Aura de '+token.name+'.');
-    return {token,weight,noAura:token.actor.type==='Inventario'||Boolean(sender.isGM&&choice.noAura)};
+    return {token,weight:limit===false?0:weight,noAura:config.telekinesis.roll===false||token.actor.type==='Inventario'||Boolean(sender.isGM&&choice.noAura)};
   });
   const mass=targets.reduce((sum,target)=>sum+target.weight,0);
-  return {mode,targets,mass,overload:mass>maxMass+0.00001,maxMass};
+  return {mode,targets,mass,overload:limit!==false&&mass>maxMass+0.00001,maxMass};
 }
 
 const timerFlags=effect=>effect?.getFlag(moduleId,'spellTimer');
@@ -83,7 +86,7 @@ export async function resolveTelekinesis(plan,{item,config,source,message,force,
   if(!controlled.length)return {rows,affected};
   const rounds=config.duration??10,rate=config.telekinesis.speed??speed;
   const state={castId:message.id,mode:plan.mode,sourceTokenUuid:source.uuid,rounds,rate};
-  const note='Controle por até '+rounds+' rodadas enquanto o evocador se concentra. Alcance inicial de '+config.range+' m.';
+  const note=(config.telekinesis.edited&&config.effectNote?config.effectNote+' ':'')+'Controle por até '+rounds+' rodadas enquanto o evocador se concentra.'+(Number.isFinite(config.range)?' Alcance inicial de '+config.range+' m.':'');
   const existing=item.actor.effects.filter(effect=>timerFlags(effect)?.telekinesis?.role==='concentration');
   for(const effect of existing)await effect.delete();
   const calendar=calendarNow(game),clock=calendar===null?'world':'tagmar',endsAt=(calendar??game.time.worldTime)+rounds*round;
@@ -155,6 +158,73 @@ export async function chooseTelekineticMovement(effect){
     rejectClose:false
   });
   if(delta)await moveTelekineticToken(effect,delta);
+}
+
+function magnetTimer(effect,id){
+  const timer=timerFlags(effect);
+  if(!game.user.isGM||!effect?.parent?.effects.has(effect.id)||!active(effect,timer)||timer.magnetFx?.id!==id)
+    throw Error('Magnetismo encerrado.');
+  if(timer.scenePoint?.sceneId!==canvas.scene?.id)throw Error('Abra a cena do ponto focal.');
+  return timer;
+}
+
+export async function attractMarked(effect,message,choices){
+  const {scenePoint:p,magnetFx:fx}=magnetTimer(effect,message.id);
+  const rows=[],scene=canvas.scene,scale=scene.grid.size/scene.grid.distance;
+  for(const {id,weight,noAura} of choices){
+    const t=scene.tokens.get(id);
+    if(!t?.actor||!t.object)continue;
+    const name=t.name+': ';
+    const inside=()=>Math.hypot(t.object.center.x-p.x,t.object.center.y-p.y)<=fx.radius*scale+0.001;
+    if(!inside()){rows.push(name+'fora do raio de atração.');continue;}
+    if(fx.limit&&(!Number.isFinite(weight)||weight<=0||weight>fx.maxMass)){
+      rows.push(name+'confira a massa, até '+fx.maxMass+' kg.');continue;
+    }
+    if(fx.roll&&t.actor.type!=='Inventario'&&!noAura){
+      const result=await spellResistance(t.actor,fx.force,'Magía',{whisper:message.whisper,card:message,token:t});
+      if(result?.success!==false){rows.push(name+(result?.success?'passou na RM.':'RM sem resultado.'));continue;}
+    }
+    magnetTimer(effect,message.id);
+    if(!t.object||!inside()){rows.push(name+'fora do raio de atração.');continue;}
+    const origin=t.getMovementOrigin(),x=Math.round(t.x+p.x-origin.x),y=Math.round(t.y+p.y-origin.y);
+    if(x===t.x&&y===t.y){rows.push(name+'já está no ponto focal.');continue;}
+    if(t.object.checkCollision(t.getMovementOrigin({x,y}),{origin,type:'move',mode:'any'})){
+      rows.push(name+'há uma parede no caminho.');continue;
+    }
+    const moved=await t.move({x,y,elevation:t.elevation,action:'displace'},{animate:false});
+    rows.push(name+(moved?'atraído.':'deslocamento interrompido.'));
+  }
+  return rows;
+}
+
+export function registerMagnetism(){
+  Hooks.on('renderChatMessageHTML',(message,html)=>{
+    const button=html.querySelector('[data-fx-attract]');
+    if(!button)return;
+    if(!game.user.isGM||!fxEnabled())return button.remove();
+    button.onclick=async()=>{
+      if(moving.has(message.uuid))return;
+      moving.add(message.uuid);
+      try{
+        const item=await fromUuid(message.getFlag(moduleId,'castRequest')?.itemUuid);
+        const effect=item?.actor?.effects.find(e=>timerFlags(e)?.magnetFx?.id===message.id);
+        const {magnetFx:fx}=magnetTimer(effect,message.id);
+        const targets=[...game.user.targets].filter(t=>t.actor&&t.document.parent.id===canvas.scene.id);
+        if(!targets.length)throw Error('Marque os alvos que a mesa decidiu atrair.');
+        const escape=foundry.utils.escapeHTML;
+        const choices=await foundry.applications.api.DialogV2.prompt({
+          window:{title:'Magnetismo · atrair alvos'},
+          content:'<p>Raio de '+fx.radius+' m.'+(fx.limit?' Até '+fx.maxMass+' kg por alvo, incluindo o portador.':'')+'</p>'+
+            telekinesisFields({telekinesis:{...fx,edited:true}},targets,escape),
+          ok:{label:'Atrair',callback:(_ev,b)=>telekinesisChoices(b.form)},rejectClose:false
+        });
+        if(!choices)return;
+        const rows=await attractMarked(effect,message,choices);
+        if(rows.length)await ChatMessage.create({speaker:{scene:canvas.scene.id,actor:item.actor.id,alias:item.actor.name},whisper:message.whisper,
+          content:'<h3>Magnetismo</h3>'+rows.map(s=>'<p>'+escape(s)+'</p>').join('')});
+      }catch(e){ui.notifications.warn(e.message);}finally{moving.delete(message.uuid);}
+    };
+  });
 }
 
 export async function endTelekinesis(effect){

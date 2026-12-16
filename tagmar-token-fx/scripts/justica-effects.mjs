@@ -30,13 +30,13 @@ export function declareJusticeAttack(){
 export async function resolveJusticeCast({item,c,request,source,scene,scale,message,karmaCost,pay,applyMarker}){
   if(!karmaCost)throw Error('Confirme o Karma da Maldição da Justiça.');
   const nearby=justiceCarriers(source.object,(request.weaponTokens??[]).map(id=>scene.tokens.get(id)?.object),scale);
-  const weapons=resolveWeaponIds(nearby,item.actor,request.weaponEnchantments,1);
+  const weapons=resolveWeaponIds(nearby,item.actor,request.weaponEnchantments,c.justiceWeapon.weapons??1);
   const status='flags.'+MODULE_ID+'.castRequest.status';
   await message.update({[status]:'running'});
   try{
     await pay(item.actor,karmaCost);
     await attachWeaponEnchantment(weapons,item,{force:karmaCost.force},'justice',c,message,applyMarker);
-    await message.update({[status]:'done',content:'<p>Maldição da Justiça · '+escape(weapons[0].name)+'.</p>'});
+    await message.update({[status]:'done',content:'<p>Maldição da Justiça · '+weapons.map(weapon=>escape(weapon.name)).join(', ')+'.</p>'});
     return weapons[0];
   }catch(error){await message.update({[status]:'interrupted'});throw error;}
 }

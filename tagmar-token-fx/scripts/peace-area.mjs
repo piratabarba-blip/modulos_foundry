@@ -38,11 +38,14 @@ async function removeAreas(scene,removed){
 
 export function preparePeaceArea(c,scene,source,amount,force){
   const clock=calendarNow(game)===null?'world':'tagmar';
-  const origin=center(source),radius=c.peaceArea.ritual?amount:c.peaceArea.radius;
+  const settings=c.peaceArea,origin=center(source),radius=settings.ritual?amount:settings.radius;
+  const max=settings.edited?settings.radius:10;
+  if(settings.edited&&settings.force>0)force=settings.force;
   const scale=scene.grid.size/scene.grid.distance,endsAt=time(clock)+secondsFor(c);
   if(!origin||!Number.isFinite(scale)||scale<=0||!Number.isFinite(endsAt)||!Number.isFinite(force)||
-    !Number.isInteger(radius)||radius<0||radius>10||(c.peaceArea.ritual&&radius===0))throw Error('Confira o raio, a escala e a FA de Área de Paz.');
+    !Number.isInteger(radius)||radius<0||radius>max||(c.peaceArea.ritual&&radius===0))throw Error('Confira o raio, a escala e a FA de Área de Paz.');
   return {origin,radius,scale,clock,endsAt,force,sourceId:source.id,caster:source.actor.uuid,
+    ...(settings.edited?{roll:settings.roll,perRound:settings.perRound,breakAttack:settings.breakAttack,breakSpell:settings.breakSpell}:{}),
     mobile:!!c.peaceArea.mobile,personal:radius===0,ritual:!!c.peaceArea.ritual,saves:{}};
 }
 
@@ -58,7 +61,7 @@ export async function createPeaceArea(item,c,scene,source,plan,message,applyMark
   try{
     await scene.setFlag(MODULE_ID,flag,[...list(scene),area]);
     await applyMarker(item.actor,item,{...c,markerKey:'peace-area-'+id,
-      effectNote:c.effectNote+(area.ritual&&!c.dunePeace?' Materiais confirmados: '+5*area.radius+' moedas de ouro.':'')},
+      effectNote:c.effectNote+(area.ritual&&!c.dunePeace?' Materiais: '+(c.peaceArea.price??5)*area.radius+' moedas de ouro.':'')},
     source.object,message.id,message.whisper);
   }catch(error){
     if(list(scene).some(row=>row.id===id))await removeAreas(scene,[area]);
@@ -75,7 +78,8 @@ export function peaceRelevant(scene,source,targets,attack,spell){
 
 export async function enforcePeace(scene,source,targets,{attack,spell,whisper}){
   if(!source?.actor||!peaceRelevant(scene,source,targets,attack,spell))return new Set();
-  await removeAreas(scene,active(scene).filter(area=>covers(scene,area,source)));
+  await removeAreas(scene,active(scene).filter(area=>covers(scene,area,source)&&
+    (attack&&area.breakAttack!==false||spell&&area.breakSpell!==false)));
   const blocked=new Set();
   if(!attack)return blocked;
   const combat=game.combats.find(entry=>entry.round>0&&entry.scene?.id===scene.id);
@@ -84,16 +88,16 @@ export async function enforcePeace(scene,source,targets,{attack,spell,whisper}){
   const areas=structuredClone(list(scene));
   let changed=false;
   for(const area of areas){
-    if(!inUse(scene,area))continue;
+    if(!inUse(scene,area)||area.roll===false||covers(scene,area,source))continue;
     const protectedTargets=targets.filter(token=>covers(scene,area,token));
     if(!protectedTargets.length)continue;
-    const previous=round&&area.saves[attacker];
+    const previous=round&&area.perRound!==false&&area.saves[attacker];
     let success=previous?.round===round?previous.success:undefined;
     if(success===undefined){
       const result=await spellResistance(source.actor,area.force,'Magía',{whisper,token:source});
       if(typeof result?.success!=='boolean')throw Error('Confira a RM contra a Área de Paz.');
       success=result.success;
-      if(round){
+      if(round&&area.perRound!==false){
         for(const [uuid,save] of Object.entries(area.saves))if(save.round!==round)delete area.saves[uuid];
         area.saves[attacker]={round,success};
         changed=true;

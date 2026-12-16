@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {MODULE_ID} from './core.mjs';
 import {calendarMonthsSeconds,calendarNow} from './timers.mjs';
 import {summonPosition} from './summoning.mjs';
@@ -14,6 +15,16 @@ const records={
   8:{dimensions:'5 × 5 × 3 m',area:20000,price:20,metal:'mo',duration:year+day},
   10:{dimensions:'10 × 10 × 4 m',area:40000,price:50,metal:'mo',duration:13*year,stay:day}
 };
+export const planeDefaults=records;
+function edited(c){
+  return fxEnabled()&&typeof c.mysticPlaneAction==='object'?c.mysticPlaneAction:null;
+}
+function planeRule(s){
+  const {dimensions,area,metal,toll:price,stay,recital,openingCost,mirrorReach,note}=s;
+  const months=s.planeUnit==='months'?s.lifespan:0;
+  const duration=s.lifespan*(s.planeUnit==='days'?day:1);
+  return {dimensions,area,metal,price,stay,recital,openingCost,mirrorReach,note,months,duration};
+}
 const time=()=>calendarNow(game)??game.time.worldTime;
 const fold=value=>String(value??'').trim().toLowerCase();
 const esc=value=>foundry.utils.escapeHTML(String(value));
@@ -34,6 +45,7 @@ const readyOpening=entry=>{
 };
 
 function cost(actor,rule,count=1){
+  if(!rule.price)return {};
   const balance=Number(actor.system.dinheiro?.[rule.metal]),price=rule.price*count;
   if(!Number.isFinite(balance)||balance<price)throw Error('Faltam '+price+(rule.metal==='mp'?' moedas de prata.':' moedas de ouro.'));
   return {['system.dinheiro.'+rule.metal]:balance-price};
@@ -58,20 +70,21 @@ function setPlane(effect,value){
 
 async function createPlane({item,c,source,record,message,karma,pay,applyMarker,sender}){
   if(!sender.isGM)throw Error('A mestragem confirma os componentes e prepara a cena do plano.');
-  const actor=item.actor,tier=c.reviewedLevel,rule=records[tier];
+  const actor=item.actor,tier=c.reviewedLevel,fx=edited(c),rule=fx?planeRule(fx.settings):records[tier];
   const [name,insideUuid]=splitFields(record?.subject);
   if(!name||!karma)throw Error('Informe o nome para o Plano Místico.');
   const scene=insideUuid&&await fromUuid(insideUuid);
-  if(tier>=6&&(scene?.documentName!=='Scene'||scene.id===source.parent.id))
+  if((fx?insideUuid:tier>=6)&&(scene?.documentName!=='Scene'||scene.id===source.parent.id))
     throw Error('Informe uma cena interna distinta no formato Nome | UUID da cena.');
   const payment=cost(actor,rule);
   if(actor.items.some(row=>info(row)&&fold(row.name)===fold('Pérola · '+name)))throw Error('Já existe uma pérola com esse nome.');
-  const state={id:message.id,name,tier,sceneId:scene?.id??null,openings:{},occupants:{},stored:[]};
+  const state={id:message.id,name,tier,...(fx?{settings:rule}:{}),sceneId:scene?.id??null,openings:{},occupants:{},stored:[]};
   let marker,pearl;
   try{
     await applyMarker(actor,item,{reviewedLevel:tier,markerKey:message.id,effectName:'Plano Místico · '+name,
-      effectNote:rule.dimensions+' · espelho de pelo menos '+rule.area+' cm².',
-      duration:rule.months?calendarMonthsSeconds(rule.months):rule.duration,unit:'seconds',longDuration:tier>=10,mysticPlane:state},source.object,message.id,message.whisper);
+      effectNote:fx?rule.dimensions+' · espelho de '+rule.area+' cm² a até '+rule.mirrorReach+' m. '+rule.note:
+        rule.dimensions+' · espelho de pelo menos '+rule.area+' cm².',
+      duration:rule.months?calendarMonthsSeconds(rule.months):rule.duration,unit:'seconds',longDuration:!!fx||tier>=10,mysticPlane:state},source.object,message.id,message.whisper);
     marker=actor.effects.find(effect=>plane(effect)?.id===state.id);
     if(!marker)throw Error('O plano não foi gravado.');
     [pearl]=await actor.createEmbeddedDocuments('Item',[keyItem(name,marker.uuid,tier)]);
@@ -112,7 +125,7 @@ async function enterPlane(effect,state,source){
     elevation:0,hidden:false,flags:{...data.flags,[MODULE_ID]:{...data.flags?.[MODULE_ID],mysticPlaneTravel:effect.uuid}}}]);
   try{
     await source.update({hidden:true,[prefix+'mysticPlaneTravel']:effect.uuid});
-    const stay=records[state.tier].stay;
+    const stay=(state.settings??records[state.tier]).stay;
     const row={inside:inside.uuid,outside:source.uuid,hidden:data.hidden,
       ...(stay?{expires:atClock(game.time.worldTime,stay)}:{})};
     await setPlane(effect,{...state,occupants:{...state.occupants,[inside.id]:row}});
@@ -141,37 +154,43 @@ async function closePlane(effect,state,persist=true){
 
 export async function resolveMysticPlane(ctx){
   const {item,c,source,scene,targetIds,record,sender,message,karma,pay}=ctx;
-  const actor=item.actor,tier=c.reviewedLevel,action=c.mysticPlaneAction,rule=records[tier];
+  const actor=item.actor,tier=c.reviewedLevel,fx=edited(c),action=fx?.action??c.mysticPlaneAction;
   if(action==='create')return createPlane(ctx);
   const [reference,value]=splitFields(record?.subject);
   const pearl=action==='exit'?null:findKey(actor,reference,tier);
-  const effect=pearl?await homeEffect(info(pearl)):await fromUuid(source.getFlag(MODULE_ID,'mysticPlaneTravel'));
+  const travel=source.getFlag(MODULE_ID,'mysticPlaneTravel');
+  if(!pearl&&!travel)throw Error('Use o token que está dentro do plano.');
+  const effect=pearl?await homeEffect(info(pearl)):await fromUuid(travel);
   const {state,owner}=readPlane(effect);
   if(!state||state.tier!==tier||state.closed||effect.disabled||effect.getFlag(MODULE_ID,'spellTimer')?.expired)
     throw Error('A pérola não está vinculada a um plano místico ativo neste nível.');
+  const rule=state.settings??records[tier],rounds=rule.recital??3;
   const entrance=source.parent.id+'-'+source.id,opening=state.openings[entrance];
   if(action==='duplicate'){
     const receiver=scene.tokens.get(targetIds[0])?.actor??actor;
     if(!sender.isGM||owner.uuid!==actor.uuid)throw Error('A mestragem registra cópias da chave durante o ritual de criação.');
-    if(state.keysSealed)throw Error('As cópias da chave são preparadas no ritual inicial.');
+    if(state.keysSealed&&!state.settings)throw Error('As cópias da chave são preparadas no ritual inicial.');
     const payment=cost(actor,rule);
     const [copy]=await receiver.createEmbeddedDocuments('Item',[keyItem(state.name,effect.uuid,tier)]);
     try{await actor.update(payment);}catch(error){await copy.delete();throw error;}
     return tell(message,'Cópia da pérola entregue a '+receiver.name+'.');
   }
   if(action==='start'){
-    const area=Number(String(value??'').replace(',','.'));
+    const area=state.settings?rule.area:Number(String(value??'').replace(',','.'));
     if(!Number.isFinite(area)||area<rule.area)throw Error('O espelho precisa medir pelo menos '+rule.area+' cm².');
     const combat=game.combats.find(row=>row.started&&row.scene?.id===scene.id&&row.combatants.some(entry=>entry.tokenId===source.id));
-    await setPlane(effect,{...state,openings:{...state.openings,[entrance]:{ready:atClock(game.time.worldTime,3*round),open:false,area,
-      ...(combat?{combatId:combat.id,combatRound:combat.round+3}:{})}},
+    await setPlane(effect,{...state,openings:{...state.openings,[entrance]:{ready:atClock(game.time.worldTime,rounds*round),open:false,area,
+      ...(combat?{combatId:combat.id,combatRound:combat.round+rounds}:{})}},
       keysSealed:true});
-    return tell(message,'Recitação iniciada. Após três rodadas, conclua a abertura com a pérola em mãos.');
+    return tell(message,rounds?'Recitação iniciada. Conclua a abertura após '+rounds+' rodada(s).':'Já pode concluir a abertura.');
   }
   if(action==='open'){
-    if(!opening||opening.open||!readyOpening(opening)||karma?.spent!==tier)
-      throw Error('A abertura requer três rodadas de recitação e exatamente '+tier+' de Karma.');
-    await pay(actor,karma);
+    const charge=fx?fx.settings.openingCost:true;
+    if(!opening||opening.open||!readyOpening(opening))throw Error('Inicie a recitação e aguarde '+rounds+' rodada(s) antes de abrir.');
+    if(charge){
+      if(karma?.spent!==tier)throw Error('Informe '+tier+' de Karma para abrir o plano.');
+      await pay(actor,karma);
+    }
     await setPlane(effect,{...state,openings:{...state.openings,[entrance]:{...opening,open:true}}});
     return tell(message,'Portal de '+state.name+' aberto por '+actor.name+'.');
   }
@@ -193,7 +212,8 @@ export async function resolveMysticPlane(ctx){
   }
   if(!opening?.open)throw Error('Abra a passagem a partir deste token primeiro.');
   if(action==='enter'){
-    if(tier<6||tier===6&&actor.uuid!==owner.uuid)throw Error('Este nível não permite a entrada deste viajante.');
+    if(state.settings&&!state.sceneId)throw Error('Este plano foi criado sem cena interna. Registre a entrada na mesa.');
+    if(!state.settings&&(tier<6||tier===6&&actor.uuid!==owner.uuid))throw Error('Este nível não permite a entrada deste viajante.');
     const sceneName=await enterPlane(effect,state,source);
     return tell(message,'Viajante na cena '+sceneName+'.');
   }

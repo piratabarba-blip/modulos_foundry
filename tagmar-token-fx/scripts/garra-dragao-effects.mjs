@@ -22,7 +22,7 @@ export function ensureGripAllowsAction(item,scene){
 
 export async function markGripControlled(item,conjured,scene){
   const grip=conjured?.attack.dragonGrip,fight=scene&&battleInScene(scene);
-  if(!grip||grip.level>=9||!fight?.combatants.some(row=>row.actor?.uuid===item.actor.uuid))return;
+  if(!grip||(grip.mentalGrip??(grip.level>=9))||!fight?.combatants.some(row=>row.actor?.uuid===item.actor.uuid))return;
   if(gripSpent(item.actor,fight))throw Error('A garra já foi usada nesta rodada.');
   await conjured.effect.update({[flag+'.dragonGripSpent']:{combatId:fight.id,round:fight.round}});
 }

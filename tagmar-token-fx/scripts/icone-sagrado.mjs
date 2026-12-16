@@ -111,11 +111,11 @@ export async function invokeHolyIcon({item,c,source,scene,record,message,karma,p
   if(!gear)throw Error('Encontre um objeto de nome único na ficha do sacerdote.');
   const original=state(gear);
   if(plan.mode==='prepare'){
-    if(group||original||gold<50)throw Error('Escolha um objeto sem ícone e tenha 50 moedas de ouro para a preparação.');
-    await gear.setFlag(MODULE_ID,key,{id:message.id,prepared:clock()+30*86400,spell:item.uuid});
-    try{await pay(caster,karma,{'system.dinheiro.mo':gold-50});}
+    if(group||original||gold<(plan.gold??50))throw Error('Escolha um objeto sem ícone e tenha '+(plan.gold??50)+' moedas de ouro para a preparação.');
+    await gear.setFlag(MODULE_ID,key,{id:message.id,prepared:clock()+(plan.days??30)*86400,spell:item.uuid});
+    try{await pay(caster,karma,{'system.dinheiro.mo':gold-(plan.gold??50)});}
     catch(error){await gear.unsetFlag(MODULE_ID,key);throw error;}
-    await message.update({[status]:'done',content:'<p>'+esc(gear.name)+' em preparação. O item ficará pronto após um mês de ritual.</p>'});
+    await message.update({[status]:'done',content:'<p>'+esc(gear.name)+' em preparação. O item ficará pronto após '+(plan.days??30)+' dia(s) de ritual.</p>'});
     return;
   }
   const cost=2*c.reviewedLevel,combat=game.combats.find(entry=>sameCombat(entry,scene));

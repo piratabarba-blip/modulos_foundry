@@ -86,7 +86,14 @@ export async function invokeTattooTradition({item,c,source,target,record,message
   if(mode==='retouch'&&(!old||!old.permanent&&level!==9))
     throw Error('O retoque exige uma tatuagem permanente ou a imunidade de nível 9 já registrada com este nome.');
   const design=old&&mode==='retouch'?old.design:await parseDesign(recipient,level,subject);
-  const plan=timeAndPrice(level,mode,old),silver=Number(owner.system.dinheiro?.mp);
+  const profile=c.tattooTradition;
+  if(profile.bonus!=null){design.bonus=profile.bonus;if(design.kind==='skill')design.rank=profile.bonus;}
+  const plan=timeAndPrice(level,mode,old);
+  const scale=mode==='retouch'&&level===9&&old.permanent?10:1;
+  if(profile.seconds!=null)plan.seconds=profile.seconds*scale;
+  if(profile.price!=null)plan.price=profile.price*scale;
+  if(profile.lifetime!=null)plan.lifetime=profile.lifetime;
+  const silver=Number(owner.system.dinheiro?.mp);
   if(!Number.isFinite(silver)||silver<plan.price)throw Error('Materiais insuficientes. Custo: '+plan.price+' M.P.');
   const queued=currentRituals(recipient);
   if(queued.some(row=>row.level===level&&row.owner===owner.uuid&&identity(row.subject)===identity(subject)))
@@ -110,7 +117,7 @@ function loan(name,data,id,rank){
 
 async function finish(recipient,ritual,applyMarker){
   const {design,subject,plan}=ritual,source=await fromUuid(ritual.item),target=await fromUuid(ritual.dest);
-  if(!target?.object||target.actor.uuid!==recipient.uuid||!source)return false;
+  if(target?.actor?.uuid!==recipient.uuid||!source)return false;
   const ends=ritual.readyAt+plan.lifetime;
   const rows=inscriptionList(recipient).filter(row=>row.id!==ritual.existing);
   const registration={id:ritual.id,owner:ritual.owner,subject,design,level:ritual.level,permanent:plan.permanent};
@@ -119,7 +126,7 @@ async function finish(recipient,ritual,applyMarker){
     const cfg={reviewedLevel:ritual.level,duration:ends-stamp(),unit:'seconds',
       markerKey:ritual.id,effectName:label+' · '+subject,effectNote:'Inscrição '+(plan.permanent?'permanente.':'temporária.'),
       traditionTattooState:registration};
-    if(design.kind==='attribute')Object.assign(cfg,{resourceMode:'bonuses',bonuses:[{attribute:design.attribute,value:1}]});
+    if(design.kind==='attribute')Object.assign(cfg,{resourceMode:'bonuses',bonuses:[{attribute:design.attribute,value:design.bonus??1}]});
     const reference=design.reference&&await fromUuid(design.reference);
     let created;
     try{
@@ -146,7 +153,7 @@ export function traditionItem(item){
 
 export function traditionGroupRank(item){
   if(item.type!=='Combate')return 0;
-  return live(item.actor).some(({design})=>design.kind==='group'&&item.system.tipo===design.group)?3:0;
+  return Math.max(0,...live(item.actor).filter(({design})=>design.kind==='group'&&item.system.tipo===design.group).map(({design})=>design.bonus??3));
 }
 
 export function traditionWard(actor,item,c){
@@ -162,14 +169,14 @@ export function traditionWard(actor,item,c){
 
 export function traditionValue(actor,kind,context,item){
   const selected=identity(context);
-  const complete=live(actor).some(({design})=>design.kind==='value'&&identity(design.name)===selected);
-  const wisdom=kind==='skill'&&identity(item?.name)==='sabedoria'&&live(actor).some(({design})=>design.kind==='wisdom');
-  return complete?2:wisdom?1:0;
+  const complete=live(actor).find(({design})=>design.kind==='value'&&identity(design.name)===selected);
+  const wisdom=kind==='skill'&&identity(item?.name)==='sabedoria'&&live(actor).find(({design})=>design.kind==='wisdom');
+  return complete?(complete.design.bonus??2):wisdom?(wisdom.design.bonus??1):0;
 }
 
 export function traditionRollValue(item){
   const pending=rollContexts.get(item?.actor);
-  const subject=pending?.itemId===item.id?pending.subject:null;
+  const subject=pending&&item.id&&pending.itemId===item.id?pending.subject:null;
   return traditionValue(item.actor,'skill',subject,item);
 }
 

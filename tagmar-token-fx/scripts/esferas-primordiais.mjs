@@ -20,7 +20,7 @@ const position=(a,b,scene)=>Math.hypot((a.object.center.x-b.object.center.x)*sce
 
 function controls(item,state){
   const buttons=state.remaining?'<button type=button data-tagmar-spheres="attack">Lançar esfera</button>'+
-    (state.level%2?'<button type=button data-tagmar-spheres="counter">Contrapor golpe</button>':''):'';
+    ((state.allowCounter??state.level%2)?'<button type=button data-tagmar-spheres="counter">Contrapor golpe</button>':''):'';
   return '<p><strong>'+esc(item.name)+' '+state.level+'</strong> · '+state.remaining+' esfera(s) restantes · alcance '+state.range+' m.</p>'+buttons;
 }
 
@@ -34,13 +34,16 @@ export async function evokePrimordialSpheres({item,c,source,message,karma,pay,ap
   const actor=item.actor,prior=active(actor);
   const known=Number(item.system.nivel),aura=Number(actor.system.atributos?.AUR)||0;
   const totalKarma=Number(item.system.total?.valorKarma)||0;
-  const state={id:message.id,remaining:3,started:stamp(),source:source.uuid,level:c.reviewedLevel,
-    damage:Math.min(40,4*karma.spent),range:Math.min(100,10*known),force:karma.force,counter:known+aura+totalKarma,round:null,used:[]};
+  const fx=c.primordialSpheres;
+  const state={id:message.id,remaining:fx.sphereCount??3,allowCounter:fx.allowCounter??c.reviewedLevel%2===1,
+    oncePerTarget:fx.oncePerTarget??true,fusionBonus:fx.fusionBonus??4,started:stamp(),source:source.uuid,level:c.reviewedLevel,
+    damage:Math.min(fx.sphereLimit??40,(fx.sphereKarma??4)*karma.spent),range:Math.min(fx.sphereMax??100,(fx.sphereRange??10)*known),
+    force:karma.force+(fx.sphereAttack??0),counter:known+aura+totalKarma+(fx.sphereCounter??0),round:null,used:[]};
   await message.update({[status]:'running'});
   let marker;
   try{
-    await applyMarker(actor,item,{...c,markerKey:message.id,effectName:item.name+' · Três esferas',
-      primordialSpheres:state,effectNote:'Use o cartão da magia para lançar ou contrapor. As esferas dispersam no fim da quinta rodada.'},
+    await applyMarker(actor,item,{...c,markerKey:message.id,effectName:item.name+' · '+state.remaining+' esfera(s)',
+      primordialSpheres:state,effectNote:'Use o cartão da magia para lançar'+(state.allowCounter?' ou contrapor':'')+'.'},
       source.object,message.id,message.whisper,{castKarma:karma.spent});
     marker=active(actor,message.id);
     if(!marker)throw Error('As esferas não foram registradas na ficha.');
@@ -55,7 +58,7 @@ export async function evokePrimordialSpheres({item,c,source,message,karma,pay,ap
 
 async function spendSpheres(effect,state,scene,token,amount){
   const current=round(scene,state), used=state.round===current?state.used:[];
-  if(used.includes(token.id))throw Error('Já usou uma esfera contra este alvo nesta rodada.');
+  if(state.oncePerTarget!==false&&used.includes(token.id))throw Error('Já usou uma esfera contra este alvo nesta rodada.');
   if(!Number.isSafeInteger(amount)||amount<1||amount>state.remaining)throw Error('Não há esferas suficientes.');
   const next={...state,round:current,used:[...used,token.id],remaining:state.remaining-amount};
   if(next.remaining)await effect.setFlag(MODULE_ID,arc,next);
@@ -96,19 +99,19 @@ export async function resolveSpheresAction(item,sender,request,message){
     throw Error('Marque um alvo visível no alcance da esfera.');
   const defensive=request.action==='counter';
   if(!defensive&&request.action!=='attack')throw Error('Ação de esfera desconhecida.');
-  if(defensive&&(!(state.level%2)||!Number.isSafeInteger(request.damage)||request.damage<1||request.damage>100000))
-    throw Error('Contrapor exige nível ímpar e o dano do golpe antes de aplicá-lo.');
+  if(defensive&&(!(state.allowCounter??state.level%2)||!Number.isSafeInteger(request.damage)||request.damage<1||request.damage>100000))
+    throw Error('Confira se este nível permite contrapor e informe o dano do golpe antes de aplicá-lo.');
   const count=defensive?1:request.amount;
   if(!Number.isSafeInteger(count)||count<1||count>state.remaining)throw Error('Confira o número de esferas.');
   const roll=await new Roll('1d20').evaluate();
   const force=defensive?state.counter:state.force;
   const result={...attackResult(game.tagmar.tabela_resol,force,roll.total,state.damage),total:force};
-  if(!defensive&&result.damage>0)result.damage+=4*(count-1);
+  if(!defensive&&result.damage>0)result.damage+=(state.fusionBonus??4)*(count-1);
   const next=await spendSpheres(effect,state,scene,token,count);
   await message.update({[status]:'running'});
   let detail='';
   if(defensive)detail=await counter(origin,roll,result,request.damage,request.weapon===true,message);
-  else await hit(item,origin,token,roll,result,message,state.damage+4*(count-1));
+  else await hit(item,origin,token,roll,result,message,state.damage+(state.fusionBonus??4)*(count-1));
   await original.update({content:controls(item,next)});
   await message.update({[status]:'done',content:detail+'<p>'+next.remaining+' esfera(s) restantes.</p>'});
 }

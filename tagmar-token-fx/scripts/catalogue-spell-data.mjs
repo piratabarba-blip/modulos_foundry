@@ -8,6 +8,7 @@ export const catalogueSpellData={
       "note": "O cronômetro acompanha o efeito. Aplique na mesa as demais regras e encerre se a condição do efeito deixar de valer.",
       "levels": {
         "1": {
+          "fatigue": {"value": -5, "minutes": 30},
           "incomingAttackPenalty": 1,
           "resourceMode": "bonuses",
           "bonuses": [
@@ -21,6 +22,7 @@ export const catalogueSpellData={
           "note": "Permite analisar e antever aos movimentos rápidos que ocorrerem, aplicando penalidade de -1 coluna na tabela de resolução a todo aquele que tentar atacar o invocador. O rastreador recebe ajuste de +2 pontos para qualquer teste de m"
         },
         "3": {
+          "fatigue": {"value": -5, "minutes": 30},
           "incomingAttackPenalty": 3,
           "resourceMode": "bonuses",
           "bonuses": [
@@ -34,6 +36,7 @@ export const catalogueSpellData={
           "note": "Idem ao nível anterior, mas a penalidade aplicada será de –3 e o bônus de +3 para os testes de manobra."
         },
         "5": {
+          "fatigue": {"value": -5, "minutes": 30},
           "incomingAttackPenalty": 5,
           "resourceMode": "bonuses",
           "bonuses": [
@@ -47,6 +50,7 @@ export const catalogueSpellData={
           "note": "Idem ao nível anterior, mas a penalidade aplicada será de –5 e o bônus de +5 para os testes de manobra."
         },
         "7": {
+          "fatigue": {"value": -5, "minutes": 30},
           "incomingAttackPenalty": 7,
           "resourceMode": "bonuses",
           "bonuses": [
@@ -60,6 +64,7 @@ export const catalogueSpellData={
           "note": "Idem ao nível anterior, mas a penalidade aplicada será de –7 e o bônus de +7 para os testes de manobra."
         },
         "9": {
+          "fatigue": {"value": -5, "minutes": 30},
           "incomingAttackPenalty": 9,
           "resourceMode": "bonuses",
           "bonuses": [
@@ -83,6 +88,7 @@ export const catalogueSpellData={
       "note": "O cronômetro acompanha o efeito. Aplique na mesa as demais regras e encerre se a condição do efeito deixar de valer.",
       "levels": {
         "1": {
+          "techniques": {"names": [], "mode": "fa", "value": 1},
           "duration": 150,
           "unit": "seconds",
           "note": "Aumenta a Agilidade em 1.",
@@ -95,6 +101,7 @@ export const catalogueSpellData={
           ]
         },
         "3": {
+          "techniques": {"names": ["Desviar"], "mode": "fa", "value": 1},
           "duration": 150,
           "unit": "seconds",
           "note": "Idem ao anterior, e o evocador pode usar a Tecnica de Combate Desviar no total da FA dessa magia, mas ainda pode agir.",
@@ -107,6 +114,7 @@ export const catalogueSpellData={
           ]
         },
         "5": {
+          "techniques": {"names": ["Desviar"], "mode": "fa", "value": 1},
           "duration": 150,
           "unit": "seconds",
           "note": "Idem ao anterior, mas aumenta a Agilidade em 2.",
@@ -119,6 +127,7 @@ export const catalogueSpellData={
           ]
         },
         "7": {
+          "techniques": {"names": ["Desviar","Defletir Ataque"], "mode": "fa", "value": 1},
           "duration": 150,
           "unit": "seconds",
           "note": "Idem ao anterior, e o evocador pode usar a Tecnica de Combate Defletir Ataque no total da FA dessa magia, mas ainda pode agir.",
@@ -131,6 +140,7 @@ export const catalogueSpellData={
           ]
         },
         "9": {
+          "techniques": {"names": ["Desviar","Defletir Ataque"], "mode": "fa", "value": 1},
           "duration": 150,
           "unit": "seconds",
           "note": "Idem ao anterior, mas aumenta a Agilidade em 3.",
@@ -1284,6 +1294,7 @@ export const catalogueSpellData={
       "note": "O cronômetro acompanha o efeito. Aplique na mesa as demais regras e encerre se a condição do efeito deixar de valer.",
       "levels": {
         "1": {
+          "clawAttack": {"name": "Garras", "damage": 8},
           "duration": 150,
           "unit": "seconds",
           "note": "Aumenta a força em 1 e o dano das garras é 8.",
@@ -1296,6 +1307,7 @@ export const catalogueSpellData={
           ]
         },
         "3": {
+          "clawAttack": {"name": "Garras", "damage": 12},
           "duration": 150,
           "unit": "seconds",
           "note": "Idem ao anterior, mas o dano das garras é 12.",
@@ -1308,6 +1320,7 @@ export const catalogueSpellData={
           ]
         },
         "5": {
+          "clawAttack": {"name": "Garras", "damage": 16},
           "duration": 150,
           "unit": "seconds",
           "note": "Aumenta a força em 2 e o dano das garras é 16.",
@@ -1320,6 +1333,7 @@ export const catalogueSpellData={
           ]
         },
         "7": {
+          "clawAttack": {"name": "Garras", "damage": 20},
           "duration": 150,
           "unit": "seconds",
           "note": "Idem ao anterior, mas o dano das garras é 20.",
@@ -1332,6 +1346,7 @@ export const catalogueSpellData={
           ]
         },
         "9": {
+          "clawAttack": {"name": "Garras", "damage": 24},
           "duration": 150,
           "unit": "seconds",
           "note": "Aumenta a força em 3 e o dano das garras é 24.",
@@ -1426,12 +1441,34 @@ export const catalogueSpellData={
         "1": {
           "duration": 225,
           "unit": "seconds",
-          "note": "Aumenta a EH em 15 pontos e concede +1 as colunas de ataque."
+          "note": "Aumenta a EH em 15 pontos e concede +1 as colunas de ataque.",
+          "resourceMode": "bonuses",
+          "bonuses": [
+            {
+              "attribute": "EH",
+              "value": 15
+            },
+            {
+              "attribute": "COMBAT",
+              "value": 1
+            }
+          ]
         },
         "3": {
           "duration": 225,
           "unit": "seconds",
-          "note": "Aumenta a EH em 20 pontos e concede +2 as colunas de ataque."
+          "note": "Aumenta a EH em 20 pontos e concede +2 as colunas de ataque.",
+          "resourceMode": "bonuses",
+          "bonuses": [
+            {
+              "attribute": "EH",
+              "value": 20
+            },
+            {
+              "attribute": "COMBAT",
+              "value": 2
+            }
+          ]
         },
         "5": {
           "duration": 225,
@@ -1439,6 +1476,14 @@ export const catalogueSpellData={
           "note": "Aumenta a EH em 45 pontos e concede +5 as colunas de ataque e reduz a agilidade em 1 ponto.",
           "resourceMode": "bonuses",
           "bonuses": [
+            {
+              "attribute": "EH",
+              "value": 45
+            },
+            {
+              "attribute": "COMBAT",
+              "value": 5
+            },
             {
               "attribute": "AGI",
               "value": -1
@@ -1452,6 +1497,14 @@ export const catalogueSpellData={
           "resourceMode": "bonuses",
           "bonuses": [
             {
+              "attribute": "EH",
+              "value": 70
+            },
+            {
+              "attribute": "COMBAT",
+              "value": 7
+            },
+            {
               "attribute": "AGI",
               "value": -1
             }
@@ -1463,6 +1516,14 @@ export const catalogueSpellData={
           "note": "Aumenta a EH em 100 pontos e concede +10 colunas de ataque e reduz a agilidade em 1 ponto.",
           "resourceMode": "bonuses",
           "bonuses": [
+            {
+              "attribute": "EH",
+              "value": 100
+            },
+            {
+              "attribute": "COMBAT",
+              "value": 10
+            },
             {
               "attribute": "AGI",
               "value": -1
@@ -2733,7 +2794,7 @@ export const catalogueSpellData={
       "targetMode": "touch-choice",
       "resolution": "none",
       "confirm": "Confirme que a evocação terminou e que as condições de uso foram atendidas. Marque os beneficiados ou marque o evocador se a regra permitir uso próprio. Confirme que o toque foi realizado. Confirme que todos os alvos são companheiros animais sob Elo Animal.",
-      "note": "A EH temporária é aplicada na ficha. A mesa aplica o ajuste de ataque indicado no nível.",
+      "note": "A EH temporária e as colunas de ataque entram na ficha de cada alvo escolhido.",
       "levels": {
         "1": {
           "duration": 225,
@@ -2745,7 +2806,8 @@ export const catalogueSpellData={
             {
               "attribute": "EH",
               "value": 15
-            }
+            },
+            {"attribute": "COMBAT", "value": 1}
           ]
         },
         "3": {
@@ -2758,7 +2820,8 @@ export const catalogueSpellData={
             {
               "attribute": "EH",
               "value": 25
-            }
+            },
+            {"attribute": "COMBAT", "value": 2}
           ]
         },
         "5": {
@@ -2771,7 +2834,8 @@ export const catalogueSpellData={
             {
               "attribute": "EH",
               "value": 30
-            }
+            },
+            {"attribute": "COMBAT", "value": 3}
           ]
         },
         "7": {
@@ -2784,7 +2848,8 @@ export const catalogueSpellData={
             {
               "attribute": "EH",
               "value": 40
-            }
+            },
+            {"attribute": "COMBAT", "value": 4}
           ]
         },
         "10": {
@@ -2797,7 +2862,8 @@ export const catalogueSpellData={
             {
               "attribute": "EH",
               "value": 65
-            }
+            },
+            {"attribute": "COMBAT", "value": 6}
           ]
         }
       },
@@ -4009,9 +4075,10 @@ export const catalogueSpellData={
       "resolution": "none",
       "requireTargets": false,
       "confirm": "Confirme que a evocação terminou e que as condições de uso foram atendidas. Declare a magia antes do primeiro ataque e respeite a restrição de outra evocação nesta rodada.",
-      "note": "A VB é ajustada. Resolva o segundo ataque na mesa e encerre se o primeiro for uma falha crítica.",
+      "note": "A VB é ajustada. O segundo golpe usa a mesma arma. Uma falha crítica no primeiro encerra a magia.",
       "levels": {
         "1": {
+          "secondStrike": {"enabled": true, "column": -4, "degree": -2},
           "duration": 45,
           "unit": "seconds",
           "note": "O usuário pode realizar um segundo golpe no mesmo ataque, com -4 colunas e reduzindo 2 níveis. Além disto tem sua VB aumentada em 3. A duração é de 3 rodadas.",
@@ -4024,6 +4091,7 @@ export const catalogueSpellData={
           ]
         },
         "3": {
+          "secondStrike": {"enabled": true, "column": -2, "degree": -2},
           "duration": 75,
           "unit": "seconds",
           "note": "O usuário pode realizar um segundo golpe no mesmo ataque, reduzindo -2 colunas e reduzindo 2 níveis. Além disto tem sua VB aumentada em 5. A duração é de 5 rodadas.",
@@ -4036,6 +4104,7 @@ export const catalogueSpellData={
           ]
         },
         "5": {
+          "secondStrike": {"enabled": true, "column": 0, "degree": -2},
           "duration": 120,
           "unit": "seconds",
           "note": "O usuário pode realizar um segundo golpe no mesmo ataque, reduzindo 2 níveis. Além disto tem sua VB aumentada em 8. A duração é de 8 rodadas.",
@@ -4048,6 +4117,7 @@ export const catalogueSpellData={
           ]
         },
         "7": {
+          "secondStrike": {"enabled": true, "column": -4, "degree": -1},
           "duration": 150,
           "unit": "seconds",
           "note": "O usuário pode realizar um segundo golpe no mesmo ataque, com -4 colunas reduzindo 1 nível. Além disto tem sua VB aumentada em 10. A duração é de 10 rodadas.",
@@ -4060,6 +4130,7 @@ export const catalogueSpellData={
           ]
         },
         "9": {
+          "secondStrike": {"enabled": true, "column": 0, "degree": -1},
           "duration": 225,
           "unit": "seconds",
           "note": "O usuário pode realizar um segundo golpe no mesmo ataque, reduzindo 1 nível. Além disto tem sua VB aumentada em 15. A duração é 15 rodadas. OBS: Na rodada que esta magia é evocada não é permitido que o personagem evoque ou tenha evocado outra magia. Nas rodadas subsequentes na qual a magia continua fazendo efeito esta restrição não se aplica e o personagem pode evocar outras magias normalmente.",
@@ -5069,12 +5140,13 @@ export const catalogueSpellData={
       "requireTargets": true,
       "resolution": "rm",
       "range": 20,
-      "confirm": "Confirme que os alvos são humanoides elegíveis para o nível.",
-      "note": "O FX aplica as colunas de combate e habilidades. A mesa aplica o ajuste de magia, o bloqueio da EH no nível 8 e a imobilidade total no nível 10.",
+      "confirm": "Confirme os alvos escolhidos pela mesa.",
+      "note": "O FX aplica as colunas e o bloqueio de movimento configurados. A mesa resolve o ajuste de magia e o uso de EH.",
       "levels": {
         "1": {
           "duration": 450,
           "unit": "seconds",
+          "blocksMovement": false,
           "note": "Concede um ajuste de -2 para até 2 vítimas,",
           "maxTargets": 2,
           "combatModifier": -2,
@@ -5083,6 +5155,7 @@ export const catalogueSpellData={
         "2": {
           "duration": 450,
           "unit": "seconds",
+          "blocksMovement": false,
           "note": "Concede um ajuste de -4 para até 2 vítimas.",
           "maxTargets": 2,
           "combatModifier": -4,
@@ -5091,6 +5164,7 @@ export const catalogueSpellData={
         "4": {
           "duration": 450,
           "unit": "seconds",
+          "blocksMovement": false,
           "note": "Concede um ajuste de -4 para até 3 vítimas.",
           "maxTargets": 3,
           "combatModifier": -4,
@@ -5099,6 +5173,7 @@ export const catalogueSpellData={
         "6": {
           "duration": 450,
           "unit": "seconds",
+          "blocksMovement": false,
           "note": "Concede um ajuste de -7 para 3 vítima,",
           "maxTargets": 3,
           "combatModifier": -7,
@@ -5107,6 +5182,7 @@ export const catalogueSpellData={
         "8": {
           "duration": 450,
           "unit": "seconds",
+          "blocksMovement": false,
           "note": "Concede um ajuste de -8 e impede que a vítima utilize a sua Energia Heróica,",
           "maxTargets": 1,
           "combatModifier": -8,
@@ -5115,6 +5191,7 @@ export const catalogueSpellData={
         "10": {
           "duration": 450,
           "unit": "seconds",
+          "blocksMovement": true,
           "note": "Paralisa completamente 1 vítima.",
           "maxTargets": 1
         }
@@ -5936,7 +6013,8 @@ export const catalogueSpellData={
             {
               "attribute": "EH",
               "value": 3
-            }
+            },
+            {"attribute": "INIT", "value": 1}
           ]
         },
         "2": {
@@ -5949,7 +6027,8 @@ export const catalogueSpellData={
             {
               "attribute": "EH",
               "value": 6
-            }
+            },
+            {"attribute": "INIT", "value": 1}
           ]
         },
         "4": {
@@ -5962,7 +6041,8 @@ export const catalogueSpellData={
             {
               "attribute": "EH",
               "value": 12
-            }
+            },
+            {"attribute": "INIT", "value": 2}
           ]
         },
         "6": {
@@ -5975,7 +6055,8 @@ export const catalogueSpellData={
             {
               "attribute": "EH",
               "value": 18
-            }
+            },
+            {"attribute": "INIT", "value": 3}
           ]
         },
         "8": {
@@ -5988,7 +6069,8 @@ export const catalogueSpellData={
             {
               "attribute": "EH",
               "value": 24
-            }
+            },
+            {"attribute": "INIT", "value": 3}
           ]
         },
         "10": {
@@ -6001,7 +6083,8 @@ export const catalogueSpellData={
             {
               "attribute": "EH",
               "value": 30
-            }
+            },
+            {"attribute": "INIT", "value": 4}
           ]
         }
       },
@@ -6010,7 +6093,7 @@ export const catalogueSpellData={
       "range": 30,
       "resolution": "none",
       "confirm": "Confirme que a evocação terminou e que as condições do efeito foram atendidas.",
-      "note": "Marque até cinco aliados. A EH temporária entra na ficha. Resolva o bônus de iniciativa na mesa."
+      "note": "Marque até cinco aliados. A EH temporária e o bônus de iniciativa entram na ficha."
     }
   },
   "brumas da noite": {
@@ -12504,14 +12587,15 @@ export const catalogueSpellData={
       "targetMode": "self",
       "resolution": "none",
       "confirm": "Confirme cinco minutos e a pintura com as ervas do rito.",
-      "note": "A ficha registra o bônus de ataque e a EH temporária. A mesa aplica +2 apenas à defesa ativa, soma o dano adicional, aplica os testes para cair inconsciente e confere a proteção contra medo. Encerre ao remover a marca.",
+      "note": "A mesa resolve os testes para cair inconsciente e a proteção contra medo. Encerre ao remover a marca.",
       "levels": {
         "1": {
           "duration": 8,
           "unit": "hours",
           "resourceMode": "bonuses",
           "bonuses": [],
-          "note": "Veloz. Ampliam os sentidos, conferindo reflexos mais rápidos para sobreviver ao combate. O berserker possui +2 em defesa ativa."
+          "note": "Veloz. Ampliam os sentidos, conferindo reflexos mais rápidos para sobreviver ao combate. O berserker possui +2 em defesa ativa.",
+          "activeDefense": 2
         },
         "3": {
           "duration": 8,
@@ -12523,7 +12607,11 @@ export const catalogueSpellData={
               "value": 2
             }
           ],
-          "note": "Diligente. Idem ao anterior, mas também faz o usuário mais perigoso, conferindo +2 nos danos e ataques com armas físicas."
+          "note": "Diligente. Idem ao anterior, mas também faz o usuário mais perigoso, conferindo +2 nos danos e ataques com armas físicas.",
+          "activeDefense": 2,
+          "attackAugment": {
+            "damage": 2
+          }
         },
         "5": {
           "duration": 8,
@@ -12535,7 +12623,11 @@ export const catalogueSpellData={
               "value": 2
             }
           ],
-          "note": "Duro. Idem ao anterior, mas também torna o usuário mais difícil de matar, conferindo uma nível de bônus em qualquer teste para cair inconsciente, inclusive os da técnica de combate Resistência à Dor."
+          "note": "Duro. Idem ao anterior, mas também torna o usuário mais difícil de matar, conferindo uma nível de bônus em qualquer teste para cair inconsciente, inclusive os da técnica de combate Resistência à Dor.",
+          "activeDefense": 2,
+          "attackAugment": {
+            "damage": 2
+          }
         },
         "7": {
           "duration": 8,
@@ -12547,7 +12639,11 @@ export const catalogueSpellData={
               "value": 4
             }
           ],
-          "note": "Audaz. Idem ao anterior, mas também faz o usuário forte e inabalável, conferindo +2 nos danos (total +4) e ataques com armas físicas, além de imunidade a efeitos que provocam medo, covardia e similares que abalam sua moral com força de ataque menores ou iguais ao total do encanto."
+          "note": "Audaz. Idem ao anterior, mas também faz o usuário forte e inabalável, conferindo +2 nos danos (total +4) e ataques com armas físicas, além de imunidade a efeitos que provocam medo, covardia e similares que abalam sua moral com força de ataque menores ou iguais ao total do encanto.",
+          "activeDefense": 2,
+          "attackAugment": {
+            "damage": 4
+          }
         },
         "9": {
           "duration": 8,
@@ -12563,7 +12659,11 @@ export const catalogueSpellData={
               "value": 50
             }
           ],
-          "note": "Obstinado. Potencializa os músculos e a concentração, melhorando os reflexos e a precisão de seus golpes. Confere 50 pontos de EH temporária, e +1 ponto adicional de dano (total de +5, considerando os níveis anteriores). A EH temporária deve ser a primeira a ser perdida em caso de dano e ela some imediatamente quando a marca é removida. Enquanto durar o efeito, esta EH pode ser curada normalmente com magias ou descanso."
+          "note": "Obstinado. Potencializa os músculos e a concentração, melhorando os reflexos e a precisão de seus golpes. Confere 50 pontos de EH temporária, e +1 ponto adicional de dano (total de +5, considerando os níveis anteriores). A EH temporária deve ser a primeira a ser perdida em caso de dano e ela some imediatamente quando a marca é removida. Enquanto durar o efeito, esta EH pode ser curada normalmente com magias ou descanso.",
+          "activeDefense": 2,
+          "attackAugment": {
+            "damage": 5
+          }
         }
       }
     }
@@ -12898,7 +12998,7 @@ export const catalogueSpellData={
       "resolution": "rm",
       "unlimitedTargets": true,
       "karmaPerTarget": true,
-      "confirm": "Marque somente aldeões sem Estágio, das raças elegíveis, no círculo. Confirme o ritual e o juramento. O Karma informado é por alvo.",
+      "confirm": "Marque os alvos escolhidos pela mesa no círculo. Confirme o ritual e o juramento. O Karma informado é por alvo.",
       "note": "A ficha recebe a EH temporária. A mesa aplica os grupos de armas e a categoria de defesa com os ajustes do equipamento.",
       "levels": {
         "1": {
@@ -19146,7 +19246,7 @@ export const catalogueSpellData={
       "maxTargets": 1,
       "useKey": "ossos-de-ferro",
       "confirm": "Confirme o toque no alvo.",
-      "note": "O mestre ajusta as dificuldades de AGI, Natação e FIS. A partir do efeito 5, aplique o dano adicional indicada na regra à arma ou ao ataque desarmado.",
+      "note": "O mestre ajusta as dificuldades de AGI, Natação e FIS.",
       "levels": {
         "1": {
           "duration": 5,
@@ -19173,6 +19273,7 @@ export const catalogueSpellData={
           "note": "Aumenta a EF do alvo em 10 pontos por 10 rodadas"
         },
         "5": {
+          "attackAugment": {"byColor": [1, 2, 3, 4]},
           "duration": 5,
           "unit": "rounds",
           "resourceMode": "bonuses",
@@ -19185,6 +19286,7 @@ export const catalogueSpellData={
           "note": "a EF do alvo em 15 pontos e a força do dano causado por sua arma e seu combate desarmado é aumentada em 4/3/2/1. A duração do milagre é de 5 rodadas."
         },
         "7": {
+          "attackAugment": {"byColor": [2, 4, 6, 8]},
           "duration": 7,
           "unit": "rounds",
           "resourceMode": "bonuses",
@@ -19197,6 +19299,7 @@ export const catalogueSpellData={
           "note": "Aumenta a EF do alvo em 20 pontos e a força do dano causado por sua arma e seu combate desarmado são aumentados em 8/6/4/2. A duração do milagre é de 7 rodadas."
         },
         "9": {
+          "attackAugment": {"byColor": [3, 6, 9, 12]},
           "duration": 10,
           "unit": "rounds",
           "resourceMode": "bonuses",
@@ -23141,53 +23244,31 @@ export const catalogueSpellData={
       "targetMode": "targets",
       "resolution": "none",
       "range": 1000,
-      "recordSubject": "Perigo ou necessidade",
-      "confirm": "Confirme ambiente natural, Comunhão Natural 10, Elo Animal 10 e uma rodada.",
       "note": "Marque criaturas da região, vivas, irracionais e sem índole maligna. Elas chegam pelos próprios meios no tempo definido pelo mestre.",
       "levels": {
         "11": {
-          "stageBudget": 17,
           "condition": "Até prestar o auxílio",
           "uses": 1,
-          "animalGroup": {
-            "kind": "living"
-          },
           "note": "Convoca criaturas com estágios somados equivalente a 17."
         },
         "13": {
-          "stageBudget": 21,
           "condition": "Até prestar o auxílio",
           "uses": 1,
-          "animalGroup": {
-            "kind": "living"
-          },
           "note": "Convoca criaturas com estágios somados equivalente a 21."
         },
         "15": {
-          "stageBudget": 25,
           "condition": "Até prestar o auxílio",
           "uses": 1,
-          "animalGroup": {
-            "kind": "living"
-          },
           "note": "Convoca criaturas com estágios somados equivalente a 25."
         },
         "17": {
-          "stageBudget": 30,
           "condition": "Até prestar o auxílio",
           "uses": 1,
-          "animalGroup": {
-            "kind": "living"
-          },
           "note": "Convoca criaturas com estágios somados equivalente a 30."
         },
         "20": {
-          "stageBudget": 35,
           "condition": "Até prestar o auxílio",
           "uses": 1,
-          "animalGroup": {
-            "kind": "living"
-          },
           "note": "Convoca criaturas com estágios somados equivalente a 35."
         }
       }
@@ -23198,8 +23279,6 @@ export const catalogueSpellData={
       "targetMode": "targets",
       "resolution": "none",
       "range": 7000,
-      "recordSubject": "Tarefa ou favor pedido",
-      "confirm": "Confirme ambiente natural e animais disponíveis na região. A tarefa exige cinco minutos; o favor, uma rodada.",
       "note": "A mesa decide se a tarefa é digna e segura e se o agrado dispensa RM. O efeito acaba quando o pedido for cumprido.",
       "levels": {
         "1": {
@@ -23207,19 +23286,14 @@ export const catalogueSpellData={
             "tarefa": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 2,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
-              "variantLabel": "Tarefa especial",
-              "stageBudget": 6
+              "variantLabel": "Tarefa especial"
             },
             "favor": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 2,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
@@ -23230,8 +23304,6 @@ export const catalogueSpellData={
             "agrado": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 2,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
@@ -23246,19 +23318,14 @@ export const catalogueSpellData={
             "tarefa": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 4,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
-              "variantLabel": "Tarefa especial",
-              "stageBudget": 12
+              "variantLabel": "Tarefa especial"
             },
             "favor": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 4,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
@@ -23269,8 +23336,6 @@ export const catalogueSpellData={
             "agrado": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 4,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
@@ -23285,19 +23350,14 @@ export const catalogueSpellData={
             "tarefa": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 6,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
-              "variantLabel": "Tarefa especial",
-              "stageBudget": 18
+              "variantLabel": "Tarefa especial"
             },
             "favor": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 6,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
@@ -23308,8 +23368,6 @@ export const catalogueSpellData={
             "agrado": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 6,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
@@ -23324,19 +23382,14 @@ export const catalogueSpellData={
             "tarefa": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 8,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
-              "variantLabel": "Tarefa especial",
-              "stageBudget": 24
+              "variantLabel": "Tarefa especial"
             },
             "favor": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 8,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
@@ -23347,8 +23400,6 @@ export const catalogueSpellData={
             "agrado": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 8,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
@@ -23363,19 +23414,14 @@ export const catalogueSpellData={
             "tarefa": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 10,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
-              "variantLabel": "Tarefa especial",
-              "stageBudget": 30
+              "variantLabel": "Tarefa especial"
             },
             "favor": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 10,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
@@ -23386,8 +23432,6 @@ export const catalogueSpellData={
             "agrado": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 10,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
@@ -23402,19 +23446,14 @@ export const catalogueSpellData={
             "tarefa": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 12,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
-              "variantLabel": "Tarefa especial",
-              "stageBudget": 36
+              "variantLabel": "Tarefa especial"
             },
             "favor": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 12,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
@@ -23425,8 +23464,6 @@ export const catalogueSpellData={
             "agrado": {
               "condition": "Até cumprir o pedido",
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 12,
                 "bond": "convocacao-animal",
                 "allowExisting": true
               },
@@ -23443,8 +23480,6 @@ export const catalogueSpellData={
     "4344:b4fa290f35126283": {
       "targetMode": "targets",
       "resolution": "none",
-      "recordSubject": "Vínculo ou favor pedido",
-      "confirm": "Confirme a espécie, a ajuda mútua e o toque ou alcance aplicável. O vínculo ritual custa 1 moeda de ouro por nível.",
       "note": "O mestre resolve a comunicação simples, a concentração e penalidades por abuso. A RM bem-sucedida dá imunidade a Elo Animal por um dia.",
       "levels": {
         "1": {
@@ -23458,8 +23493,6 @@ export const catalogueSpellData={
               "dailyResistanceKey": "elo-animal",
               "maxTargets": 1,
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 3,
                 "bond": "elo-animal"
               }
             },
@@ -23471,8 +23504,6 @@ export const catalogueSpellData={
               "dailyResistanceKey": "elo-animal",
               "maxTargets": 1,
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 3,
                 "bond": "elo-animal",
                 "permanent": true,
                 "cap": 3
@@ -23489,9 +23520,6 @@ export const catalogueSpellData={
           "dailyResistanceKey": "elo-animal",
           "maxTargets": 1,
           "range": 15,
-          "animalGroup": {
-            "kind": "animal"
-          },
           "note": "Permite que o evocador se comunique e peça um favor para 1 animal durante 30 minutos, o animal obedecerá com a melhor de suas capacidades, mas não correrá nenhum risco de vida pelo evocador. Alcance para evocação é de 15 metros."
         },
         "4": {
@@ -23505,8 +23533,6 @@ export const catalogueSpellData={
               "dailyResistanceKey": "elo-animal",
               "maxTargets": 2,
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 7,
                 "bond": "elo-animal"
               }
             },
@@ -23518,8 +23544,6 @@ export const catalogueSpellData={
               "dailyResistanceKey": "elo-animal",
               "maxTargets": 2,
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 7,
                 "bond": "elo-animal",
                 "permanent": true,
                 "cap": 3
@@ -23539,8 +23563,6 @@ export const catalogueSpellData={
               "dailyResistanceKey": "elo-animal",
               "maxTargets": 3,
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 11,
                 "bond": "elo-animal"
               }
             },
@@ -23552,8 +23574,6 @@ export const catalogueSpellData={
               "dailyResistanceKey": "elo-animal",
               "maxTargets": 3,
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 11,
                 "bond": "elo-animal",
                 "permanent": true,
                 "cap": 3
@@ -23573,8 +23593,6 @@ export const catalogueSpellData={
               "dailyResistanceKey": "elo-animal",
               "maxTargets": 3,
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 15,
                 "bond": "elo-animal"
               }
             },
@@ -23586,8 +23604,6 @@ export const catalogueSpellData={
               "dailyResistanceKey": "elo-animal",
               "maxTargets": 3,
               "animalGroup": {
-                "kind": "animal",
-                "stageMax": 15,
                 "bond": "elo-animal",
                 "permanent": true,
                 "cap": 3
@@ -23600,7 +23616,6 @@ export const catalogueSpellData={
           "targetMode": "self",
           "condition": "Com talismã em ambiente natural",
           "useKey": "elo-animal-talisma",
-          "recordSubject": "Talismã ritual confeccionado",
           "note": "Permite comunicar-se com todos os animais de pequeno porte de um ambiente natural. A Evocação deste feitiço é ritual, o alcance é de 5 quilômetros e dura enquanto o evocador tenha a posse do talismã (ver texto) e esteja em ambientes naturais. Nenhuma Resistência à Magia é necessária (o sucesso é automático)."
         }
       }
@@ -28266,46 +28281,40 @@ export const catalogueSpellData={
       "targetMode": "self",
       "resolution": "none",
       "dimensional": true,
-      "confirm": "Confirme Esconjuração 10 e marque todos os extraplanares fora do plano de origem.",
       "levels": {
         "11": {
           "note": "Afeta seres de Estágio até 11. O Alcance é 20 metros.",
           "banishment": {
             "kind": "expel",
-            "range": 20,
-            "stage": 11
+            "range": 20
           }
         },
         "13": {
           "note": "Afeta seres de Estágio até 14. O Alcance é 40 metros.",
           "banishment": {
             "kind": "expel",
-            "range": 40,
-            "stage": 14
+            "range": 40
           }
         },
         "15": {
           "note": "Afeta seres de Estágio até 18. O Alcance é 60 metros.",
           "banishment": {
             "kind": "expel",
-            "range": 60,
-            "stage": 18
+            "range": 60
           }
         },
         "17": {
           "note": "Afeta seres de Estágio até 21. O Alcance é 80 metros.",
           "banishment": {
             "kind": "expel",
-            "range": 80,
-            "stage": 21
+            "range": 80
           }
         },
         "20": {
           "note": "Afeta seres de Estágio até 25. O Alcance é 100 metros.",
           "banishment": {
             "kind": "expel",
-            "range": 100,
-            "stage": 25
+            "range": 100
           }
         }
       }
@@ -28683,39 +28692,33 @@ export const catalogueSpellData={
       "range": 10,
       "minTargets": 1,
       "maxTargets": 1,
-      "confirm": "Confirme que completou 10 rodadas de evocação.",
-      "recordSubject": "Ordem ou tarefa do demônio",
       "levels": {
         "1": {
           "note": "Obriga um Demônio Menor a servidão.",
           "condition": "Até a mesa encerrar a servidão",
           "demonControl": {
-            "mode": "servitude",
-            "rank": 0
+            "mode": "servitude"
           }
         },
         "2": {
           "note": "Obriga um Demônio Tipo I a servidão.",
           "condition": "Até a mesa encerrar a servidão",
           "demonControl": {
-            "mode": "servitude",
-            "rank": 1
+            "mode": "servitude"
           }
         },
         "4": {
           "note": "Obriga um Demônio Tipo II a servidão.",
           "condition": "Até a mesa encerrar a servidão",
           "demonControl": {
-            "mode": "servitude",
-            "rank": 2
+            "mode": "servitude"
           }
         },
         "6": {
           "note": "Obriga um Demônio Tipo III a servidão.",
           "condition": "Até a mesa encerrar a servidão",
           "demonControl": {
-            "mode": "servitude",
-            "rank": 3
+            "mode": "servitude"
           }
         },
         "8": {
@@ -28725,7 +28728,7 @@ export const catalogueSpellData={
           "minTargets": 2,
           "demonControl": {
             "mode": "servitude",
-            "pair": "different"
+            "pair": "choose"
           }
         },
         "10": {
@@ -28735,7 +28738,7 @@ export const catalogueSpellData={
           "minTargets": 2,
           "demonControl": {
             "mode": "servitude",
-            "pair": "same"
+            "pair": "choose"
           }
         }
       }
@@ -28747,36 +28750,30 @@ export const catalogueSpellData={
       "range": 10,
       "minTargets": 1,
       "maxTargets": 1,
-      "confirm": "Confirme que completou 10 rodadas de evocação.",
-      "recordSubject": "Ordem ou tarefa do demônio",
       "levels": {
         "1": {
           "note": "Obriga um Demônio Menor a servidão.",
           "variants": {
             "servitude-rm": {
-              "variantLabel": "Menor · Servidão · Forçar com RM",
+              "variantLabel": "Servidão · Forçar com RM",
               "duration": 362,
               "unit": "days",
               "demonControl": {
                 "mode": "servitude",
-                "rank": 0,
                 "limit": 3,
                 "paid": false
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação.",
               "extraNote": "A mesa conduz as ordens e o comportamento do demônio durante um ano e um dia."
             },
             "servitude-agreement": {
-              "variantLabel": "Menor · Servidão · Acordo confirmado",
+              "variantLabel": "Servidão · Acordo confirmado",
               "duration": 362,
               "unit": "days",
               "demonControl": {
                 "mode": "servitude",
-                "rank": 0,
                 "limit": 3,
                 "paid": true
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação. Confirme pagamento e sucesso em Persuasão. O mestre define a dificuldade e acompanha a negociação.",
               "extraNote": "A mesa conduz as ordens e o comportamento do demônio durante um ano e um dia."
             }
           }
@@ -28785,29 +28782,25 @@ export const catalogueSpellData={
           "note": "Obriga um Demônio Tipo I a prestar um serviço para o evocador.",
           "variants": {
             "service-rm": {
-              "variantLabel": "Tipo I · Serviço · Forçar com RM",
+              "variantLabel": "Serviço · Forçar com RM",
               "duration": 7,
               "unit": "days",
               "demonControl": {
                 "mode": "service",
-                "rank": 1,
                 "limit": 10,
                 "paid": false
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação.",
               "extraNote": "Quando a tarefa terminar, o mestre pode devolver o demônio pelo chat. Após uma semana a obrigação acaba e o demônio pode partir."
             },
             "service-agreement": {
-              "variantLabel": "Tipo I · Serviço · Acordo confirmado",
+              "variantLabel": "Serviço · Acordo confirmado",
               "duration": 7,
               "unit": "days",
               "demonControl": {
                 "mode": "service",
-                "rank": 1,
                 "limit": 10,
                 "paid": true
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação. Confirme pagamento e sucesso em Persuasão. O mestre define a dificuldade e acompanha a negociação.",
               "extraNote": "Quando a tarefa terminar, o mestre pode devolver o demônio pelo chat. Após uma semana a obrigação acaba e o demônio pode partir."
             }
           }
@@ -28816,55 +28809,47 @@ export const catalogueSpellData={
           "note": "Obriga um Demônio Tipo I a servidão, ou, obriga um Demônio Tipo II a prestar um serviço para o evocador.",
           "variants": {
             "servitude-rm": {
-              "variantLabel": "Tipo I · Servidão · Forçar com RM",
+              "variantLabel": "Servidão · Forçar com RM",
               "duration": 362,
               "unit": "days",
               "demonControl": {
                 "mode": "servitude",
-                "rank": 1,
                 "limit": 3,
                 "paid": false
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação.",
               "extraNote": "A mesa conduz as ordens e o comportamento do demônio durante um ano e um dia."
             },
             "servitude-agreement": {
-              "variantLabel": "Tipo I · Servidão · Acordo confirmado",
+              "variantLabel": "Servidão · Acordo confirmado",
               "duration": 362,
               "unit": "days",
               "demonControl": {
                 "mode": "servitude",
-                "rank": 1,
                 "limit": 3,
                 "paid": true
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação. Confirme pagamento e sucesso em Persuasão. O mestre define a dificuldade e acompanha a negociação.",
               "extraNote": "A mesa conduz as ordens e o comportamento do demônio durante um ano e um dia."
             },
             "service-rm": {
-              "variantLabel": "Tipo II · Serviço · Forçar com RM",
+              "variantLabel": "Serviço · Forçar com RM",
               "duration": 7,
               "unit": "days",
               "demonControl": {
                 "mode": "service",
-                "rank": 2,
                 "limit": 10,
                 "paid": false
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação.",
               "extraNote": "Quando a tarefa terminar, o mestre pode devolver o demônio pelo chat. Após uma semana a obrigação acaba e o demônio pode partir."
             },
             "service-agreement": {
-              "variantLabel": "Tipo II · Serviço · Acordo confirmado",
+              "variantLabel": "Serviço · Acordo confirmado",
               "duration": 7,
               "unit": "days",
               "demonControl": {
                 "mode": "service",
-                "rank": 2,
                 "limit": 10,
                 "paid": true
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação. Confirme pagamento e sucesso em Persuasão. O mestre define a dificuldade e acompanha a negociação.",
               "extraNote": "Quando a tarefa terminar, o mestre pode devolver o demônio pelo chat. Após uma semana a obrigação acaba e o demônio pode partir."
             }
           }
@@ -28873,29 +28858,25 @@ export const catalogueSpellData={
           "note": "Obriga um Demônio Tipo II à servidão,",
           "variants": {
             "servitude-rm": {
-              "variantLabel": "Tipo II · Servidão · Forçar com RM",
+              "variantLabel": "Servidão · Forçar com RM",
               "duration": 362,
               "unit": "days",
               "demonControl": {
                 "mode": "servitude",
-                "rank": 2,
                 "limit": 3,
                 "paid": false
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação.",
               "extraNote": "A mesa conduz as ordens e o comportamento do demônio durante um ano e um dia."
             },
             "servitude-agreement": {
-              "variantLabel": "Tipo II · Servidão · Acordo confirmado",
+              "variantLabel": "Servidão · Acordo confirmado",
               "duration": 362,
               "unit": "days",
               "demonControl": {
                 "mode": "servitude",
-                "rank": 2,
                 "limit": 3,
                 "paid": true
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação. Confirme pagamento e sucesso em Persuasão. O mestre define a dificuldade e acompanha a negociação.",
               "extraNote": "A mesa conduz as ordens e o comportamento do demônio durante um ano e um dia."
             }
           }
@@ -28904,29 +28885,25 @@ export const catalogueSpellData={
           "note": "Obriga um Demônio Tipo III a prestar um serviço para o evocador.",
           "variants": {
             "service-rm": {
-              "variantLabel": "Tipo III · Serviço · Forçar com RM",
+              "variantLabel": "Serviço · Forçar com RM",
               "duration": 7,
               "unit": "days",
               "demonControl": {
                 "mode": "service",
-                "rank": 3,
                 "limit": 10,
                 "paid": false
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação.",
               "extraNote": "Quando a tarefa terminar, o mestre pode devolver o demônio pelo chat. Após uma semana a obrigação acaba e o demônio pode partir."
             },
             "service-agreement": {
-              "variantLabel": "Tipo III · Serviço · Acordo confirmado",
+              "variantLabel": "Serviço · Acordo confirmado",
               "duration": 7,
               "unit": "days",
               "demonControl": {
                 "mode": "service",
-                "rank": 3,
                 "limit": 10,
                 "paid": true
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação. Confirme pagamento e sucesso em Persuasão. O mestre define a dificuldade e acompanha a negociação.",
               "extraNote": "Quando a tarefa terminar, o mestre pode devolver o demônio pelo chat. Após uma semana a obrigação acaba e o demônio pode partir."
             }
           }
@@ -28935,29 +28912,25 @@ export const catalogueSpellData={
           "note": "Obriga um Demônio de Tipo III à servidão.",
           "variants": {
             "servitude-rm": {
-              "variantLabel": "Tipo III · Servidão · Forçar com RM",
+              "variantLabel": "Servidão · Forçar com RM",
               "duration": 362,
               "unit": "days",
               "demonControl": {
                 "mode": "servitude",
-                "rank": 3,
                 "limit": 3,
                 "paid": false
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação.",
               "extraNote": "A mesa conduz as ordens e o comportamento do demônio durante um ano e um dia."
             },
             "servitude-agreement": {
-              "variantLabel": "Tipo III · Servidão · Acordo confirmado",
+              "variantLabel": "Servidão · Acordo confirmado",
               "duration": 362,
               "unit": "days",
               "demonControl": {
                 "mode": "servitude",
-                "rank": 3,
                 "limit": 3,
                 "paid": true
               },
-              "confirm": "Confirme que completou 10 rodadas de evocação. Confirme pagamento e sucesso em Persuasão. O mestre define a dificuldade e acompanha a negociação.",
               "extraNote": "A mesa conduz as ordens e o comportamento do demônio durante um ano e um dia."
             }
           }
@@ -30912,8 +30885,6 @@ export const catalogueSpellData={
       "resolution": "rm",
       "dailyResistance": true,
       "dailyResistanceKey": "elo-sombrio",
-      "confirm": "Confirme que o alvo é um animal sombrio e está a até 15 metros.",
-      "recordSubject": "Vínculo ou ordem",
       "note": "A RM bem-sucedida impede outra tentativa de Elo Sombrio por um dia. A mesa resolve ordens de até quatro palavras, concentração, comunicação a até 5 km e eventual desafio ao evocador enfraquecido.",
       "levels": {
         "1": {
@@ -30925,23 +30896,17 @@ export const catalogueSpellData={
               "duration": 1,
               "unit": "days",
               "animalGroup": {
-                "kind": "shadow-animal",
-                "stageMax": 3,
                 "bond": "elo-sombrio"
-              },
-              "confirm": "Confirme uma rodada de evocação e marque apenas animais sombrios da categoria e dos Estágios indicados."
+              }
             },
             "permanente": {
               "variantLabel": "Elo permanente",
               "condition": "Até a morte de um dos dois ou a ruptura do vínculo após desafio",
               "animalGroup": {
-                "kind": "shadow-animal",
-                "stageMax": 3,
                 "bond": "elo-sombrio",
                 "permanent": true,
                 "cap": 3
-              },
-              "confirm": "Confirme o ritual de uma hora, 1 moeda de ouro por nível e marque apenas os animais sombrios elegíveis."
+              }
             }
           }
         },
@@ -30950,9 +30915,6 @@ export const catalogueSpellData={
           "unit": "minutes",
           "maxTargets": 1,
           "range": 15,
-          "animalGroup": {
-            "kind": "shadow-animal"
-          },
           "note": "Permite que o evocador se comunique e ordene 1 animal sombrio durante 30 minutos, o animal obedecerá com a melhor de suas capacidades, mas não correrá nenhum risco de vida pelo evocador. Alcance para evocação é de 15 metros."
         },
         "5": {
@@ -30964,23 +30926,17 @@ export const catalogueSpellData={
               "duration": 3,
               "unit": "days",
               "animalGroup": {
-                "kind": "shadow-animal",
-                "stageMax": 7,
                 "bond": "elo-sombrio"
-              },
-              "confirm": "Confirme uma rodada de evocação e marque apenas animais sombrios da categoria e dos Estágios indicados."
+              }
             },
             "permanente": {
               "variantLabel": "Elo permanente",
               "condition": "Até a morte de um dos dois ou a ruptura do vínculo após desafio",
               "animalGroup": {
-                "kind": "shadow-animal",
-                "stageMax": 7,
                 "bond": "elo-sombrio",
                 "permanent": true,
                 "cap": 3
-              },
-              "confirm": "Confirme o ritual de uma hora, 1 moeda de ouro por nível e marque apenas os animais sombrios elegíveis."
+              }
             }
           }
         },
@@ -30993,23 +30949,17 @@ export const catalogueSpellData={
               "duration": 5,
               "unit": "days",
               "animalGroup": {
-                "kind": "shadow-animal",
-                "stageMax": 11,
                 "bond": "elo-sombrio"
-              },
-              "confirm": "Confirme uma rodada de evocação e marque apenas animais sombrios da categoria e dos Estágios indicados."
+              }
             },
             "permanente": {
               "variantLabel": "Elo permanente",
               "condition": "Até a morte de um dos dois ou a ruptura do vínculo após desafio",
               "animalGroup": {
-                "kind": "shadow-animal",
-                "stageMax": 11,
                 "bond": "elo-sombrio",
                 "permanent": true,
                 "cap": 3
-              },
-              "confirm": "Confirme o ritual de uma hora, 1 moeda de ouro por nível e marque apenas os animais sombrios elegíveis."
+              }
             }
           }
         },
@@ -31022,23 +30972,17 @@ export const catalogueSpellData={
               "duration": 7,
               "unit": "days",
               "animalGroup": {
-                "kind": "shadow-animal",
-                "stageMax": 15,
                 "bond": "elo-sombrio"
-              },
-              "confirm": "Confirme uma rodada de evocação e marque apenas animais sombrios da categoria e dos Estágios indicados."
+              }
             },
             "permanente": {
               "variantLabel": "Elo permanente",
               "condition": "Até a morte de um dos dois ou a ruptura do vínculo após desafio",
               "animalGroup": {
-                "kind": "shadow-animal",
-                "stageMax": 15,
                 "bond": "elo-sombrio",
                 "permanent": true,
                 "cap": 3
-              },
-              "confirm": "Confirme o ritual de uma hora, 1 moeda de ouro por nível e marque apenas os animais sombrios elegíveis."
+              }
             }
           }
         }
@@ -33144,7 +33088,6 @@ export const catalogueSpellData={
       "assembly": {},
       "unit": "days",
       "unlimitedTargets": true,
-      "confirm": "Marque na cena os fiéis da mesma religião que não estejam ocupados com tarefas essenciais.",
       "note": "Marque quem tenta resistir. A mesa confirma irmandade, disponibilidade e participantes fora da cena. Conclua o tempo de evocação antes de confirmar.",
       "levels": {
         "1": {
@@ -33163,8 +33106,7 @@ export const catalogueSpellData={
           },
           "range": 1000,
           "duration": 1,
-          "note": "Evocação de dez rodadas. Até cinco fiéis, a menos de um quilômetro, durante um dia.",
-          "confirm": "Marque na cena os fiéis da mesma religião que não estejam ocupados com tarefas essenciais. Inclua apenas pessoas em condições de lutar e dispostas a defender a causa."
+          "note": "Evocação de dez rodadas. Até cinco fiéis, a menos de um quilômetro, durante um dia."
         },
         "6": {
           "assembly": {
@@ -33172,8 +33114,7 @@ export const catalogueSpellData={
           },
           "range": 2000,
           "duration": 3,
-          "note": "Evocação de vinte rodadas. Até dez fiéis em dois quilômetros. O texto omite a unidade após “três”. Adotados três dias pela progressão dos efeitos.",
-          "confirm": "Marque na cena os fiéis da mesma religião que não estejam ocupados com tarefas essenciais. Inclua apenas pessoas em condições de lutar e dispostas a defender a causa."
+          "note": "Evocação de vinte rodadas. Até dez fiéis em dois quilômetros. O texto omite a unidade após “três”. Adotados três dias pela progressão dos efeitos."
         },
         "8": {
           "assembly": {
@@ -33181,8 +33122,7 @@ export const catalogueSpellData={
           },
           "range": 5000,
           "duration": 7,
-          "note": "Evocação de dez minutos. Até vinte fiéis em cinco quilômetros durante uma semana.",
-          "confirm": "Marque na cena os fiéis da mesma religião que não estejam ocupados com tarefas essenciais. Inclua apenas pessoas em condições de lutar e dispostas a defender a causa."
+          "note": "Evocação de dez minutos. Até vinte fiéis em cinco quilômetros durante uma semana."
         },
         "10": {
           "assembly": {
@@ -33190,8 +33130,7 @@ export const catalogueSpellData={
           },
           "range": 10000,
           "duration": 30,
-          "note": "Evocação de uma hora. Até cinquenta fiéis em dez quilômetros durante um mês.",
-          "confirm": "Marque na cena os fiéis da mesma religião que não estejam ocupados com tarefas essenciais. Inclua apenas pessoas em condições de lutar e dispostas a defender a causa."
+          "note": "Evocação de uma hora. Até cinquenta fiéis em dez quilômetros durante um mês."
         }
       }
     }
@@ -39704,7 +39643,7 @@ export const catalogueSpellData={
       "resolution": "none",
       "duration": 1,
       "unit": "days",
-      "note": "A magia começa pelos mortos-vivos e demônios de menor Estágio a menos de 20 metros. A vítima que falhar na RM é libertada de controle.",
+      "note": "Marque quem a mesa escolheu. Sem marcação, a magia começa pelos mortos-vivos e demônios de menor Estágio a menos de 20 metros. A vítima que falhar na RM é libertada de controle.",
       "levels": {
         "1": {
           "banishment": {
@@ -41590,296 +41529,189 @@ export const catalogueSpellData={
       "range": 50,
       "duration": 1,
       "unit": "hours",
-      "confirm": "Confirme que os alvos podem ver ou ouvir a dominação. A mesa confirma se as criaturas místicas são irracionais.",
       "note": "O alvo que falhar na RM é acalmado ou espantado. Reduza em um nível a dificuldade do evocador ao lidar com os animais afetados. Um ataque rompe o encanto.",
       "levels": {
         "1": {
           "variants": {
             "acalmar-ad": {
-              "variantLabel": "Acalmar · animais comuns · até 1 de Estágio 3",
+              "variantLabel": "Acalmar · até 1 alvo",
               "maxTargets": 1,
               "animalDomination": {
                 "count": 1,
-                "stage": 3,
-                "categories": [
-                  "AD"
-                ],
                 "action": "acalmar"
-              },
-              "extraNote": "animais comuns: até 1 de Estágio 3."
+              }
             },
             "espantar-ad": {
-              "variantLabel": "Espantar · animais comuns · até 1 de Estágio 3",
+              "variantLabel": "Espantar · até 1 alvo",
               "maxTargets": 1,
               "animalDomination": {
                 "count": 1,
-                "stage": 3,
-                "categories": [
-                  "AD"
-                ],
                 "action": "espantar"
-              },
-              "extraNote": "animais comuns: até 1 de Estágio 3."
+              }
             }
           }
         },
         "2": {
           "variants": {
             "acalmar-ad": {
-              "variantLabel": "Acalmar · animais comuns · até 2 de Estágio 5",
+              "variantLabel": "Acalmar · até 2 alvos",
               "maxTargets": 2,
               "animalDomination": {
                 "count": 2,
-                "stage": 5,
-                "categories": [
-                  "AD"
-                ],
                 "action": "acalmar"
-              },
-              "extraNote": "animais comuns: até 2 de Estágio 5."
+              }
             },
             "espantar-ad": {
-              "variantLabel": "Espantar · animais comuns · até 2 de Estágio 5",
+              "variantLabel": "Espantar · até 2 alvos",
               "maxTargets": 2,
               "animalDomination": {
                 "count": 2,
-                "stage": 5,
-                "categories": [
-                  "AD"
-                ],
                 "action": "espantar"
-              },
-              "extraNote": "animais comuns: até 2 de Estágio 5."
+              }
             }
           }
         },
         "4": {
           "variants": {
             "acalmar-ad": {
-              "variantLabel": "Acalmar · animais comuns · até 3 de Estágio 7",
+              "variantLabel": "Acalmar · até 3 alvos",
               "maxTargets": 3,
               "animalDomination": {
                 "count": 3,
-                "stage": 7,
-                "categories": [
-                  "AD"
-                ],
                 "action": "acalmar"
-              },
-              "extraNote": "animais comuns: até 3 de Estágio 7."
+              }
             },
             "espantar-ad": {
-              "variantLabel": "Espantar · animais comuns · até 3 de Estágio 7",
+              "variantLabel": "Espantar · até 3 alvos",
               "maxTargets": 3,
               "animalDomination": {
                 "count": 3,
-                "stage": 7,
-                "categories": [
-                  "AD"
-                ],
                 "action": "espantar"
-              },
-              "extraNote": "animais comuns: até 3 de Estágio 7."
+              }
             },
             "acalmar-ag": {
-              "variantLabel": "Acalmar · animais gigantes · até 1 de Estágio 3",
+              "variantLabel": "Acalmar · até 1 alvo",
               "maxTargets": 1,
               "animalDomination": {
                 "count": 1,
-                "stage": 3,
-                "categories": [
-                  "AG"
-                ],
                 "action": "acalmar"
-              },
-              "extraNote": "animais gigantes: até 1 de Estágio 3."
+              }
             },
             "espantar-ag": {
-              "variantLabel": "Espantar · animais gigantes · até 1 de Estágio 3",
+              "variantLabel": "Espantar · até 1 alvo",
               "maxTargets": 1,
               "animalDomination": {
                 "count": 1,
-                "stage": 3,
-                "categories": [
-                  "AG"
-                ],
                 "action": "espantar"
-              },
-              "extraNote": "animais gigantes: até 1 de Estágio 3."
+              }
             }
           }
         },
         "6": {
           "variants": {
             "acalmar-ad": {
-              "variantLabel": "Acalmar · animais comuns · até 4 de Estágio 9",
+              "variantLabel": "Acalmar · até 4 alvos",
               "maxTargets": 4,
               "animalDomination": {
                 "count": 4,
-                "stage": 9,
-                "categories": [
-                  "AD"
-                ],
                 "action": "acalmar"
-              },
-              "extraNote": "animais comuns: até 4 de Estágio 9."
+              }
             },
             "espantar-ad": {
-              "variantLabel": "Espantar · animais comuns · até 4 de Estágio 9",
+              "variantLabel": "Espantar · até 4 alvos",
               "maxTargets": 4,
               "animalDomination": {
                 "count": 4,
-                "stage": 9,
-                "categories": [
-                  "AD"
-                ],
                 "action": "espantar"
-              },
-              "extraNote": "animais comuns: até 4 de Estágio 9."
+              }
             },
             "acalmar-ag-cm": {
-              "variantLabel": "Acalmar · animais gigantes e místicos irracionais · até 2 de Estágio 5",
+              "variantLabel": "Acalmar · até 2 alvos",
               "maxTargets": 2,
               "animalDomination": {
                 "count": 2,
-                "stage": 5,
-                "categories": [
-                  "AG",
-                  "CM"
-                ],
                 "action": "acalmar"
-              },
-              "extraNote": "animais gigantes e místicos irracionais: até 2 de Estágio 5."
+              }
             },
             "espantar-ag-cm": {
-              "variantLabel": "Espantar · animais gigantes e místicos irracionais · até 2 de Estágio 5",
+              "variantLabel": "Espantar · até 2 alvos",
               "maxTargets": 2,
               "animalDomination": {
                 "count": 2,
-                "stage": 5,
-                "categories": [
-                  "AG",
-                  "CM"
-                ],
                 "action": "espantar"
-              },
-              "extraNote": "animais gigantes e místicos irracionais: até 2 de Estágio 5."
+              }
             }
           }
         },
         "8": {
           "variants": {
             "acalmar-ad": {
-              "variantLabel": "Acalmar · animais comuns · até 5 de Estágio 11",
+              "variantLabel": "Acalmar · até 5 alvos",
               "maxTargets": 5,
               "animalDomination": {
                 "count": 5,
-                "stage": 11,
-                "categories": [
-                  "AD"
-                ],
                 "action": "acalmar"
-              },
-              "extraNote": "animais comuns: até 5 de Estágio 11."
+              }
             },
             "espantar-ad": {
-              "variantLabel": "Espantar · animais comuns · até 5 de Estágio 11",
+              "variantLabel": "Espantar · até 5 alvos",
               "maxTargets": 5,
               "animalDomination": {
                 "count": 5,
-                "stage": 11,
-                "categories": [
-                  "AD"
-                ],
                 "action": "espantar"
-              },
-              "extraNote": "animais comuns: até 5 de Estágio 11."
+              }
             },
             "acalmar-ag-cm": {
-              "variantLabel": "Acalmar · animais gigantes e místicos irracionais · até 3 de Estágio 7",
+              "variantLabel": "Acalmar · até 3 alvos",
               "maxTargets": 3,
               "animalDomination": {
                 "count": 3,
-                "stage": 7,
-                "categories": [
-                  "AG",
-                  "CM"
-                ],
                 "action": "acalmar"
-              },
-              "extraNote": "animais gigantes e místicos irracionais: até 3 de Estágio 7."
+              }
             },
             "espantar-ag-cm": {
-              "variantLabel": "Espantar · animais gigantes e místicos irracionais · até 3 de Estágio 7",
+              "variantLabel": "Espantar · até 3 alvos",
               "maxTargets": 3,
               "animalDomination": {
                 "count": 3,
-                "stage": 7,
-                "categories": [
-                  "AG",
-                  "CM"
-                ],
                 "action": "espantar"
-              },
-              "extraNote": "animais gigantes e místicos irracionais: até 3 de Estágio 7."
+              }
             }
           }
         },
         "10": {
           "variants": {
             "acalmar-ad": {
-              "variantLabel": "Acalmar · animais comuns · até 6 de Estágio 14",
+              "variantLabel": "Acalmar · até 6 alvos",
               "maxTargets": 6,
               "animalDomination": {
                 "count": 6,
-                "stage": 14,
-                "categories": [
-                  "AD"
-                ],
                 "action": "acalmar"
-              },
-              "extraNote": "animais comuns: até 6 de Estágio 14."
+              }
             },
             "espantar-ad": {
-              "variantLabel": "Espantar · animais comuns · até 6 de Estágio 14",
+              "variantLabel": "Espantar · até 6 alvos",
               "maxTargets": 6,
               "animalDomination": {
                 "count": 6,
-                "stage": 14,
-                "categories": [
-                  "AD"
-                ],
                 "action": "espantar"
-              },
-              "extraNote": "animais comuns: até 6 de Estágio 14."
+              }
             },
             "acalmar-ag-cm": {
-              "variantLabel": "Acalmar · animais gigantes e místicos irracionais · até 4 de Estágio 9",
+              "variantLabel": "Acalmar · até 4 alvos",
               "maxTargets": 4,
               "animalDomination": {
                 "count": 4,
-                "stage": 9,
-                "categories": [
-                  "AG",
-                  "CM"
-                ],
                 "action": "acalmar"
-              },
-              "extraNote": "animais gigantes e místicos irracionais: até 4 de Estágio 9."
+              }
             },
             "espantar-ag-cm": {
-              "variantLabel": "Espantar · animais gigantes e místicos irracionais · até 4 de Estágio 9",
+              "variantLabel": "Espantar · até 4 alvos",
               "maxTargets": 4,
               "animalDomination": {
                 "count": 4,
-                "stage": 9,
-                "categories": [
-                  "AG",
-                  "CM"
-                ],
                 "action": "espantar"
-              },
-              "extraNote": "animais gigantes e místicos irracionais: até 4 de Estágio 9."
+              }
             }
           }
         }
@@ -46797,8 +46629,6 @@ export const catalogueSpellData={
       "resolution": "none",
       "duration": 15,
       "unit": "rounds",
-      "recordSubject": "Ambiente do milagre, conforme a divindade",
-      "confirm": "Confirme com a mesa a extrema necessidade e o ambiente natural. Marque inimigos cuja disposição na cena não indique hostilidade.",
       "levels": {
         "1": {
           "weatherField": {
@@ -49258,7 +49088,6 @@ export const catalogueSpellData={
         "Palier",
         "Parom"
       ],
-      "confirm": "Confirme a autorização divina e que o pedido serve a um propósito válido para a divindade do sacerdote.",
       "note": "Uma vez por semana. O milagre concedido mantém o alcance, a duração e as condições da regra de origem.",
       "levels": {
         "1": {
@@ -57884,8 +57713,7 @@ export const catalogueSpellData={
       "shape": "self",
       "resolution": "none",
       "condition": "Enquanto durar a oração",
-      "recordSubject": "Divindade do sacerdote",
-      "confirm": "Confirme a necessidade da Proteção Celestial e o início da prece.",
+      "recordSubject": "Divindade para escolher a aparência dos Enviados",
       "levels": {
         "11": {
           "celestialGuard": {
@@ -57894,7 +57722,7 @@ export const catalogueSpellData={
               "IV"
             ]
           },
-          "note": "Enviados IV após 3 rodada(s). Exige Apelo 10. Encerre a oração para devolver os Enviados."
+          "note": "Enviados IV após 3 rodada(s). Encerre a oração para devolver os Enviados."
         },
         "13": {
           "celestialGuard": {
@@ -57904,7 +57732,7 @@ export const catalogueSpellData={
               "III"
             ]
           },
-          "note": "Enviados IV e III após 2 rodada(s). Exige Apelo 10. Encerre a oração para devolver os Enviados."
+          "note": "Enviados IV e III após 2 rodada(s). Encerre a oração para devolver os Enviados."
         },
         "17": {
           "celestialGuard": {
@@ -57913,7 +57741,7 @@ export const catalogueSpellData={
               "V"
             ]
           },
-          "note": "Enviados V após 1 rodada(s). Exige Apelo 10. Encerre a oração para devolver os Enviados."
+          "note": "Enviados V após 1 rodada(s). Encerre a oração para devolver os Enviados."
         },
         "20": {
           "celestialGuard": {
@@ -57923,9 +57751,10 @@ export const catalogueSpellData={
               "IV"
             ]
           },
-          "note": "Enviados V e IV imediatamente. Exige Apelo 10. Encerre a oração para devolver os Enviados."
+          "note": "Enviados V e IV imediatamente. Encerre a oração para devolver os Enviados."
         }
-      }
+      },
+      "recordOptional": true
     }
   },
   "heptagrama": {

@@ -1,4 +1,4 @@
-import {MODULE_ID} from './core.mjs';
+import {MODULE_ID,edgeDistance} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 import {center} from './resistance-areas.mjs';
 
@@ -26,7 +26,11 @@ const square=(token,other,radius)=>{
 
 function mayProtect(scene,owner,token,data){
   const source=scene.tokens.get(data.source);
-  if(!source?.actor||source.actor.uuid!==owner.uuid||!square(source,token,data.radius))return false;
+  if(!source?.actor||source.actor.uuid!==owner.uuid)return false;
+  if(data.fx){
+    if(token.actor.uuid===owner.uuid)return true;
+    if(!data.protectAllies||edgeDistance(scene,source,token)>data.radius+0.001||data.unjust.includes(token.actor.uuid))return false;
+  }else if(!square(source,token,data.radius))return false;
   return token.actor.uuid===owner.uuid||data.allies.includes(token.actor.uuid)||source.disposition!==0&&source.disposition===token.disposition;
 }
 function protector(token){
@@ -40,19 +44,20 @@ export function martyrDamageOn(item,target,scene,result){
   const data=state(item.actor);
   if(!active(item.actor,data)||data.weapon!==item.id||scene?.id!==data.scene||result.critical||result.percent<25)return 0;
   const source=scene.tokens.get(data.source);
-  const adversary=data.unjust.includes(target.uuid)||scene.tokens.some(token=>token.actor?.uuid===target.uuid&&
+  const adversary=data.fx||data.unjust.includes(target.uuid)||scene.tokens.some(token=>token.actor?.uuid===target.uuid&&
     [1,-1].includes(source?.disposition)&&token.disposition===-source.disposition);
   return adversary?data.damage[Math.min(3,Math.floor(result.percent/25)-1)]:0;
 }
 
 export const martyrWeapons=actor=>actor?.items.filter(entry=>entry.type==='Combate'&&entry.system.tipo&&entry.system.tipo!=='MAG')??[];
 
-export function martyrFields(actor,isGM){
+export function martyrFields(actor,isGM,fx=false){
   const weapons=martyrWeapons(actor);
-  return '<label>Arma do sacerdote<select data-record-subject>'+
-    (weapons.length===1?'':'<option value="">'+(weapons.length?'Escolha a arma':'Nenhuma arma na ficha')+'</option>')+
+  return '<label>'+(fx?'Ataque com bônus':'Arma do sacerdote')+'<select data-record-subject>'+ 
+    (fx?'<option value="none">Sem bônus de dano</option>':
+    (weapons.length===1?'':'<option value="">'+(weapons.length?'Escolha a arma':'Nenhuma arma na ficha')+'</option>'))+
     weapons.map(w=>'<option value="'+esc(w.id)+'">'+esc(w.name)+'</option>').join('')+'</select></label>'+
-    '<p>Pré-requisitos: Cobertura 10 e Bravura 10.</p>'+
+    (fx?'':'<p>Pré-requisitos: Cobertura 10 e Bravura 10.</p>')+
     (isGM?'<details><summary>Aliados e inimigos da Justiça (opcional)</summary><label>Aliados na cena<input data-martyr-allies></label><label>Inimigos da Justiça na cena<input data-martyr-enemies></label><small>Separe os nomes por vírgula.</small></details>':'');
 }
 
@@ -67,24 +72,29 @@ function alliesAndEnemies(scene,lists){
 export async function invokeMartyrdom({item,c,source,scene,record,message,karma,pay,applyMarker,sender}){
   const actor=item.actor;
   if(!karma||state(actor)||actor.statuses.has(rock()))throw Error('O sacerdote precisa estar vivo, livre de Martírio e ter Karma.');
-  for(const name of ['cobertura','bravura'])if(!actor.items.some(entry=>entry.type==='Magia'&&fold(entry.name)===name&&Number(entry.system.nivel)>=10))
+  const rule=c.martyrdom;
+  if(!rule.fx)for(const name of ['cobertura','bravura'])if(!actor.items.some(entry=>entry.type==='Magia'&&fold(entry.name)===name&&Number(entry.system.nivel)>=10))
     throw Error('Martírio exige Cobertura 10 e Bravura 10.');
   const [weapon,...groups]=String(record?.subject??'').split('|').map(text=>text.trim());
   const weapons=martyrWeapons(actor);
   const identified=weapons.find(entry=>entry.id===weapon);
-  const matches=identified?[identified]:weapons.filter(entry=>fold(entry.name)===fold(weapon));
+  const matches=rule.fx&&weapon==='none'?[{id:null}]:identified?[identified]:weapons.filter(entry=>fold(entry.name)===fold(weapon));
   if(matches.length!==1||groups.length>2||groups.length&&!sender.isGM)throw Error('Informe uma arma única. A mestragem pode acrescentar aliados e inimigos da Justiça.');
   const [allies=[],unjust=[]]=alliesAndEnemies(scene,groups);
   if(allies.some(uuid=>unjust.includes(uuid)))throw Error('Uma ficha não pode ser aliada e inimiga no mesmo Martírio.');
   const now=calendarNow(game),starts=now??game.time.worldTime;
-  const data={id:message.id,scene:scene.id,source:source.id,level:c.reviewedLevel,starts,ends:starts+c.duration*15,
+  const span=c.duration*({seconds:1,rounds:15,minutes:60,hours:3600,days:86400}[c.unit]??15);
+  const column=rule.fx?rule.column+(rule.karma?karma.spent:0):karma.spent;
+  const passive=!rule.fx||rule.passive;
+  const data={id:message.id,scene:scene.id,source:source.id,level:c.reviewedLevel,starts,ends:starts+span,
+    fx:!!rule.fx,protectAllies:rule.allies??true,
     clock:now===null?'world':'tagmar',weapon:matches[0].id,radius:c.martyrdom.radius,damage:c.martyrdom.damage,
     allies,unjust,eh:0,ef:0,whisper:message.whisper};
   let effect;
   try{
-    await applyMarker(actor,item,{...c,markerKey:data.id,martyrdomState:data.id,combatModifier:karma.spent,braveryWard:100,
-      spiritPassive:{category:actor.system.d_passiva?.categoria,value:actor.system.d_passiva?.valor},
-      attackAugment:{weaponId:data.weapon,mundane:false},effectNote:'Defesa passiva. Recebe o dano adiado ao terminar. A mesa conduz a atenção dos inimigos.'},
+    await applyMarker(actor,item,{...c,markerKey:data.id,martyrdomState:data.id,combatModifier:column,braveryWard:rule.ward??100,
+      spiritPassive:passive?{category:actor.system.d_passiva?.categoria,value:actor.system.d_passiva?.valor}:null,
+      attackAugment:data.weapon?{weaponId:data.weapon,mundane:false}:null,effectNote:(passive?'Defesa passiva. ':'')+'Recebe o dano adiado ao terminar. A mesa conduz a atenção dos inimigos.'},
       source.object,message.id,message.whisper);
     effect=actor.effects.find(entry=>timer(entry)?.martyrdom===data.id);
     if(!effect)throw Error('Martírio não ficou ativo na ficha.');
@@ -93,8 +103,8 @@ export async function invokeMartyrdom({item,c,source,scene,record,message,karma,
     if(effect)await effect.delete();
     throw error;
   }
-  await message.update({[status]:'done',content:'<p>Martírio '+c.reviewedLevel+' · raio '+data.radius+' m · '+c.duration+
-    ' rodadas · +'+karma.spent+' colunas de ataque. A mesa direciona ao sacerdote os adversários livres de combate corpo a corpo.</p>'+
+  await message.update({[status]:'done',content:'<p>Martírio '+c.reviewedLevel+' · '+(data.protectAllies?'raio '+data.radius+' m':'pessoal')+' · '+span+
+    ' s · ajuste de ataque: '+column+'. '+esc(c.note??'A mesa conduz os adversários livres de combate corpo a corpo.')+'</p>'+
     '<label>Valor a adiar <input type=number min=1 step=1 data-martyr-amount></label>'+
     '<label>Reserva <select data-martyr-resource><option value=EH>EH</option><option value=EF>EF</option></select></label>'+
     '<button type=button data-martyr-manual>Registrar dano de fora do fluxo</button>'});
@@ -172,7 +182,6 @@ export function registerMartyrdom(enqueue,isGM){
         if(removedEH)update['system.'+pool(actor,'eh')+'.value']=eh-removedEH;
         if(physical)update['system.'+pool(actor,'ef')+'.value']=ef-physical;
         await actor.update(update);
-        if(physical&&ef-physical<=-16&&!actor.statuses.has(rock()))await actor.toggleStatusEffect(rock(),{active:true});
         await ChatMessage.create({whisper:data.whisper,content:'<p>Martírio terminou. '+esc(actor.name)+
           ' recebeu '+removedEH+' de dano na EH e '+physical+' de dano na EF.</p>'});
       }

@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 
@@ -16,12 +17,14 @@ export function powerUse(item,c,scene){
   if(!period)return null;
   const path='innatePowerUses.'+c.powerKey;
   const previous=foundry.utils.getProperty(item.actor.flags[MODULE_ID]??{},path);
-  if(['day','week','year'].includes(c.powerLimit)&&Number.isSafeInteger(c.powerUses)&&c.powerUses>1){
-    const used=previous?.period===period?previous.used:0;
+  const multiple=['day','week','year'].includes(c.powerLimit)||
+    (fxEnabled()&&c.powerLimit==='encounter');
+  if(multiple&&Number.isSafeInteger(c.powerUses)&&c.powerUses>1){
+    const used=previous===period?1:previous?.period===period?previous.used:0;
     if(used>=c.powerUses)throw Error('Este poder já atingiu o limite de '+c.powerUses+' usos neste período.');
     return ()=>item.actor.setFlag(MODULE_ID,path,{period,used:used+1});
   }
-  if(previous===period)
+  if(previous===period||previous?.period===period)
     throw Error(c.powerLimit==='year'?'Este poder já foi usado neste ano.':c.powerLimit==='day'?'Este poder já foi usado hoje.':c.powerLimit==='week'?'Este poder já foi usado nesta semana.':'Este poder já foi usado neste encontro.');
   return ()=>item.actor.setFlag(MODULE_ID,path,period);
 }

@@ -16,19 +16,19 @@ export function findFuryForFuror(actor,level){
   return item;
 }
 
-export const furorOverflow=actor=>Number(furorState(actor)?.level)>=3;
-export const furorDisarmImmune=furorOverflow;
-export const furorFearImmune=actor=>Boolean(furorState(actor));
+export const furorOverflow=actor=>furorState(actor)?.overflow??(Number(furorState(actor)?.level)>=3);
+export const furorDisarmImmune=actor=>furorState(actor)?.disarm??(Number(furorState(actor)?.level)>=3);
+export const furorFearImmune=actor=>furorState(actor)?.fear??Boolean(furorState(actor));
 
 export function furorAttackRelief(actor,penalty){
   const state=furorState(actor);
-  return state?.level===5?Math.min(state.force,Math.max(0,penalty)):0;
+  return (state?.relief??state?.level===5)?Math.min(state.force*(state.perFA??1),Math.max(0,penalty)):0;
 }
 
 export function furorDefenseColumn(item,attacker){
   const state=furorState(attacker);
-  if(state?.level!==5||!['Tecnica_Combate','Magia'].includes(item.type)||!defenses.has(fold(item.name)))return 0;
-  return -state.defensePenalty;
+  if(!(state?.defense??state?.level===5)||!['Tecnica_Combate','Magia'].includes(item.type)||!defenses.has(fold(item.name)))return 0;
+  return -state.defensePenalty*(state.perTotal??1);
 }
 
 export function furorDefenseNote(item,attacker){

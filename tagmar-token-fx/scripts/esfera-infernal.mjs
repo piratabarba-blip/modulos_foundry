@@ -31,7 +31,7 @@ export async function chargeInfernal({source,target,message,sphereId}){
   const outcome=await spellResistance(actor,state.force,'Magía',{whisper:message.whisper,card:message});
   if(typeof outcome?.success!=='boolean')throw Error('O sistema não retornou a RM contra a Esfera Infernal.');
   if(outcome.success)return 0;
-  const debit=Math.min(3,state.max-state.charge);
+  const debit=Math.min(state.chargeStep??3,state.max-state.charge);
   await actor.update({['system.'+ef+'.value']:before-debit});
   if(before-debit<=-16&&!actor.statuses.has(deadStatus()))await actor.toggleStatusEffect(deadStatus(),{active:true});
   const charge=state.charge+debit;
@@ -55,7 +55,7 @@ export async function resolveInfernalSphere({item,c,scene,source,ids,request,sen
       effectCondition:'Até Fim da Esfera Infernal',effectNote:'Carga acumulada: 0 de '+mode.max+'.'},source.object,message.id,message.whisper);
     const marker=item.actor.effects.find(effect=>effect.getFlag(MODULE_ID,'spellTimer')?.useKey===record);
     if(!marker)throw Error('A esfera foi evocada, mas não apareceu na ficha.');
-    await marker.update({[poolPath]:{level,max:mode.max,charge:0,force}});
+    await marker.update({[poolPath]:{...mode,level,max:mode.max,charge:0,force}});
     await message.update({[status]:'done',content:'<p>Esfera Infernal criada. FA para drenagem: '+force+'. Carga máxima: '+mode.max+'.</p>'});
     return;
   }
@@ -69,17 +69,18 @@ export async function resolveInfernalSphere({item,c,scene,source,ids,request,sen
     await message.update({[status]:'done',content:'<p>Esfera Infernal · '+charged+' EF drenadas.</p>'});
     return;
   }
-  const amount=state.charge;
+  const radius=state.charge*(state.chargeRadius??1),range=state.charge*(state.chargeRange??1);
+  const amount=state.charge*(state.chargeDamage??1),column=state.charge*(state.chargeColumn??1);
   if(!(amount>0))throw Error('A esfera ainda não acumulou EF.');
   const origin=request.origin,scale=scene.grid.size/scene.grid.distance,sourceCenter=center(source);
-  if(Math.hypot(origin.x-sourceCenter.x,origin.y-sourceCenter.y)>amount*scale+0.001)
-    throw Error('A esfera pode ser lançada a até '+amount+' m.');
+  if(Math.hypot(origin.x-sourceCenter.x,origin.y-sourceCenter.y)>range*scale+0.001)
+    throw Error('A esfera pode ser lançada a até '+range+' m.');
   const inArea=scene.tokens.filter(token=>token?.actor&&token.object&&
     ['NPC','Personagem'].includes(token.actor.type)&&!token.actor.statuses.has(deadStatus())&&
-    Math.hypot(center(token).x-origin.x,center(token).y-origin.y)<=amount*scale+0.001);
+    Math.hypot(center(token).x-origin.x,center(token).y-origin.y)<=radius*scale+0.001);
   const targets=[...new Map(inArea.map(token=>[token.actor.uuid,token])).values()];
   const roll=await new Roll('1d20').evaluate();
-  const hit=attackResult(game.tagmar.tabela_resol,amount,roll.total,amount);
+  const hit=attackResult(game.tagmar.tabela_resol,column,roll.total,amount);
   const damages=hit.color!=='verde'&&(hit.critical||hit.percent>=25)?amount:0;
   await message.update({[status]:'running'});
   await effect.delete();
@@ -89,8 +90,8 @@ export async function resolveInfernalSphere({item,c,scene,source,ids,request,sen
     if(!target.hidden||sender.isGM)details.push(esc(target.name)+': '+damages);
   }
   await roll.toMessage({speaker:ChatMessage.getSpeaker({actor:item.actor}),whisper:message.whisper,
-    flavor:'<p>Esfera Infernal · coluna '+amount+' · raio '+amount+' m.</p><p>'+(details.join(' · ')||'Nenhum alvo na área.')+'</p>'});
+    flavor:'<p>Esfera Infernal · coluna '+column+' · raio '+radius+' m.</p><p>'+(details.join(' · ')||'Nenhum alvo na área.')+'</p>'});
   await message.update({[status]:'done',content:'<p>Esfera Infernal consumida no lançamento. Dano fixo em caso de acerto: '+amount+'.</p>'});
-  return amount;
+  return radius;
 }
 

@@ -46,7 +46,7 @@ export async function queueDreams(item,c,actors,message,applyMarker){
 }
 
 function dreamCommandMarker(c,source,force,castId){
-  return {kind:'command',phase:'active',castId,source:source.actor.uuid,force,level:c.reviewedLevel};
+  return {kind:'command',phase:'active',castId,source:source.actor.uuid,force,level:c.reviewedLevel,renew:c.dream.renew??c.reviewedLevel>1,harmSave:c.dream.harmSave??c.reviewedLevel<9,requiresSleep:!c.dream.tableSleep};
 }
 
 export function assertSleeping(tokens){
@@ -72,7 +72,7 @@ async function reconcile(actor){
     const state=timer(effect),dream=state?.dream;
     if(!dream||!current(effect))continue;
     if(dream.phase!=='waiting'){
-      if(!sleeping)await effect.delete();
+      if(!sleeping&&dream.requiresSleep!==false)await effect.delete();
       continue;
     }
     if(dream.waitWake){
@@ -112,10 +112,10 @@ async function resolveAction(message,request){
   const effect=marker(actor,cast.id),dream=effect&&timer(effect).dream;
   const isCaster=actor.uuid===item.actor.uuid;
   if(request.action==='order'){
-    if(!owner(item.actor,sender)||!dream||dream.kind!=='command'||dream.level===1||!asleep(actor))throw Error('A ordem não pode ser renovada.');
+    if(!owner(item.actor,sender)||!dream||dream.kind!=='command'||!(dream.renew??dream.level>1)||(dream.requiresSleep!==false&&!asleep(actor)))throw Error('A ordem não pode ser renovada.');
     const text=String(request.text??'').trim();
     if(!text||text.length>500)throw Error('Escreva uma ordem de até 500 caracteres.');
-    if(request.harm===true&&dream.level<9){
+    if(request.harm===true&&(dream.harmSave??dream.level<9)){
       const save=await spellResistance(actor,dream.force,'Magía',{whisper:recipients(actor,item.actor)});
       if(typeof save?.success!=='boolean')throw Error('A RM não retornou um resultado.');
       if(save.success){await effect.delete();return 'O alvo resistiu à nova ordem e se libertou.';}
@@ -153,16 +153,16 @@ function commandButtons(tokens,message){
 export async function applyDreamCommand(item,c,tokens,source,message,record,force,applyMarker){
   const affected=[],rows=[];
   for(const token of tokens){
-    const result=await spellResistance(token.actor,force,'Magía',{whisper:message.whisper,card:message,token:token});
+    const result=c.dream.rollRM===false?{success:false,waived:true}:await spellResistance(token.actor,force,'Magía',{whisper:message.whisper,card:message,token:token});
     if(typeof result?.success!=='boolean')throw Error('A RM não retornou um resultado.');
     if(!result.success){
       await applyMarker(token.actor,item,{...c,markerKey:'dream-command-'+message.id,effectNote:c.effectNote+' Ordem inicial: '+record.subject},
-        token.object,message.id,message.whisper,{dream:dreamCommandMarker(c,source,force,message.id)});
+        token.object,message.id,message.whisper,{dream:{...dreamCommandMarker(c,source,force,message.id),requiresSleep:!c.dream.tableSleep||asleep(token.actor)}});
       affected.push(token);
     }
-    rows.push('<p><strong>'+esc(token.name)+'</strong> · '+(result.success?'Passou na RM.':'Falhou na RM. Ordem registrada em Efeitos.')+'</p>');
+    rows.push('<p><strong>'+esc(token.name)+'</strong> · '+(result.success?'Passou na RM.':result.waived?'Ordem aceita sem RM.':'Falhou na RM. Ordem registrada em Efeitos.')+'</p>');
   }
-  return rows.join('')+(c.reviewedLevel>1?commandButtons(affected,message):'');
+  return rows.join('')+((c.dream.renew??c.reviewedLevel>1)?commandButtons(affected,message):'');
 }
 
 export function registerDreams(enqueue,primary){

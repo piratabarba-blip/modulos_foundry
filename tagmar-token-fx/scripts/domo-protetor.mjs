@@ -90,8 +90,8 @@ function exitPoint(token,origin,radius){
 
 export async function resolveDome({item,c,scene,source,request,message,targetIds,karmaCost,applyMarker,payFxKarma}){
   const actor=item.actor,radius=Number(request.amount),origin=center(source),scale=scene.grid.size/scene.grid.distance;
-  if(!origin||!(scale>0)||!Number.isSafeInteger(radius)||radius<1||radius>6||!karmaCost)
-    throw Error('Confira o raio de 1 a 6 metros, a escala e o Karma do Domo Protetor.');
+  if(!origin||!(scale>0)||!Number.isSafeInteger(radius)||radius<1||radius>(c.amountMax??6)||!karmaCost)
+    throw Error('Confira o raio de 1 a '+(c.amountMax??6)+' metros, a escala e o Karma do Domo Protetor.');
   const protectedIds=new Set([source.id,...targetIds]);
   const unprotected=canvas.tokens.placeables.filter(token=>token.actor&&['NPC','Personagem'].includes(token.actor.type)&&
     !protectedIds.has(token.id)&&Math.hypot(token.center.x-origin.x,token.center.y-origin.y)<=radius*scale);

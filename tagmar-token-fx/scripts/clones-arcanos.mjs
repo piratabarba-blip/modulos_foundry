@@ -1,9 +1,9 @@
-import {MODULE_ID} from './core.mjs';
+import {MODULE_ID,edgeDistance} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 
 const status='flags.'+MODULE_ID+'.castRequest.status';
 const stateFlag='arcaneClone', ownerFlag='arcaneClones';
-const day=86400, maxLife=50*361*day;
+const day=86400;
 const clock=()=>calendarNow(game)??game.time.worldTime;
 const field=(actor,pool)=>pool+(actor.type==='NPC'?'_npc':'');
 const timer=effect=>effect.getFlag(MODULE_ID,'spellTimer');
@@ -14,7 +14,8 @@ const dead=actor=>!actor||actor.statuses.has(CONFIG.specialStatusEffects?.DEFEAT
 const esc=text=>foundry.utils.escapeHTML(String(text));
 const savedPath='flags.'+MODULE_ID+'.'+ownerFlag;
 
-function gap(scene,a,b){
+function gap(scene,a,b,limit){
+  if(limit===1&&a?.parent===scene&&b?.parent===scene)return edgeDistance(scene,a,b,{elevation:true});
   if(!a?.object||!b?.object||a.parent!==scene||b.parent!==scene)return Infinity;
   const ratio=scene.grid.distance/scene.grid.size;
   return Math.hypot((a.object.center.x-b.object.center.x)*ratio,(a.object.center.y-b.object.center.y)*ratio,a.elevation-b.elevation);
@@ -25,11 +26,13 @@ function spellPicks(owner,item,spec,role){
     .map(doc=>[doc.id,doc.system.nivel]):[]);
   const picks=String(spec??'').split('|').map(fold).filter(word=>word&&word!=='nenhuma');
   if(picks.length>role.slots||new Set(picks).size!==picks.length)throw Error('Escolha até '+role.slots+' magias distintas.');
-  if(!role.slots&&owner.items.some(doc=>doc.type==='Magia'&&fold(doc.name)==='mutacao'&&doc.system.nivel>0))picks.push('mutacao');
+  const fallback=fold(role.defaultSpell);
+  if(!picks.length&&fallback&&owner.items.some(doc=>doc.type==='Magia'&&(fold(doc.name)===fallback||fold(doc.id)===fallback)&&doc.system.nivel>0))picks.push(fallback);
   const learned=new Map();
   for(const name of picks){
-    const options=owner.items.filter(doc=>doc.type==='Magia'&&doc.id!==item.id&&doc.system.nivel>0&&fold(doc.name)===name);
+    const options=owner.items.filter(doc=>doc.type==='Magia'&&doc.id!==item.id&&doc.system.nivel>0&&[doc.name,doc.id,doc.uuid].map(fold).includes(name));
     if(options.length!==1)throw Error('Confira o nome e o nível de '+name+' na ficha do evocador.');
+    if(learned.has(options[0].id))throw Error('A mesma magia foi indicada duas vezes.');
     learned.set(options[0].id,Math.min(options[0].system.nivel,role.spellCap));
   }
   return learned;
@@ -48,14 +51,24 @@ function actorData(owner,sender,item,role,stats,picks,index,mutation){
   for(const doc of data.items)if(picks.has(doc._id))doc.system.nivel=picks.get(doc._id);
   if(mutation)data.items.push(mutation);
   data.effects=[];
-  data.flags={...data.flags,[MODULE_ID]:{[stateFlag]:{owner:owner.uuid,id:stats.id,kind:role.kind}}};
+  data.flags={...data.flags,[MODULE_ID]:{[stateFlag]:{owner:owner.uuid,id:stats.id,kind:role.kind,shared:role.shared!==false}}};
   return data;
 }
 
 function positions(scene,source,count){
   const step=scene.grid.size,dx=step*source.width,dy=step*source.height;
-  const cells=[[dx,0],[-dx,0],[0,dy],[0,-dy]].map(([x,y])=>({x:source.x+x,y:source.y+y}))
-    .filter(({x,y})=>scene.dimensions.rect.contains(x,y)&&scene.dimensions.rect.contains(x+dx-1,y+dy-1));
+  const cells=[];
+  for(let r=1;r<=count&&cells.length<count;r++){
+    const offsets=[[r,0],[-r,0],[0,r],[0,-r]];
+    for(let i=-r;i<=r;i++){
+      if(i!==0)offsets.push([i,r],[i,-r]);
+      if(i!==0&&Math.abs(i)!==r)offsets.push([r,i],[-r,i]);
+    }
+    for(const [a,b] of offsets){
+      const x=source.x+a*dx,y=source.y+b*dy;
+      if(scene.dimensions.rect.contains(x,y)&&scene.dimensions.rect.contains(x+dx-1,y+dy-1))cells.push({x,y});
+    }
+  }
   if(cells.length<count)throw Error('Deixe espaço ao lado do evocador para criar as cópias.');
   return cells.slice(0,count);
 }
@@ -66,19 +79,31 @@ async function report(message,text){
 
 async function renewClone({owner,item,c,rule,source,target,scene,record,message,pay,karma,applyMarker}){
   const original=lives(owner).find(row=>row.actorId===target?.actor?.id&&row.kind==='double'&&row.ends>clock());
-  if(!original||gap(scene,source,target)>5||Number(owner.system.dinheiro?.mo)<rule.coins)
-    throw Error('Marque um Sósia ativo até 5 m e confira o ouro do ritual.');
-  if(!record?.subject)throw Error('Confirme a renovação do ritual.');
-  const ends=Math.min(original.birth+maxLife,original.ends+rule.seconds);
-  if(ends<=original.ends)throw Error('O Sósia já atingiu seu prazo máximo de cinquenta anos.');
-  const hp=field(owner,'ef'), ef=owner.system[hp].value, paidEF=Math.floor(ef/2);
-  if(paidEF<1)throw Error('EF insuficiente para renovar o Sósia.');
-  await pay(owner,karma,{'system.dinheiro.mo':owner.system.dinheiro.mo-rule.coins,['system.'+hp+'.value']:ef-paidEF,
-    [savedPath]:lives(owner).map(row=>row.id===original.id?{...row,ends}:row)});
-  await applyMarker(owner,item,{reviewedLevel:c.reviewedLevel,duration:1,unit:'days',markerKey:message.id,
-    effectName:'Sósia · Repouso necessário',effectNote:'Descanse por pelo menos um dia depois do ritual.'},
+  const coins=rule.charge?rule.coins:0,balance=Number(owner.system.dinheiro?.mo)||0;
+  if(!original||rule.limitPlacement&&gap(scene,source,target,rule.placement)>rule.placement+0.001||balance<coins)
+    throw Error('Confira o Sósia marcado, o alcance e o ouro do ritual.');
+  const ends=Math.min(rule.years?original.birth+rule.years*361*day:Infinity,original.ends+rule.seconds);
+  if(ends<=original.ends)throw Error('O Sósia já atingiu seu prazo máximo.');
+  const hp=field(owner,'ef'), ef=owner.system[hp].value, paidEF=physicalCost(rule,ef);
+  if(ef-paidEF<1)throw Error('EF insuficiente para renovar o Sósia.');
+  const mark=await restMarker(owner,item,c,rule,source,message,applyMarker);
+  try{
+    await pay(owner,karma,{...(coins?{'system.dinheiro.mo':balance-coins}:{}),['system.'+hp+'.value']:ef-paidEF,
+      [savedPath]:lives(owner).map(row=>row.id===original.id?{...row,ends}:row)});
+  }catch(error){if(mark)await mark.delete();throw error}
+  return report(message,'Prazo do Sósia renovado.');
+}
+
+function physicalCost(rule,ef){
+  const pct=ef*rule.percent/100;
+  return rule.fixed+(rule.kind==='double'?Math.floor(pct):Math.ceil(pct));
+}
+async function restMarker(owner,item,c,rule,source,message,applyMarker){
+  if(!rule.rest)return;
+  await applyMarker(owner,item,{reviewedLevel:c.reviewedLevel,duration:rule.rest,unit:'days',markerKey:message.id,
+    effectName:'Sósia · Repouso necessário',effectNote:'Repouso de '+rule.rest+' dia(s) após o ritual.'},
     source.object,message.id,message.whisper);
-  return report(message,'Prazo do Sósia renovado. O evocador precisa repousar por um dia.');
+  return owner.effects.find(effect=>timer(effect)?.markerKey===message.id);
 }
 
 export async function createArcaneClones({item,c,source,scene,target,record,message,sender,karma,pay,applyMarker,amount}){
@@ -87,28 +112,35 @@ export async function createArcaneClones({item,c,source,scene,target,record,mess
   if(rule.action==='renew')return renewClone({owner,item,c,rule,source,target,scene,record,message,pay,karma,applyMarker});
   const double=rule.kind==='double',persona=rule.kind==='persona',count=double||persona?1:amount??rule.count;
   if(!Number.isInteger(count)||count<1||count>rule.count)throw Error('Confira a quantidade de cópias neste nível.');
-  if(double&&lives(owner).filter(row=>row.kind==='double'&&row.ends>clock()).length>=3)throw Error('O evocador já mantém três Sósias.');
+  if(double&&rule.maximum&&lives(owner).filter(row=>row.kind==='double'&&row.ends>clock()).length>=rule.maximum)
+    throw Error('Limite de Sósias atingido. Confira o FX.');
   const hp=field(owner,'ef'),hero=field(owner,'eh'),ef=owner.system[hp].value;
-  const cost=double?Math.floor(ef/2):persona?(rule.instant?Math.ceil(ef/5):1):2*count;
-  if(!Number.isFinite(ef)||cost<1||ef-cost<1)throw Error('EF insuficiente para criar as cópias.');
-  const coins=Number(owner.system.dinheiro?.mo)||0;
-  if(double&&coins<rule.coins)throw Error('Ouro insuficiente para o ritual de Sósia.');
+  const cost=physicalCost(rule,ef)*count;
+  if(!Number.isFinite(ef)||!Number.isSafeInteger(cost)||cost<0||ef-cost<1)throw Error('EF insuficiente para criar as cópias.');
+  const coins=Number(owner.system.dinheiro?.mo)||0,price=double&&rule.charge?rule.coins:0;
+  if(coins<price)throw Error('Ouro insuficiente para o ritual de Sósia.');
   const picks=spellPicks(owner,item,record?.subject,rule), cells=positions(scene,source,count);
   let mutation;
-  if(double&&!rule.slots&&!picks.size){
-    const pack=game.packs.get(game.system.id+'.criando-fichas-t3er');
-    const entry=(await pack?.getIndex())?.find(row=>row.type==='Magia'&&fold(row.name)==='mutacao');
-    if(!entry)throw Error('O compêndio básico precisa conter Mutação.');
-    mutation=(await pack.getDocument(entry._id)).toObject();
-    for(const key of ['_id','folder','_stats','ownership','sort'])delete mutation[key];
-    mutation.system.nivel=2;
+  if(double&&rule.defaultSpell?.trim()&&!picks.size){
+    const key=fold(rule.defaultSpell);
+    for(const pack of game.packs.filter(p=>p.visible&&p.documentName==='Item'&&p.collection.startsWith(game.system.id+'.'))){
+      const entry=(await pack.getIndex()).find(row=>row.type==='Magia'&&(fold(row.name)===key||fold(row._id)===key));
+      if(!entry)continue;
+      mutation=(await pack.getDocument(entry._id)).toObject();
+      for(const key of ['_id','folder','_stats','ownership','sort'])delete mutation[key];
+      mutation.system.nivel=rule.spellCap;
+      break;
+    }
+    if(!mutation)throw Error('Confira a magia padrão do Sósia no FX ou deixe o campo vazio.');
   }
   const started=clock(), ends=started+rule.seconds, created=[],tokens=[],links=[];
-  if(persona&&cells.some(pos=>Math.hypot(pos.x-source.x,pos.y-source.y)*scene.grid.distance/scene.grid.size>5))
-    throw Error('Deixe espaço até 5 m do evocador.');
+  if(rule.limitPlacement&&cells.some(pos=>(rule.placement===1?
+    edgeDistance(scene,source,{...pos,width:source.width,height:source.height}):
+    Math.hypot(pos.x-source.x,pos.y-source.y)*scene.grid.distance/scene.grid.size)>rule.placement+0.001))
+    throw Error('Confira o espaço e o alcance de criação no FX.');
   const karmaPool=owner.system[field(owner,'karma')];
-  const stats={ef:double||persona?cost:2,eh:double||persona?owner.system[hero].max:rule.eh,
-    ...(persona?{ehCurrent:owner.system[hero].value,karmaCurrent:Math.max(0,karmaPool.value-karma.spent),
+  const stats={ef:rule.body||Math.max(1,cost/count),eh:double||persona?owner.system[hero].max:rule.eh,
+    ...(persona||(!double&&rule.magic&&!rule.shared)?{...(persona?{ehCurrent:owner.system[hero].value}:{}),karmaCurrent:Math.max(0,karmaPool.value-karma.spent),
       karmaMax:karmaPool.max}:{})};
   await message.update({[status]:'running'});
   let fatigue;
@@ -122,23 +154,19 @@ export async function createArcaneClones({item,c,source,scene,target,record,mess
       tokens.push(token);
       links.push({id,kind:rule.kind,sourceId:source.id,sceneId:scene.id,actorId:actor.id,tokenId:token.id,
         birth:started,ends,range:rule.range,mental:rule.mental===true,itemUuid:item.uuid,whisper:message.whisper,
-        ...(persona?{donatedEF:cost}:{})});
+        shock:rule.shock??0,backlash:rule.backlash??0,collapse:rule.collapse??1,
+        ...(persona&&rule.lock?{donatedEF:cost}:{})});
     }
-    if(double){
-      await applyMarker(owner,item,{reviewedLevel:c.reviewedLevel,duration:1,unit:'days',markerKey:message.id,
-        effectName:'Sósia · Repouso necessário',effectNote:'Descanse por pelo menos um dia depois do ritual.'},
-        source.object,message.id,message.whisper);
-      fatigue=owner.effects.find(effect=>timer(effect)?.markerKey===message.id);
-    }
+    if(double)fatigue=await restMarker(owner,item,c,rule,source,message,applyMarker);
     await pay(owner,karma,{[savedPath]:[...lives(owner),...links],['system.'+hp+'.value']:ef-cost,
-      ...(double?{'system.dinheiro.mo':coins-rule.coins}:{})});
+      ...(price?{'system.dinheiro.mo':coins-price}:{})});
   }catch(error){
     if(tokens.length)await scene.deleteEmbeddedDocuments('Token',tokens.map(doc=>doc.id));
     if(created.length)await Actor.deleteDocuments(created.map(doc=>doc.id));
     if(fatigue)await fatigue.delete();
     throw error;
   }
-  if(persona){
+  if(persona&&rule.replace!==false){
     for(const prior of lives(owner).filter(link=>link.kind==='persona'&&!links.some(row=>row.id===link.id))){
       const from=game.scenes.get(prior.sceneId);
       await cleanup(owner,prior,from,from?.tokens.get(prior.sourceId),from?.tokens.get(prior.tokenId),applyMarker);
@@ -149,7 +177,7 @@ export async function createArcaneClones({item,c,source,scene,target,record,mess
 
 export function replicaKarmaOwner(actor){
   const life=state(actor);
-  if(life?.kind!=='replica')return null;
+  if(life?.kind!=='replica'||life.shared===false)return null;
   const parent=fromUuidSync(life.owner), link=lives(parent).find(row=>row.id===life.id);
   if(!parent||!link||link.ends<=clock()||link.actorId!==actor.id)throw Error('A réplica já se desfez.');
   return parent;
@@ -166,8 +194,8 @@ async function cleanup(owner,link,scene,source,target,applyMarker){
   if(target?.actorId===link.actorId)await target.delete();
   if(state(clone)?.id===link.id)await clone.delete();
   await owner.update({[savedPath]:lives(owner).filter(row=>row.id!==link.id),
-    ...(injury?{['system.'+hp+'.value']:Math.ceil(owner.system[hp].value/2)}:{})});
-  if(injury)await applyMarker(owner,item,{reviewedLevel:1,duration:1,unit:'rounds',markerKey:link.id,
+    ...(injury?{['system.'+hp+'.value']:Math.ceil(owner.system[hp].value*(100-(link.backlash??50))/100)}:{})});
+  if(injury&&link.shock!==0)await applyMarker(owner,item,{reviewedLevel:1,duration:link.shock??1,unit:'rounds',markerKey:link.id,
     effectName:'Sósia · Choque do elo mental',conditionStatus:'stunned',blocksSpells:true,blocksTraining:true,blocksWeaponAttacks:true},
     source.object,link.id,link.whisper);
 }
@@ -178,22 +206,22 @@ export function registerArcaneClones(enqueue,isGM,applyMarker){
     void enqueue(async()=>{
       for(const owner of actorsWithCopies().values())for(const link of lives(owner)){
         const scene=game.scenes.get(link.sceneId), source=scene?.tokens.get(link.sourceId), target=scene?.tokens.get(link.tokenId);
-        const clone=game.actors.get(link.actorId), distance=gap(scene,source,target);
+        const clone=game.actors.get(link.actorId), distance=gap(scene,source,target,link.range);
         if(link.ends<=clock()||!clone||!target||dead(clone)||link.kind==='replica'&&
-          (distance>30||clone.system[field(clone,'ef')]?.value<1)){
+          (link.range!=null&&distance>link.range+0.001||clone.system[field(clone,'ef')]?.value<(link.collapse??1))){
           await cleanup(owner,link,scene,source,target,applyMarker);
           continue;
         }
         if(link.kind==='replica')continue;
         if(link.kind==='persona'&&dead(owner)&&!link.free&&target.object){
           const spell=await fromUuid(link.itemUuid);
-          if(spell)await applyMarker(clone,spell,{reviewedLevel:1,duration:1,unit:'rounds',markerKey:link.id+'-shock',
+          if(spell&&link.shock!==0)await applyMarker(clone,spell,{reviewedLevel:1,duration:link.shock??1,unit:'rounds',markerKey:link.id+'-shock',
             effectName:'Personificação · Atordoamento',conditionStatus:'stunned',blocksSpells:true,blocksTraining:true,blocksWeaponAttacks:true},
             target.object,link.id,link.whisper);
           await owner.update({[savedPath]:lives(owner).map(row=>row.id===link.id?{...row,free:true}:row)});
         }
         const existing=clone.effects.find(effect=>timer(effect)?.markerKey===link.id+'-out');
-        if(link.free||link.kind==='persona'&&(dead(owner)||link.range===null)||distance<=link.range){
+        if(link.free||link.range==null||link.kind==='persona'&&dead(owner)||distance<=link.range+0.001){
           if(existing)await existing.delete();
         }else if(target.object&&!existing){
           const item=await fromUuid(link.itemUuid);
@@ -211,14 +239,25 @@ export function registerArcaneClones(enqueue,isGM,applyMarker){
   Hooks.on('deleteToken',sweep);
   Hooks.on('createActiveEffect',effect=>{if(effect.statuses.has(CONFIG.specialStatusEffects?.DEFEATED??'dead'))sweep();});
   Hooks.on('preUpdateActor',(actor,changes)=>{
-    const key='system.'+field(actor,'ef')+'.value',next=foundry.utils.getProperty(changes,key);
-    const hp=actor.system[field(actor,'ef')];
-    const prior=lives(actor).find(row=>row.kind==='persona'&&row.ends>clock());
-    if(prior?.donatedEF&&Number.isFinite(next)&&next>hp?.value)
-      foundry.utils.setProperty(changes,key,Math.max(hp.value,Math.min(next,hp.max-prior.donatedEF)));
+    for(const pool of ['ef','karma']){
+      const key='system.'+field(actor,pool)+'.value',next=changes[key]??foundry.utils.getProperty(changes,key);
+      const hp=actor.system[field(actor,pool)];
+      if(!Number.isFinite(next)||!Number.isFinite(hp?.max)||next<=hp.value)continue;
+      let reserved=pool==='ef'?lives(actor).reduce((sum,row)=>sum+(row.kind==='persona'&&row.ends>clock()?row.donatedEF??0:0),0):0;
+      for(const effect of actor.effects){
+        const t=timer(effect),hold=t?.creationHold;
+        if(!hold?.[pool]||effect.disabled||effect.isSuppressed||t.expired)continue;
+        const now=t.clock==='world'?game.time.worldTime:calendarNow(game);
+        if(Number.isFinite(now)&&Number.isFinite(t.endsAt)&&now>=t.endsAt)continue;
+        reserved+=hold[pool];
+      }
+      if(!reserved)continue;
+      const value=Math.max(hp.value,Math.min(next,hp.max-reserved));
+      if(Object.hasOwn(changes,key))changes[key]=value;else foundry.utils.setProperty(changes,key,value);
+    }
   });
   Hooks.on('updateActor',(actor,changes)=>{
-    if((state(actor)||lives(actor).some(row=>row.kind==='persona'))&&changes.system?.[field(actor,'ef')])sweep();
+    if((state(actor)||lives(actor).some(row=>row.kind==='persona'))&&(changes.system?.[field(actor,'ef')]||Object.hasOwn(changes,'system.'+field(actor,'ef')+'.value')))sweep();
   });
 }
 

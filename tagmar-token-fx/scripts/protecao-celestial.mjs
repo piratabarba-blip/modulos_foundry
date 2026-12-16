@@ -47,7 +47,7 @@ async function createEnvoys(caster,link){
       const data=form.toObject(),prototype=source.toObject();
       for(const key of ['_id','folder','_stats','sort'])delete data[key];
       const role=index===0?'Missão':'Proteger o sacerdote';
-      data.name=form.name+(entry.variant?'':' · '+link.deity)+' · '+role;
+      data.name=form.name+(entry.variant||!link.deity?'':' · '+link.deity)+' · '+role;
       data.ownership={default:0};
       data.flags={...data.flags,[MODULE_ID]:{[angelFlag]:link.id}};
       for(const attribute of ['INT','AUR','CAR','FOR','FIS','AGI','PER'])
@@ -75,12 +75,9 @@ async function createEnvoys(caster,link){
 }
 
 export async function invokeCelestialGuard({item,c,source,record,message,karma,pay,applyMarker}){
-  const caster=item.actor, configured=caster.system.deus?.trim(),declared=record?.subject?.trim(),deity=configured||declared;
-  if(!karma||noPrayer(caster)||blessing(caster)||!deity)
-    throw Error('Informe a divindade e confira que o sacerdote pode iniciar a oração.');
-  if(configured&&declared&&fold(configured)!==fold(declared))throw Error('A divindade deve coincidir com a ficha do sacerdote.');
-  if(!caster.items.some(entry=>entry.type==='Magia'&&fold(entry.name)==='apelo'&&Number(entry.system.nivel)>=10))
-    throw Error('Proteção Celestial exige Apelo 10.');
+  const caster=item.actor;
+  const deity=record?.subject?.trim()||String(caster.system.deus?.value??caster.system.deus??'').trim();
+  if(!karma||noPrayer(caster)||blessing(caster))throw Error('Confira o Karma e a oração ativa do evocador.');
   const id=message.id,forms=await findForms(caster,deity,c.celestialGuard.types),delay=c.celestialGuard.delay;
   const link={id,sceneId:source.parent.id,sourceId:source.id,starts:stamp()+delay*15,deity,forms,whisper:message.whisper};
   await message.update({[statuses]:'running'});
@@ -101,7 +98,7 @@ export async function invokeCelestialGuard({item,c,source,record,message,karma,p
     try{await createEnvoys(caster,blessing(caster));}
     catch(error){await closePortal(caster,blessing(caster),marker);throw error;}
   }
-  await message.update({[statuses]:'done',content:'<p>Proteção Celestial · '+esc(deity)+'. Enviados '+forms.map(entry=>entry.type).join(' e ')+
+  await message.update({[statuses]:'done',content:'<p>Proteção Celestial · '+esc(deity||'Enviado padrão')+'. Enviados '+forms.map(entry=>entry.type).join(' e ')+
     (delay?' após '+delay+' rodada(s).':'.')+' Para fechar o portal, encerre o efeito de oração.</p>'});
 }
 

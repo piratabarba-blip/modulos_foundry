@@ -22,15 +22,15 @@ export function preparePacification(c,scene,ids,source,amount){
   const tokens=ids.map(id=>scene.tokens.get(id)?.object);
   if(tokens.some(token=>!['Personagem','NPC'].includes(token?.actor?.type))||
     new Set(tokens.map(token=>token.actor.uuid)).size!==tokens.length)throw Error('Marque fichas distintas na cena.');
-  if(mode==='treaty'&&(!Number.isInteger(amount)||amount<1||amount>20))throw Error('Informe de 1 a 20 páginas.');
+  if(mode==='treaty'&&(!Number.isInteger(amount)||amount<(c.amountMin??1)||amount>(c.amountMax??20)))throw Error('Confira o número de páginas configurado.');
   if(mode==='peace'){
-    const eligible=tokens.filter(token=>pacifiable(token.actor));
+    const eligible=c.pacification.blocksAttacks!==undefined?tokens:tokens.filter(token=>pacifiable(token.actor));
     if(!eligible.length)throw Error('Nenhum alvo elegível para Comando de Paz.');
     if(eligible.length>c.pacification.limit)throw Error('Marque até '+c.pacification.limit+' alvos elegíveis.');
     const reviews=eligible.map(token=>{
       const rm=Number(token.actor.system.rm);
       if(!Number.isFinite(rm))throw Error('Confira a RM de '+token.name+'.');
-      return {token,resist:!(c.pacification.autoFail!==undefined&&rm<=c.pacification.autoFail)};
+      return {token,resist:!((c.pacification.automatic??(c.pacification.autoFail!==undefined))&&rm<=c.pacification.autoFail)};
     });
     return {mode,rows:reviews,ignored:tokens.length-eligible.length};
   }
@@ -38,7 +38,7 @@ export function preparePacification(c,scene,ids,source,amount){
     const living=allActors().filter(actor=>!dead(actor));
     const controlled=living.filter(actor=>actor.effects.some(effect=>{
       const timer=timerFor(effect);
-      return !effect.disabled&&!timer?.expired&&timer?.controlKind==='diplomacy'&&timer.controller===source.actor.uuid;
+      return !effect.disabled&&!timer?.expired&&['diplomacy','diplomacy-persistent'].includes(timer?.controlKind)&&timer.controller===source.actor.uuid;
     }));
     if(dead(tokens[0].actor))throw Error('Marque um alvo vivo.');
     if(controlled.some(actor=>actor.uuid===tokens[0].actor.uuid))throw Error('O alvo já está sob Diplomacia deste sacerdote.');
@@ -52,12 +52,14 @@ export async function applyPacification(plan,item,c,fa,message,record,amount,app
   for(const {token,resist} of plan.rows){
     const result=resist?await spellResistance(token.actor,fa,'Magía',{whisper:message.whisper,card:message,token:token}):{success:false};
     if(typeof result?.success!=='boolean')throw Error('A RM não retornou um resultado.');
-    const effect={...c,markerKey,controlKind:plan.mode==='diplomacy'?'diplomacy':undefined};
+    const effect={...c,markerKey,controlKind:plan.mode==='diplomacy'?(c.pacification.endOnDeath===false?'diplomacy-persistent':'diplomacy'):undefined};
     if(plan.mode==='peace'){
-      effect.blocksWeaponAttacks=!result.success&&c.reviewedLevel>1;
+      effect.blocksWeaponAttacks=!result.success&&(c.pacification.blocksAttacks??(c.reviewedLevel>1));
       effect.combatModifier=result.success?c.pacification.penalty:0;
-      effect.effectName=item.name+(result.success?' · Hostilidade reduzida':' · '+(c.reviewedLevel===1?'Discussão acalmada':'Postura defensiva'));
+      effect.effectName=item.name+(result.success?' · Hostilidade reduzida':' · '+(effect.blocksWeaponAttacks?'Postura defensiva':'Discussão acalmada'));
       effect.effectNote=c.effectNote+(result.success?' Resistiu ao recuo.':' A mesa conduz o recuo ou a Persuasão conforme o nível.');
+    }else if(plan.mode==='diplomacy'&&c.pacification.attitude){
+      effect.effectName=item.name+' · '+c.pacification.attitude;
     }else if(plan.mode==='treaty'){
       effect.effectName=item.name+' · '+record.subject;
       effect.effectNote=c.effectNote+' '+amount+' página(s), '+plan.rows.length+' signatário(s).';

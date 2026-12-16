@@ -1,3 +1,4 @@
+import {beginTransformation,returnTransformation,transformationState} from './transformation.mjs';
 import {spellResistance} from './spell-resistance.mjs';
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
@@ -84,13 +85,13 @@ async function cleanDonors(id){
   }
 }
 
-async function activateFusion(caster,pending,applyMarker){
-  const data=timer(pending)[field],scene=game.scenes.get(data.scene),source=scene?.tokens.get(data.source);
+async function activateFusion(caster,pending,applyMarker,snapshot,card,summary){
+  const data=snapshot??timer(pending)[field],scene=game.scenes.get(data.scene),source=scene?.tokens.get(data.source);
   const item=caster.items.get(data.item),ready=[];
-  if(!item||dead(caster)||!source?.object)throw Error('Evocação interrompida.');
+  if(!item||!data.rule.edited&&dead(caster)||!source?.object)throw Error('Evocação interrompida.');
   for(const donor of data.donors){
     const token=scene.tokens.get(donor.id);
-    if(!compatible(token,caster,source,data.id))throw Error('Um animal saiu do alcance ou perdeu o elo.');
+    if(!data.rule.edited&&!compatible(token,caster,source,data.id))throw Error('Um animal saiu do alcance ou perdeu o elo.');
     if(donor.resists){
       const force=data.force-Math.floor(data.karma/2);
       const rm=await spellResistance(token.actor,force,'Magía',{whisper:data.whisper,token:token});
@@ -105,15 +106,15 @@ async function activateFusion(caster,pending,applyMarker){
     [key,combine([caster,...members].map(actor=>Number(actor.system.atributos?.[key])||0))]));
   const pool=(key,ratio,part)=>members.reduce((sum,actor)=>sum+Math.floor(Math.max(0,Number(stat(actor,key)?.[part])||0)*ratio),0);
   const temporaryEH=pool('eh',data.rule.eh,'value'),temporaryEF=pool('ef',data.rule.ef,'value');
-  const threshold=(Number(stat(caster,'eh')?.max)+pool('eh',data.rule.eh,'max'))/2;
+  const threshold=(Number(stat(caster,'eh')?.max)+pool('eh',data.rule.eh,'max'))*(data.rule.thresholdEH??50)/100;
   const name='Fusão Natural '+data.level;
   const state={...data,phase:'active',threshold,halfChecked:false,frenzyAt:null,exposure:null,lastRM:null,lastRF:null,flashAt:null};
-  const docs=fusionSkills(caster,members,data.rule.sum,data.id);
+  const docs=data.rule.grantSkills===false?[]:fusionSkills(caster,members,data.rule.sumSkills??data.rule.sum,data.id);
   let created=[];
   try{
     if(docs.length)created=await caster.createEmbeddedDocuments('Item',docs);
     for(const token of ready)await token.update({hidden:true,['flags.'+MODULE_ID+'.'+merged]:{id:data.id,hidden:token.hidden}});
-    await applyMarker(caster,item,{reviewedLevel:data.level,duration:1,unit:'weeks',markerKey:data.id,effectName:name,
+    await applyMarker(caster,item,{reviewedLevel:data.level,duration:data.rule.duration??1,unit:data.rule.unit??'weeks',longDuration:true,markerKey:data.id,effectName:name,
       spiritAttributes:attributes,temporaryEH,temporaryEF,strictTemporaryEH:true,strictTemporaryEF:true,
       naturalFusionState:state,effectNote:'Animais unidos: '+ready.map(token=>token.name).join(', ')+
         (data.risks.length?'. Fobias: '+data.risks.join(', '):'.')},source.object,data.id,data.whisper);
@@ -123,17 +124,77 @@ async function activateFusion(caster,pending,applyMarker){
     await cleanDonors(data.id);
     throw error;
   }finally{
-    await pending.delete();
+    await pending?.delete();
   }
-  const controls=data.rule.phobias?[
+  const controls=data.rule.frenzy&&data.rule.phobias?[
     ['expose','Exposição à fobia'],['flash','Fobia instantânea'],['relief','Alívio ou fuga']
   ]:data.rule.frenzy?[['relief','Alívio ou fuga']]:[];
-  await ChatMessage.create({whisper:data.whisper,content:'<p>'+name+' · '+esc(ready.map(token=>token.name).join(', '))+
-    '.</p>'+controls.map(([mode,label])=>'<button type="button" data-fusion-action="'+mode+'">'+label+'</button>').join(''),
-    flags:{[MODULE_ID]:{naturalFusionControl:{item:caster.items.get(data.item).uuid,id:data.id}}}});
+  const content='<p>'+name+' · '+esc(ready.map(token=>token.name).join(', '))+
+    '.</p>'+controls.map(([mode,label])=>'<button type="button" data-fusion-action="'+mode+'">'+label+'</button>').join('');
+  const control={item:caster.items.get(data.item).uuid,id:data.id,sceneId:data.scene,sourceId:data.source};
+  if(card)await card.update({[status]:'done',content:summary+content,['flags.'+MODULE_ID+'.naturalFusionControl']:control});
+  else await ChatMessage.create({whisper:data.whisper,content,flags:{[MODULE_ID]:{naturalFusionControl:control}}});
 }
 
-export async function invokeNaturalFusion({item,c,source,scene,record,message,karma,pay,applyMarker}){
+export function fusionAdjustment(actor){
+  return actor?.effects?.reduce((total,e)=>total+(active(e)?Number(timer(e)?.fusionFA)||0:0),0)??0;
+}
+function checkTokens(tokens){
+  const seen=new Set();
+  for(const t of tokens){
+    if(!t?.actor||seen.has(t.actor.uuid))throw Error('Escolha fichas distintas na cena.');
+    if(t.getFlag(MODULE_ID,merged)||t.getFlag(MODULE_ID,'fusionPartner')||activeMarker(t.actor)||transformationState(t))
+      throw Error('Separe a forma atual antes de iniciar outra fusão.');
+    seen.add(t.actor.uuid);
+  }
+}
+async function unite({item,c,scene,message,source,targetIds,karma,pay,applyMarker,record}){
+  const r=c.animalFusion;
+  const targets=targetIds.map(id=>scene.tokens.get(id));
+  if(r.pair&&targets.length===1)targets.unshift(source);
+  if((r.pair&&targets.length!==2)||(!r.pair&&(!targets.length||targets.length>r.donors)))throw Error('Confira os participantes marcados.');
+  checkTokens(r.pair?targets:[source,...targets]);
+  await message.update({[status]:'running'});
+  const ready=[],resisted=[];
+  for(const token of targets){
+    if(token.id!==source.id&&r.rm){
+      const bonus=r.pair?0:Math.floor(karma.spent*r.resistShare/100);
+      const result=await spellResistance(token.actor,Math.max(1,karma.force-bonus),'Magía',{whisper:message.whisper,token});
+      if(typeof result?.success!=='boolean')throw Error('Confira a RM de '+token.name+'.');
+      if(result.success){resisted.push(token.name);continue;}
+    }
+    ready.push(token);
+  }
+  await pay(item.actor,karma);
+  const summary=resisted.length?'<p>Resistiu à fusão: '+esc(resisted.join(', '))+'.</p>':'';
+  if(!ready.length||r.pair&&resisted.length){
+    await message.update({[status]:'done',content:summary+'<p>As fichas permanecem separadas.</p>'});return;
+  }
+  const data={rule:r,level:c.reviewedLevel,id:message.id,scene:scene.id,source:source.id,
+    item:item.id,force:karma.force,karma:karma.spent,whisper:message.whisper};
+  if(!r.pair){
+    data.risks=String(record?.subject??'').split(/[,\n]/u).map(s=>s.trim()).filter(Boolean);
+    data.donors=ready.map(t=>({id:t.id}));
+    return activateFusion(item.actor,null,applyMarker,data,message,summary);
+  }
+  const [host,partner]=ready;
+  const profile={...r,kind:'pair',level:c.reviewedLevel,partner:partner.id,partnerActor:partner.actor.uuid,
+    item:item.id,whisper:message.whisper,ownerCanEnd:true};
+  const shape=await beginTransformation(host,item,c,partner.actor,message.id,profile);
+  try{
+    await partner.update({hidden:true,['flags.'+MODULE_ID+'.fusionPartner']:{id:message.id,hidden:partner.hidden}});
+    const used=host.actor.items.get(item.id)??item;
+    await applyMarker(host.actor,used,{...c,transform:true,markerKey:message.id,effectName:'Fusão Corpórea · '+partner.name},
+      host.object,message.id,message.whisper,{clock:shape.clock,endsAt:shape.endsAt});
+    await message.update({[status]:'done',content:'<p>Fusão Corpórea · '+esc(host.name)+' e '+esc(partner.name)+'</p><p>'+esc(r.note)+'</p>'});
+  }catch(error){
+    await returnTransformation(host,'falha ao aplicar a forma',shape.id);
+    throw error;
+  }
+}
+
+export async function invokeNaturalFusion({item,c,source,scene,record,targetIds,message,karma,pay,applyMarker}){
+  if(c.animalFusion.edited)return unite({item,c,scene,message,source,targetIds,karma,pay,applyMarker,record});
   const caster=item.actor;
   if(!karma||dead(caster)||caster.effects.some(effect=>timer(effect)?.[field]&&active(effect)))throw Error('Já existe uma fusão ou evocação em curso.');
   for(const name of ['convocacao animal','forca mutua'])if(!caster.items.some(entry=>entry.type==='Magia'&&fold(entry.name)===name&&Number(entry.system.nivel)>=10))
@@ -156,7 +217,7 @@ async function testStress(actor,data,force){
   const result=await spellResistance(actor,force,'Magía',{whisper:data.whisper});
   if(result?.success!==false)return;
   data.frenzyAt=stamp();
-  await ChatMessage.create({whisper:data.whisper,content:'<p>'+esc(actor.name)+' entra em frenesi. A mestragem assume suas ações. Se não houver fuga ou alívio, haverá RF após dez rodadas.</p>'});
+  await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor,token:game.scenes.get(data.scene)?.tokens.get(data.source)}),whisper:data.whisper,content:'<p>'+esc(actor.name)+' entra em frenesi. A mesa decide as ações. Sem alívio, haverá RF em '+(data.rule.exhaustTime??10)+' rodada(s).</p>'});
 }
 
 export async function naturalFusionAction(item,sender,request,message){
@@ -167,7 +228,7 @@ export async function naturalFusionAction(item,sender,request,message){
     case 'expose':
       if(!data.rule.phobias||data.exposure!==null)throw Error('Já existe exposição ou o nível não tem fobias.');
       data.exposure=now;data.lastRM=now;
-      if(data.frenzyAt===null)await testStress(actor,data,10);
+      if(data.frenzyAt===null)await testStress(actor,data,data.rule.stressFA??10);
       break;
     case 'flash':
       if(!data.rule.phobias)throw Error('Este nível não tem fobias.');
@@ -176,7 +237,7 @@ export async function naturalFusionAction(item,sender,request,message){
     case 'relief': {
       data.exposure=null;
       if(data.frenzyAt!==null){
-        const round=now+150;
+        const round=now+15*(data.rule.reliefTime??10);
         data.reliefAt=round;
       }
       break;
@@ -192,31 +253,34 @@ async function tickStress(actor,effect,applyMarker){
   const source=game.scenes.get(data.scene)?.tokens.get(data.source);
   if(data.reliefAt!=null&&data.reliefAt<=now){
     data.frenzyAt=null;data.lastRF=null;data.reliefAt=null;
-    await ChatMessage.create({whisper:data.whisper,content:'<p>O frenesi de '+esc(actor.name)+' terminou.</p>'});
+    await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor,token:source}),whisper:data.whisper,content:'<p>O frenesi de '+esc(actor.name)+' terminou.</p>'});
   }
   if(data.frenzyAt===null){
-    const half=!data.halfChecked&&Number(stat(actor,'eh')?.value)<=data.threshold;
+    const half=data.rule.thresholdEH!==0&&!data.halfChecked&&Number(stat(actor,'eh')?.value)<=data.threshold;
     if(half){
       data.halfChecked=true;
-      await testStress(actor,data,10);
+      await testStress(actor,data,data.rule.stressFA??10);
     }
     if(data.frenzyAt===null&&data.exposure!==null&&now>=data.lastRM+15){
       data.lastRM=now;
-      await testStress(actor,data,10+Math.floor((now-data.exposure)/15));
+      await testStress(actor,data,(data.rule.stressFA??10)+(data.rule.stressGain??1)*Math.floor((now-data.exposure)/15));
     }
   }
-  if(data.frenzyAt!==null&&data.reliefAt==null&&now>=data.frenzyAt+150&&(data.lastRF===null||now>=data.lastRF+15)){
+  const exhaust=(data.rule.exhaustTime??10)*15;
+  if(data.frenzyAt!==null&&data.reliefAt==null&&now>=data.frenzyAt+exhaust&&(data.lastRF===null||now>=data.lastRF+15)){
     data.lastRF=now;
-    const result=await actor._rollResistencia(10+Math.floor((now-data.frenzyAt-150)/15),'Física',{whisper:data.whisper});
+    const result=await actor._rollResistencia((data.rule.stressFA??10)+(data.rule.stressGain??1)*Math.floor((now-data.frenzyAt-exhaust)/15),'Física',{whisper:data.whisper});
     if(result?.success===false){
       data.frenzyAt=null;data.exposure=null;
-      await actor.toggleStatusEffect('unconscious',{active:true});
+      if(!data.rule.edited)await actor.toggleStatusEffect('unconscious',{active:true});
+      else await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor,token:source}),whisper:data.whisper,content:'<p>Falha na RF de exaustão. A mesa decide o desmaio.</p>'});
     }
   }
   if(data.flashAt!==null&&now>=data.flashAt&&source?.object&&actor.items.get(data.item)){
     data.flashAt=null;
     await applyMarker(actor,actor.items.get(data.item),{reviewedLevel:data.level,markerKey:data.id+'-fobia',
-      effectName:'Fusão Natural · Fobia instantânea',duration:1,unit:'rounds',combatModifier:-5,skillModifier:-5},
+      effectName:'Fusão Natural · Fobia instantânea',duration:data.rule.flashTime??1,unit:'rounds',combatModifier:data.rule.flashPenalty??-5,
+      skillModifier:data.rule.flashPenalty??-5,fusionFA:data.rule.flashPenalty},
       source.object,data.id,data.whisper);
   }
   if(JSON.stringify(data)!==JSON.stringify(old))await saveState(effect,data);
@@ -283,7 +347,7 @@ export function registerNaturalFusion(enqueue,isGM,applyMarker){
     if(!control||!game.user.isGM)return;
     for(const button of html.querySelectorAll('[data-fusion-action]'))button.addEventListener('click',async()=>{
       await ChatMessage.create({whisper:[game.user.id],content:'<p>Condição de Fusão Natural.</p>',flags:{[MODULE_ID]:{
-        castRequest:{kind:'natural-fusion-action',status:'pending',itemUuid:control.item,original:control.id,mode:button.dataset.fusionAction}
+        castRequest:{kind:'natural-fusion-action',status:'pending',itemUuid:control.item,original:control.id,sceneId:control.sceneId,sourceId:control.sourceId,mode:button.dataset.fusionAction}
       }}});
     });
   });

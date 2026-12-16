@@ -30,12 +30,14 @@ export function validateMentalTargets(kind,tokens,request={}){
   return Object.fromEntries(entries);
 }
 
-export async function deliverMusic(tokens,consent,force,message,words){
+export async function deliverMusic(tokens,consent,force,message,words,offerRM=true){
   let accepted=0;
   for(const token of tokens){
-    const resisted=await spellResistance(token.actor,force,'Magía',{whisper:message.whisper,card:message,token:token});
-    if(typeof resisted?.success!=='boolean')throw Error('A RM não retornou um resultado.');
-    if(resisted.success)continue;
+    if(offerRM){
+      const resisted=await spellResistance(token.actor,force,'Magía',{whisper:message.whisper,card:message,token});
+      if(typeof resisted?.success!=='boolean')throw Error('A RM não retornou um resultado.');
+      if(resisted.success)continue;
+    }
     const whisper=game.users.filter(user=>user.isGM||token.actor.testUserPermission(user,'OWNER')).map(user=>user.id);
     if(!whisper.length)continue;
     await ChatMessage.create({user:game.user.id,speaker:{alias:'Melodia'},whisper,
@@ -54,6 +56,6 @@ export function energyLoss(actor,requested){
 
 export function mentalMarker(c,token,targets,answers){
   if(c.mental?.kind!=='love')return c;
-  const chosen=c.reviewedLevel===15?targets.find(other=>other.id!==token.id)?.name:answers[token.id];
+  const chosen=(c.mental.mode?c.mental.mode==='pair':c.reviewedLevel===15)?targets.find(other=>other.id!==token.id)?.name:answers[token.id];
   return chosen?{...c,effectNote:c.effectNote+' Pessoa escolhida: '+chosen+'.'}:c;
 }

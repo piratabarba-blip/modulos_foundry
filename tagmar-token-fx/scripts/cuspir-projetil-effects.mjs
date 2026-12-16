@@ -27,8 +27,8 @@ export async function resistSpit(actor,force,whisper){
   return result.success;
 }
 
-export function spitSecondaryTargets(source,target,scene){
-  const scale=scene.grid.size/scene.grid.distance,radius=2*scale;
+export function spitSecondaryTargets(source,target,scene,reach=2){
+  const scale=scene.grid.size/scene.grid.distance,radius=reach*scale;
   const origin=center(source.document),hit=center(target.document);
   if(!origin||!hit)return [];
   const dx=hit.x-origin.x,dy=hit.y-origin.y,length=Math.hypot(dx,dy);
@@ -48,14 +48,14 @@ export function spitSecondaryTargets(source,target,scene){
   return [...dedup.values()];
 }
 
-export async function spitAfterHit({source,target,scene,damage,result,beforeEF,beforeEH,force,message}){
+export async function spitAfterHit({source,target,scene,damage,result,beforeEF,beforeEH,force,message,shot={}}){
   const actor=target.actor,ef=energy(actor,'ef'),eh=energy(actor,'eh');
   const hitBody=actor.system[ef].value<beforeEF,hitHeroic=result.percent>=100&&actor.system[eh].value<beforeEH;
   if(!(damage>0&&(hitBody||hitHeroic)))return null;
-  await actor.update(applyAmuletLoss(actor,{['system.'+ef+'.value']:actor.system[ef].value-3}));
-  const reduced=Math.floor(damage*0.75);
+  if(shot.pierceEF!==0)await actor.update(applyAmuletLoss(actor,{['system.'+ef+'.value']:actor.system[ef].value-(shot.pierceEF??3)}));
+  const reduced=Math.floor(damage*(shot.piercePercent??75)/100);
   if(!reduced)return 0;
-  const secondary=spitSecondaryTargets(source,target,scene);
+  const secondary=spitSecondaryTargets(source,target,scene,shot.pierceLength);
   const peace=await enforcePeace(scene,source.document,secondary,{attack:true,whisper:message.whisper});
   let affected=0;
   for(const token of secondary){

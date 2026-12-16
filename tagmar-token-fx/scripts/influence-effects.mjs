@@ -16,7 +16,7 @@ export function eligibleInfluenceTarget(source,actor,config){
     const timer=readTimer(e);
     return (timer?.dailyResistance===true?"desatinar":timer?.dailyResistance)===config.dailyResistanceKey&&active(e,timer);
   }))return false;
-  if(config.terror){
+  if(config.terror&&!config.terrorLoss){
     const god=deity(source);
     if(god&&deity(actor)===god)return false;
   }
@@ -29,13 +29,13 @@ export async function applyTerror(actor,item,c,token,requestId,whisper,passed,ap
   const withoutEH=Number(hero?.max)===0&&Number(hero?.value)===0;
   if(passed&&!withoutEH)return false;
   if(passed)return applyMarker(actor,item,{...c,effectName:item.name+' · fuga após RM',terror:false},token,requestId,whisper);
-  if(withoutEH){
+  if(withoutEH&&c.terrorLoss?.defeat!==false){
     await actor.toggleStatusEffect(CONFIG.specialStatusEffects?.DEFEATED??'dead',{active:true,overlay:false});
-    return false;
+    return null;
   }
   const before=Number(hero?.value);
   if(!Number.isFinite(before))throw Error('Confira a EH de '+actor.name+'.');
-  const loss=Math.min(Math.max(0,before),Math.max(60,Math.floor(before/2)));
+  const loss=Math.min(Math.max(0,before),Math.max(c.terrorLoss?.minimum??60,Math.floor(before*(c.terrorLoss?.percent??50)/100)));
   if(loss){
     const path='system.eh'+(actor.type==='NPC'?'_npc':'')+'.value';
     await actor.update({[path]:before-loss});
@@ -54,7 +54,7 @@ export function registerInfluenceRolls() {
     const physical=['FOR','FIS','AGI'].includes(this.system.ajuste?.atributo);
     const blocked=this.actor.effects.find(effect=>{
       const timer=readTimer(effect);
-      return active(effect,timer)&&(timer.blocksTraining||timer.blocksNonphysicalSkills&&!physical);
+      return active(effect,timer)&&((timer.blocksSkills??timer.blocksTraining)||timer.blocksNonphysicalSkills&&!physical);
     });
     if(blocked){
       ui.notifications.warn(blocked.name+' impede o uso de '+this.name+'.');
@@ -78,6 +78,7 @@ export function influenceSkillForRoll(skill){
   for(const effect of skill.actor.effects){
     const timer=readTimer(effect),scope=timer?.influenceSkill;
     if(!scope||!active(effect,timer))continue;
+    if(scope.except&&normalize(skill.name)===normalize(scope.except))continue;
     if(scope.name&&normalize(skill.name)!==normalize(scope.name))continue;
     if(scope.names&&!scope.names.some(name=>normalize(name)===normalize(skill.name)))continue;
     if(scope.group&&normalize(skill.system.tipo)!==normalize(scope.group))continue;

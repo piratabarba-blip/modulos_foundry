@@ -1,6 +1,5 @@
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
-import {center} from './resistance-areas.mjs';
 
 const key='animalTattoo';
 const pendingKey='animalTattooPending';
@@ -13,19 +12,21 @@ const normalize=text=>String(text??'').normalize('NFD').replace(/\p{M}/gu,'').tr
 const esc=text=>foundry.utils.escapeHTML(String(text));
 const tattoo=actor=>actor?.getFlag(MODULE_ID,key);
 const bucket=actor=>'ef'+(actor.type==='NPC'?'_npc':'');
-const ownAnimal=(animal,owner)=>animal.effects.some(effect=>{
-  const state=timer(effect),bond=state?.animalBond;
-  return !effect.disabled&&!state?.expired&&bond?.family==='elo-animal'&&bond.owner===owner.uuid&&
-    (bond.permanent===true||state.endsAt===null);
-});
 const alive=actor=>actor&&actor.system[bucket(actor)]?.value>0&&!actor.statuses.has(CONFIG.specialStatusEffects.DEFEATED);
 const actorTokens=()=>game.scenes.contents.flatMap(scene=>scene.tokens.contents);
 const rows=actor=>actor.getFlag(MODULE_ID,key+'.animals')??[];
 const trapped=entry=>entry && Number.isFinite(entry.storedAt);
 export const tattooTimeStops=actor=>trapped(tattoo(actor)?.held);
 
-function loanDocs(animal,owner,id){
-  return animal.items.filter(item=>['Habilidade','Tecnica_Combate'].includes(item.type)&&Number(item.system.nivel)>0&&
+function loanDocs(animal,owner,id,settings){
+  const types=[settings?.inkSkills!==false&&'Habilidade',settings?.inkArts!==false&&'Tecnica_Combate'];
+  const best=new Map();
+  for(const item of animal.items){
+    if(!types.includes(item.type)||!(Number(item.system.nivel)>0))continue;
+    const id=item.type+':'+normalize(item.name);
+    if(Number(item.system.nivel)>Number(best.get(id)?.system.nivel??0))best.set(id,item);
+  }
+  return [...best.values()].filter(item=>
     !owner.items.some(old=>old.type===item.type&&!old.getFlag(MODULE_ID,loanKey)&&normalize(old.name)===normalize(item.name)&&
       Number(old.system.nivel)>=Number(item.system.nivel))).map(item=>{
     const doc=item.toObject();
@@ -42,51 +43,55 @@ export function tattooTrainedItem(item){
   return candidates.reduce((highest,next)=>Number(next.system.nivel)>Number(highest.system.nivel)?next:highest,item);
 }
 
-function closeEnough(scene,a,b){
-  const p=center(a),q=center(b);
-  return p&&q&&Math.hypot(p.x-q.x,p.y-q.y)*scene.grid.distance/scene.grid.size<=2.001;
-}
-
-export async function startAnimalTattoo({item,c,source,scene,targetIds,record,message,karma,pay}){
-  const owner=item.actor,level=c.animalTattoo.limit,token=scene.tokens.get(targetIds[0]),animal=token?.actor;
-  const maxStage=level===0?2*Number(owner.system.estagio):level;
-  if(!karma||!alive(owner)||!alive(animal)||animal.type!=='NPC'||animal.uuid===owner.uuid||
-    !ownAnimal(animal,owner)||Number(animal.system.estagio)>maxStage||!closeEnough(scene,source,token))
-    throw Error('Toque um animal vivo com Elo Animal permanente e dentro do Estágio deste efeito.');
-  const held=tattoo(animal)?.held;
-  if(trapped(held)||tattoo(animal)?.cooldown>stamp()||token.getFlag(MODULE_ID,pendingKey))
-    throw Error('O animal está guardado, aguardando o intervalo entre usos ou já está sob evocação.');
-  const known=Number(item.system.nivel);
-  if(!Number.isFinite(known)||known<1)throw Error('Confira o nível conhecido de Tatuagem Animal.');
-  const pending={id:message.id,owner:owner.uuid,ownerToken:source.uuid,item:item.uuid,due:stamp()+150,hours:8*known,
+export async function startAnimalTattoo({item,c,source,scene,targetIds,record,message,karma,pay,applyMarker}){
+  const owner=item.actor,settings=c.animalTattoo,token=scene.tokens.get(targetIds[0]),animal=token?.actor;
+  if(!karma||!source||!animal||animal.uuid===owner.uuid||!owner.system[bucket(owner)]||!alive(owner))
+    throw Error('Marque outra ficha para guardar na tatuagem e confira a EF e o Karma do evocador.');
+  if(trapped(tattoo(animal)?.held)||token.getFlag(MODULE_ID,pendingKey)||rows(animal).length)
+    throw Error('Há outra tatuagem em andamento nesta ficha.');
+  if(settings.inkRest!==0&&tattoo(animal)?.cooldown>stamp())throw Error('Aguarde o intervalo entre usos da tatuagem.');
+  const known=Math.max(1,Number(item.system.nivel)||Number(c.reviewedLevel)||1);
+  const seconds=(settings.seconds??28800)*(settings.inkScale===false?1:known);
+  if(!(seconds>0&&Number.isFinite(seconds)))throw Error('Confira o tempo na tatuagem.');
+  const pending={id:message.id,owner:owner.uuid,ownerToken:source.uuid,item:item.uuid,due:stamp(),seconds,
     tattoo:record?.subject??'',config:c,whisper:message.whisper};
-  await token.setFlag(MODULE_ID,pendingKey,pending);
-  try{await pay(owner,karma);}catch(error){await token.unsetFlag(MODULE_ID,pendingKey);throw error;}
-  await message.update({[status]:'done',content:'<p>A inscrição começará a guardar '+esc(animal.name)+' após dez rodadas.</p>'+
-    '<button type="button" data-tagmar-tattoo-release="'+esc(token.uuid)+'">Libertar animal</button>'});
+  await finishTattoo(token,pending,applyMarker,()=>pay(owner,karma));
+  await message.update({[status]:'done',content:'<p>'+esc(animal.name)+' na tatuagem por até '+seconds+' s. '+esc(c.effectNote??'')+'</p>'+
+    '<button type="button" data-tagmar-tattoo-release="'+esc(token.uuid)+'">Libertar criatura</button>'});
 }
 
-async function finishTattoo(token,pending,applyMarker){
+async function finishTattoo(token,pending,applyMarker,pay){
   const animal=token.actor,source=await fromUuid(pending.ownerToken),owner=source?.actor,item=await fromUuid(pending.item);
   const message=game.messages.get(pending.id);
-  await token.unsetFlag(MODULE_ID,pendingKey);
-  if(!message||!item||!owner||!alive(owner)||!alive(animal)||!ownAnimal(animal,owner)||!closeEnough(token.parent,source,token))return;
-  const startsAt=pending.due,endsAt=startsAt+3600*pending.hours;
-  if(endsAt<=stamp())return;
+  if(!pay)await token.unsetFlag(MODULE_ID,pendingKey);
+  if(!message||!item||!owner||!animal||!alive(owner)){
+    if(pay)throw Error('Confira a ficha e o token da tatuagem.');
+    return;
+  }
+  const startsAt=pending.due,endsAt=startsAt+(pending.seconds??3600*pending.hours);
+  if(endsAt<=stamp()){
+    if(pay)throw Error('A duração da tatuagem já terminou.');
+    return;
+  }
+  const settings=pending.config.animalTattoo,cost=settings?.inkEF??1;
   const marker={...pending.config,duration:endsAt-stamp(),unit:'seconds',markerKey:pending.id,
-    effectName:'Tatuagem Animal · '+animal.name,effectNote:pending.tattoo+' · 1 EF indisponível. Use as capacidades compatíveis da ficha.'};
+    effectName:'Tatuagem Animal · '+animal.name,effectNote:pending.tattoo+' · '+cost+' EF indisponível. '+(settings?.note??'')};
   const current=stamp(),calendar=calendarNow(game),delay=current-startsAt;
   const state={id:pending.id,owner:owner.uuid,ownerToken:source.uuid,token:token.uuid,storedAt:startsAt,
-    endsAt,calendar:calendar===null?null:calendar-delay,world:game.time.worldTime-delay,hidden:token.hidden};
+    endsAt,delay:settings?.inkDelay??75,rest:settings?.inkRest??25,calendar:calendar===null?null:calendar-delay,world:game.time.worldTime-delay,hidden:token.hidden};
   const made=[];
   try{
     await animal.setFlag(MODULE_ID,key+'.held',state);
     await token.update({hidden:true},{tagmarTattooInternal:true});
-    made.push(...await owner.createEmbeddedDocuments('Item',loanDocs(animal,owner,pending.id)));
+    const loans=loanDocs(animal,owner,pending.id,settings);
+    if(loans.length)made.push(...await owner.createEmbeddedDocuments('Item',loans));
     await applyMarker(owner,item,marker,source.object,message.id,message.whisper);
     const ef=Number(owner.system[bucket(owner)]?.value);
-    await owner.update({['system.'+bucket(owner)+'.value']:ef-1,[path+key+'.animals']:[...rows(owner),{token:token.uuid,id:state.id}]});
+    await owner.update({['system.'+bucket(owner)+'.value']:ef-cost,[path+key+'.animals']:[...rows(owner),{token:token.uuid,id:state.id,cost}]});
+    if(pay)await pay();
   }catch(error){
+    if(rows(owner).some(r=>r.id===state.id))await owner.update({['system.'+bucket(owner)+'.value']:Number(owner.system[bucket(owner)].value)+cost,
+      [path+key+'.animals']:rows(owner).filter(r=>r.id!==state.id)},{tagmarTattooInternal:true});
     if(made.length)await owner.deleteEmbeddedDocuments('Item',made.map(doc=>doc.id));
     const mark=owner.effects.find(effect=>timer(effect)?.markerKey===state.id);
     if(mark)await mark.delete();
@@ -122,7 +127,7 @@ async function restoreAnimal(token,state,end){
     if(mark)await mark.delete();
     await owner.setFlag(MODULE_ID,key+'.animals',rows(owner).filter(entry=>entry.id!==state.id));
   }
-  await animal.update({[path+key+'.-=held']:null,[path+key+'.cooldown']:end+spent/4},{tagmarTattooInternal:true});
+  await animal.update({[path+key+'.-=held']:null,[path+key+'.cooldown']:end+spent*(state.rest??25)/100},{tagmarTattooInternal:true});
   const x=source?.parent?.id===token.parent.id?source.x:token.x;
   const y=source?.parent?.id===token.parent.id?source.y:token.y;
   await token.update({hidden:state.hidden,x,y},{tagmarTattooInternal:true,animate:false});
@@ -133,8 +138,10 @@ export async function releaseTattoo(item,sender,request,message){
   if(!sender||!item.actor.testUserPermission(sender,'OWNER')||!trapped(held)||held.id!==request.original||held.owner!==item.actor.uuid)
     throw Error('O animal não está numa tatuagem desta ficha.');
   if(held.releaseAt)throw Error('A libertação já está em curso.');
-  await animal.setFlag(MODULE_ID,key+'.held.releaseAt',stamp()+75);
-  await message.update({[status]:'done',content:'<p>O animal sairá após cinco rodadas de concentração.</p>'});
+  const delay=held.delay??75;
+  if(delay)await animal.setFlag(MODULE_ID,key+'.held.releaseAt',stamp()+delay);
+  else await restoreAnimal(token,held,stamp());
+  await message.update({[status]:'done',content:delay?'<p>Libertação em '+delay+' s.</p>':'<p>Criatura libertada.</p>'});
 }
 
 export function registerAnimalTattoos(enqueue,isGM,applyMarker){
@@ -152,6 +159,17 @@ export function registerAnimalTattoos(enqueue,isGM,applyMarker){
     });
   };
   for(const hook of ['updateWorldTime','canvasReady','deleteToken'])Hooks.on(hook,tick);
+  // A exclusão manual do marcador também encerra a estase.
+  Hooks.on('deleteActiveEffect',effect=>{
+    const id=timer(effect)?.markerKey,owner=effect.parent;
+    if(!id||!isGM()||owner?.documentName!=='Actor')return;
+    const link=rows(owner).find(row=>row.id===id);
+    if(!link)return;
+    void enqueue(async()=>{
+      const token=await fromUuid(link.token),held=tattoo(token?.actor)?.held;
+      if(held?.id===id&&held.owner===owner.uuid)await restoreAnimal(token,held,Math.min(stamp(),held.endsAt));
+    });
+  });
   Hooks.on('preUpdateToken',(token,data,options)=>{
     if(tattooTimeStops(token.actor)&&!options.tagmarTattooInternal&&['x','y','hidden'].some(key=>Object.hasOwn(data,key)))return false;
   });
@@ -159,7 +177,7 @@ export function registerAnimalTattoos(enqueue,isGM,applyMarker){
     if(options.tagmarTattooInternal)return;
     const flat=foundry.utils.flattenObject(change),key='system.'+bucket(actor);
     if(tattooTimeStops(actor)&&Object.keys(flat).some(field=>/^system\.(ef|eh|karma)(?:_npc)?\./u.test(field)))return false;
-    const amount=rows(actor).length,value=Number(flat[key+'.value']),limit=Number(actor.system[bucket(actor)]?.max)-amount;
+    const amount=rows(actor).reduce((sum,r)=>sum+(r.cost??1),0),value=Number(flat[key+'.value']),limit=Number(actor.system[bucket(actor)]?.max)-amount;
     if(amount&&value>limit&&value>actor.system[bucket(actor)].value){
       if(Object.hasOwn(change,key+'.value'))change[key+'.value']=limit;
       else foundry.utils.setProperty(change,key+'.value',limit);

@@ -25,14 +25,14 @@ export function karmaInterference(item,context){
 export function assertKarmaReach(actor,scene){
   for(const mark of interferenceMarks(actor)){
     const rule=timer(mark).karmaInterference;
-    if(rule.kind!=='shackle')continue;
+    if(rule.kind!=='shackle'||rule.tether===false)continue;
     const area=game.scenes.get(rule.sceneId),source=area?.tokens.get(rule.sourceId);
     const point=source&&center(source),scale=area?.grid.size/area?.grid.distance;
     const recipients=area?.tokens.filter(token=>token.actor?.uuid===actor.uuid)??[];
     if(scene?.id!==area?.id||!point||!recipients.some(token=>{
       const position=center(token);
-      return position&&Math.hypot(point.x-position.x,point.y-position.y)<=20*scale+0.001;
-    }))throw Error('Grilhão espiritual impede a magia fora dos 20 metros do evocador.');
+      return position&&Math.hypot(point.x-position.x,point.y-position.y)<=(rule.radius??20)*scale+0.001;
+    }))throw Error('Grilhão espiritual impede a magia fora dos '+(rule.radius??20)+' metros do evocador.');
   }
 }
 
@@ -42,7 +42,7 @@ export function karmaSurcharge(actor,level){
   for(const mark of interferenceMarks(actor)){
     const rule=timer(mark).karmaInterference;
     if(rule.kind==='shackle')shackle=Math.max(shackle,rule.extra);
-    else if(rule.kind==='theft'&&rule.extra)theft=level;
+    else if(rule.kind==='theft')theft=Math.max(theft,level*(rule.perLevel??(rule.extra?1:0)));
   }
   return shackle+theft;
 }
@@ -57,28 +57,28 @@ function evocationRounds(item){
   return Math.max(1,value);
 }
 
-export async function resistManaDisturbance(item,message){
+export async function resistManaDisturbance(item,message,preparation){
   if(item.type!=='Magia')return true;
-  const marks=interferenceMarks(item.actor).filter(effect=>timer(effect).karmaInterference.kind==='theft');
+  const marks=interferenceMarks(item.actor).filter(effect=>timer(effect).karmaInterference.kind==='theft'&&timer(effect).karmaInterference.check!==false);
   if(!marks.length)return true;
-  const evocation=evocationRounds(item);
+  const evocation=Number.isFinite(preparation)?Math.ceil(preparation/15):evocationRounds(item);
   if(!evocation)return true;
   const remaining=Math.max(...marks.map(effect=>{
     const data=timer(effect),now=data.clock==='world'?game.time.worldTime:calendarNow(game);
     return Math.ceil((data.endsAt-now)/15);
   }));
   const actor=item.actor;
-  const skill=actor.items.find(row=>fold(row.name)==='concentracao'&&Number(row.system.nivel)>0);
+  const skill=actor.items.find(row=>row.type==='Habilidade'&&fold(row.name)==='concentracao'&&Number(row.system.nivel)>0);
   const useSkill=Boolean(skill&&Number.isFinite(Number(skill.system.fa??skill.system.total)));
   const value=useSkill?Number(skill.system.fa??skill.system.total):Number(actor.system.atributos.INT);
-  const required=useSkill?4:5,colors=['verde','branco','amarelo','laranja','vermelho','azul','roxo','cinza'];
+  const required=Math.max(...marks.map(e=>timer(e).karmaInterference[useSkill?'concentration':'intellect']??(useSkill?4:5))),colors=['verde','branco','amarelo','laranja','vermelho','azul','roxo','cinza'];
   const column=game.tagmar.tabela_resol.find(row=>row[0]===Math.max(-7,Math.min(20,Math.trunc(value))));
   if(!column)throw Error('Confira Intelecto ou Concentração da ficha.');
   for(let i=1;i<=Math.min(evocation,remaining);i++){
     const roll=await new Roll('1d20').evaluate();
     const success=colors.indexOf(column[roll.total])>=required;
     await roll.toMessage({speaker:ChatMessage.getSpeaker({actor}),whisper:message.whisper,
-      flavor:'<p>Roubar Energia · '+(useSkill?'Concentração (Difícil)':'Intelecto (Muito Difícil)')+
+      flavor:'<p>Roubar Energia · '+(useSkill?'Concentração':'Intelecto')+' ('+['','Rotineiro','Fácil','Médio','Difícil','Muito Difícil','Absurdo','Impossível'][required]+')'+
         ' · rodada '+i+' · '+(success?'Passou':'Falhou')+'</p>'});
     if(!success)return false;
   }
@@ -94,8 +94,8 @@ export async function creditStolenKarma(actor,spent){
   if(!source||source.uuid!==rule.sourceActor)return;
   const resource=foundry.utils.getProperty(source,path(source));
   if(!resource||!Number.isFinite(resource.value)||!Number.isFinite(resource.max))return;
-  const carry=rule.carry??0,total=carry+spent,points=Math.floor(total/3);
-  await mark.update({['flags.'+MODULE_ID+'.spellTimer.karmaInterference.carry']:total%3});
+  const every=Math.max(1,rule.every??3),carry=rule.carry??0,total=carry+spent,points=Math.floor(total/every);
+  await mark.update({['flags.'+MODULE_ID+'.spellTimer.karmaInterference.carry']:total%every});
   if(points>0)await source.update({[path(source)+'.value']:Math.min(resource.max,resource.value+points)});
 }
 

@@ -5,7 +5,6 @@ export function rootChoiceFields(rule){
 }
 
 const energy=(token,key)=>Number(token.actor.system[key+(token.actor.type==='NPC'?'_npc':'')]?.value);
-const dragon=token=>token.actor.flags?.tagmarSync?.categoryCode==='DR';
 
 export async function resolveMysticRoots({item,target,source,config,request,requestId,whisper,attackResult,apply}){
   const {count,ef}=config.mysticRoots;
@@ -26,7 +25,7 @@ export async function resolveMysticRoots({item,target,source,config,request,requ
       continue;
     }
     const targetEF=token===target&&request.rootTargetEF===true||energy(token,'eh')<=0;
-    const large=dragon(token)||token===target&&request.rootTargetLarge===true;
+    const large=token===target&&request.rootTargetLarge===true;
     const attached=!result.critical&&result.percent>=100;
     const immobilized=attached&&targetEF&&!large;
     const verdict=immobilized?'imobiliza':attached?'prende':result.color==='cinza'?'crítico, a mesa confirma se alcança a EF':'a raiz retorna ao solo';
@@ -34,7 +33,7 @@ export async function resolveMysticRoots({item,target,source,config,request,requ
       flavor:`Raízes Místicas · raiz ${i+1} · coluna ${column} · ${verdict}`});
     if(attached)await apply(token,{
       reviewedLevel:config.reviewedLevel,effectName:`Raízes Místicas · raiz ${i+1} (${immobilized?'imobiliza':'prende'})`,
-      markerKey:`raiz-${requestId}-${i}`,duration:config.duration,unit:'rounds',conditionStatus:'restrain',
+      markerKey:`raiz-${requestId}-${i}`,duration:config.duration,unit:config.unit??'rounds',conditionStatus:'restrain',
       blocksMovement:true,blocksWeaponAttacks:immobilized,blocksPhysicalSkills:immobilized,mysticRootEF:ef,
       effectNote:`Raiz com EF ${ef} e Defesa L2. Para se soltar, a mesa conduz um teste de Força ${immobilized?'difícil':'médio'} ou a destruição da raiz (${immobilized?'confira a ação permitida':'−3 no ataque por raiz que prende'}). Encerre esta raiz após a soltura.`
     });

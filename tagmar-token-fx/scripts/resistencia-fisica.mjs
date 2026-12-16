@@ -35,7 +35,7 @@ async function resolvePhysicalRoundState(actor,effect,applyMarker){
     const updates={[root+'.physicalRounds']:next};
     if(state.kind==='point'){
       const bonuses=flags.bonuses.filter(row=>row.attribute!=='DEF');
-      updates[root+'.bonuses']=[...bonuses,{attribute:'DEF',value:-round}];
+      updates[root+'.bonuses']=[...bonuses,{attribute:'DEF',value:round*(state.defenseStep??-1)}];
     }
     // Marca a rodada antes do dado, inclusive quando o relógio avança em lote.
     await effect.update(updates);
@@ -52,7 +52,7 @@ async function resolvePhysicalRoundState(actor,effect,applyMarker){
     if(state.kind==='point'){
       if(!result.success){
         const key=resource(actor,'ef');
-        await actor.update({['system.'+key+'.value']:actor.system[key].value-1});
+        await actor.update({['system.'+key+'.value']:actor.system[key].value-(state.efLoss??1)});
       }
       continue;
     }

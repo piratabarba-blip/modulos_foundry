@@ -144,6 +144,54 @@ export async function applySpirit(item,config,plan,token,message,applyMarker){
   if(plan.registry)await actor.setFlag(MODULE_ID,'namedTrainingSpirits',plan.registry);
 }
 
+// Os níveis do evocador são lidos uma vez. A técnica própria do alvo nunca é regravada.
+export async function applyFuryTouch(actor,item,c,token,message,applyMarker,context){
+  const settings=c.furyTouch,source=item.actor;
+  const eh=Math.ceil((Number(source.system[source.type==='NPC'?'eh_npc':'eh']?.max)||0)*settings.eh/100);
+  const benefits=[],created=[],ranks=new Map();
+  for(const technique of source.items){
+    if(technique.type!=='Tecnica_Combate'||technique.getFlag(MODULE_ID,'spiritBorrowed'))continue;
+    const rank=Math.floor(Number(technique.system.nivel)*settings.tech/100);
+    const key=fold(technique.name);
+    if(rank>0&&rank>(ranks.get(key)?.rank??0))ranks.set(key,{technique,rank});
+  }
+  for(const group of groups){
+    const bonus=Math.floor(groupRank(source,group)*settings.groups/100);
+    if(bonus>0)benefits.push({group,bonus});
+  }
+  const cast=message.id;
+  try{
+    for(const [key,{technique,rank}] of ranks){
+      let own=actor.items.find(i=>i.type==='Tecnica_Combate'&&fold(i.name)===key);
+      if(!own&&settings.borrow){
+        const raw=technique.toObject();
+        [own]=await actor.createEmbeddedDocuments('Item',[{type:technique.type,name:technique.name,img:technique.img,
+          system:{...raw.system,nivel:0,bonus:0},flags:{[MODULE_ID]:{spiritBorrowed:cast}}}]);
+      }
+      if(!own)continue;
+      if(own.getFlag(MODULE_ID,'spiritBorrowed'))created.push(own.id);
+      benefits.push({itemId:own.id,rank});
+    }
+    const applied=await applyMarker(actor,item,{...c,resourceMode:'bonuses',temporaryEH:eh,bonuses:[{attribute:'EH',value:eh}],
+      effectNote:['EH temporária +'+eh,...benefits.map(b=>b.group?b.group+' +'+b.bonus:actor.items.get(b.itemId).name+' +'+b.rank),settings.note].filter(Boolean).join(' · '),
+      spiritTrainingState:{created,benefits,cast,furyTouch:true}},token,cast,message.whisper,context);
+    if(!applied)throw Error('Não foi possível aplicar Toque de Fúria.');
+    const parent=actor.effects.find(e=>timer(e)?.spiritTrainingState?.cast===cast);
+    const old=actor.effects.find(e=>timer(e)?.source===item.uuid&&timer(e)?.markerKey==='toque-atordoado');
+    if(settings.stun&&parent){
+      const duration=Math.min(settings.stun*15,parent.duration.seconds);
+      if(duration>0)await applyMarker(actor,item,{effectName:item.name+' · atordoamento',markerKey:'toque-atordoado',
+        reviewedLevel:c.reviewedLevel,duration,unit:'seconds',conditionStatus:'stunned',blocksTraining:true,blocksMovement:true,
+        blocksSpells:true,blocksWeaponAttacks:true,blocksSkills:true},token,cast,message.whisper);
+    }else if(old)await old.delete();
+    return true;
+  }catch(error){
+    const unused=created.filter(id=>actor.items.get(id)?.getFlag(MODULE_ID,'spiritBorrowed')===cast);
+    if(unused.length)await actor.deleteEmbeddedDocuments('Item',unused);
+    throw error;
+  }
+}
+
 export function spiritTraining(item){
   const result={rank:0,bonus:0,column:null};
   for(const effect of item.actor.effects){
@@ -152,7 +200,10 @@ export function spiritTraining(item){
     const now=data.clock==='world'?game.time.worldTime:calendarNow(game);
     if(Number.isFinite(now)&&now>=data.endsAt)continue;
     for(const grant of spirit.benefits){
-      if(grant.itemId===item.id)result.rank=Math.max(result.rank,grant.rank);
+      if(grant.itemId===item.id){
+        const rank=grant.total!==undefined?Math.max(0,grant.total-(Number(item.system.fa)||0)):grant.keepBest?Math.max(0,grant.rank-(Number(item.system.nivel)||0)):grant.rank;
+        result.rank=Math.max(result.rank,rank);
+      }
       if(item.type!=='Combate'||grant.group!==item.system.tipo)continue;
       if(grant.column!==undefined)result.column=Math.max(result.column??0,grant.column);
       else result.bonus=Math.max(result.bonus,grant.bonus);
@@ -166,6 +217,10 @@ export function registerSpiritTraining(enqueue,primary){
     if(primary()?.id!==game.user.id||!timer(effect)?.spiritTrainingState)return;
     const actor=effect.parent;
     void enqueue(async()=>{
+      if(timer(effect)?.spiritTrainingState?.furyTouch&&!actor.effects.some(e=>!e.disabled&&!timer(e)?.expired&&timer(e)?.source===timer(effect).source&&timer(e)?.spiritTrainingState?.furyTouch)){
+        const onset=actor.effects.find(e=>timer(e)?.source===timer(effect).source&&timer(e)?.markerKey==='toque-atordoado');
+        if(onset)await onset.delete();
+      }
       const activeIds=new Set(actor.effects.filter(entry=>!entry.disabled&&!timer(entry)?.expired)
         .flatMap(entry=>timer(entry)?.spiritTrainingState?.created??[]));
       const ids=actor.items.filter(item=>item.getFlag(MODULE_ID,'spiritBorrowed')&&!activeIds.has(item.id)).map(item=>item.id);

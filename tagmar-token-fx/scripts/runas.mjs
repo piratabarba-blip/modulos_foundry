@@ -1,3 +1,4 @@
+import {SPELL_UNITS} from './cast-rules.mjs';
 import {spellResistance} from './spell-resistance.mjs';
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
@@ -86,12 +87,12 @@ export async function invokeRunes({item,c,scene,source,target,request,record,mes
   if(rule.mode==='fixed'){
     const element=elements[fold(raw)];
     const p=request.origin;
-    if(!element||!range(scene,center(source),p,2)||!scene.dimensions.rect.contains(p.x,p.y))
+    if(!element||!range(scene,center(source),p,c.range??2)||!scene.dimensions.rect.contains(p.x,p.y))
       throw Error('Use local ou objeto | fogo, gelo, raios ou rocha. Posicione a runa ao alcance do toque.');
     const state={...sourceState(),id:message.id,caster:item.actor.uuid,item:item.uuid,level:c.reviewedLevel,
-      name,element,p,radius:rule.radius,damage:rule.damage,whisper:message.whisper};
-    state.ends=stamp(state)+c.duration*86400;
-    const previous=list(scene).filter(row=>range(scene,row.p,p,19.999));
+      name,element,p,remainingUses:rule.uses??1,radius:rule.radius,damage:rule.damage,whisper:message.whisper};
+    state.ends=stamp(state)+c.duration*(SPELL_UNITS[c.unit]??86400);
+    const previous=list(scene).filter(row=>range(scene,row.p,p,(rule.spacing??20)-0.001));
     const size=.25*scene.grid.size/scene.grid.distance;
     const [region]=await scene.createEmbeddedDocuments('Region',[{name:'Runa fixa · '+name,color:'#b38664',
       visibility:CONST.REGION_VISIBILITY.NEVER??0,shapes:[{type:'ellipse',x:p.x,y:p.y,radiusX:size,radiusY:size}]}]);
@@ -113,7 +114,7 @@ export async function invokeRunes({item,c,scene,source,target,request,record,mes
     return;
   }
   const bearer=target?.actor;
-  if(!bearer||!range(scene,center(source),center(target),2))throw Error('Marque quem carrega o objeto ao alcance do toque.');
+  if(!bearer||!range(scene,center(source),center(target),c.range??2))throw Error('Marque quem carrega o objeto ao alcance do toque.');
   const objects=bearer.items.filter(gear=>readyItem(gear)&&fold(gear.name)===fold(name));
   const obj=objects.length===1?objects[0]:null;
   const options=fold(raw).split(/[,+]/u).map(text=>text.trim()).filter(Boolean);
@@ -123,7 +124,7 @@ export async function invokeRunes({item,c,scene,source,target,request,record,mes
   const existing=ownerFlag(bearer);
   if(decorated(obj)?.id&&decorated(obj).id!==existing?.id)throw Error('Este objeto já possui uma runa de outro portador.');
   const state={...sourceState(),id:message.id,caster:item.actor.uuid,bearer:bearer.uuid,item:item.uuid,name:obj.name,
-    scene:scene.id,level:c.reviewedLevel,force:karma.force,damage:rule.damage,whisper:message.whisper,
+    scene:scene.id,level:c.reviewedLevel,force:karma.force,damage:rule.damage,lockHours:rule.lockHours??24,wardRange:rule.wardRange??2,whisper:message.whisper,
     size:options.includes('reduzir')?rule.size:null,stealth:options.includes('camuflar')?rule.stealth:0,recall:rule.recall,
     denied:{}};
   state.extraUntil=rule.hours&&(state.size||state.stealth||state.recall)?stamp(state)+rule.hours*3600:null;
@@ -171,7 +172,9 @@ export async function controlRunes({item,sender,request,message}){
     if(!field||field.item!==item.uuid||!sender.isGM||stamp(field)>=field.ends||!trigger?.actor||
       request.targets.length!==1||!range(scene,field.p,center(trigger),2))
       throw Error('A mesa deve marcar quem tocou ou moveu a runa ao alcance do ponto gravado.');
-    await removeFixed(scene,field);
+    const remaining=(field.remainingUses??1)-1;
+    if(remaining>0)await scene.setFlag(MODULE_ID,fixed,list(scene).map(r=>r.id===field.id?{...r,remainingUses:remaining}:r));
+    else await removeFixed(scene,field);
     const hit=new Set();
     for(const token of scene.tokens){
       const actor=token.actor;
@@ -180,7 +183,7 @@ export async function controlRunes({item,sender,request,message}){
       const {damage}=await absorbElement(actor,field.element,field.damage);
       if(damage)await actor._aplicarDano({valor:damage,isCura:false,curaTipo:null,isCritico:false},token.object??token);
     }
-    await finish('Runa fixa disparada. '+hit.size+' ficha(s) dentro da área.');
+    await finish('Runa fixa disparada. '+hit.size+' ficha(s) dentro da área. Usos restantes: '+remaining+'.');
     return;
   }
   const bearer=await fromUuid(request.bearer),state=bearer&&structuredClone(ownerFlag(bearer));
@@ -214,15 +217,15 @@ export async function controlRunes({item,sender,request,message}){
   }
   const ownerToken=scene.tokens.find(token=>token.actor?.uuid===obj.actor.uuid);
   if(request.mode!=='ward'||!sender.isGM||!other?.actor||request.targets.length!==1||
-    other.actor.uuid===bearer.uuid||!ownerToken||!range(scene,center(other),center(ownerToken),2))throw Error('A mesa deve marcar quem tentou pegar o objeto ao toque.');
+    other.actor.uuid===bearer.uuid||!ownerToken||!range(scene,center(other),center(ownerToken),state.wardRange??2))throw Error('A mesa deve marcar quem tentou pegar o objeto ao toque.');
   const code=blockedKey(other.actor.uuid);
-  if(state.denied[code]>now){await finish(esc(other.name)+' continua impedido de tocar o objeto por um dia.');return;}
+  if(state.denied[code]>now){await finish(esc(other.name)+' continua impedido de tocar o objeto.');return;}
   const rm=await spellResistance(other.actor,state.force,'Magía',{whisper:other.hidden?gm():message.whisper,card:message,token:other});
   if(rm?.success!==false){await finish(esc(other.name)+' passou na RM e pode tocar o objeto.');return;}
-  state.denied[code]=now+86400;
+  state.denied[code]=now+(state.lockHours??24)*3600;
   await bearer.setFlag(MODULE_ID,mobile,state);
   await directEF(other.actor,state.damage);
-  await finish(esc(other.name)+' perdeu '+state.damage+' de EF e fica impedido de tocar o objeto por um dia.');
+  await finish(esc(other.name)+' perdeu '+state.damage+' de EF. Bloqueio de toque: '+(state.lockHours??24)+' h.');
 }
 
 export function registerRunes(enqueue,isGM){
@@ -263,5 +266,3 @@ export function registerRunes(enqueue,isGM){
     });
   });
 }
-
-

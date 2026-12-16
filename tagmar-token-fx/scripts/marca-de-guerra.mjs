@@ -10,9 +10,8 @@ const timer=effect=>effect.getFlag(MODULE_ID,'spellTimer');
 const distance=(scene,a,b)=>Math.hypot(a.object.center.x-b.object.center.x,a.object.center.y-b.object.center.y)*scene.grid.distance/scene.grid.size;
 const resources=actor=>actor.system[actor.type==='NPC'?'eh_npc':'eh'];
 const present=token=>token?.object&&['Personagem','NPC'].includes(token.actor?.type);
-const profiles={1:{amount:1,rounds:5},3:{amount:3,rounds:3,allies:true,concentrate:true},
-  5:{amount:5,rounds:5,immunity:true},7:{amount:5,rounds:5,immunity:true,allies:true,concentrate:true},
-  9:{amount:5,rounds:5,immunity:true,allies:true,concentrate:true,fear:true}};
+import {warPaintProfiles} from './war-paint-profiles.mjs';
+export {warPaintProfiles};
 const inTime=effect=>{
   const data=timer(effect);
   const now=data?.clock==='world'?game.time.worldTime:calendarNow(game);
@@ -31,17 +30,17 @@ async function grant(token,item,state,round,applyMarker){
 }
 
 export async function resolveWarPaint({item,c,source,scene,message,karma,pay,applyMarker}){
-  const actor=item.actor,level=c.reviewedLevel,profile=profiles[level],whisper=message.whisper;
+  const actor=item.actor,level=c.reviewedLevel,profile=c.paintProfile??warPaintProfiles[level],whisper=message.whisper;
   const mark=actor.effects.find(effect=>inTime(effect)&&timer(effect)?.warPaintState);
   if(c.warPaint==='paint'){
     if(!karma)throw Error('Informe o Karma para pintar a Marca de Guerra.');
     await message.update({[status]:'running'});
     await pay(actor,karma);
     await applyMarker(actor,item,{reviewedLevel:level,effectName:'Marca de Guerra '+level+' · pintura',
-      markerKey:'war-paint',warPaintState:{level,force:karma.force},duration:12,unit:'hours',
+      markerKey:'war-paint',warPaintState:{level,force:karma.force},duration:profile.hours??12,unit:'hours',
       effectNote:'Use Bradar o grito de guerra no nível da pintura, uma vez em cada combate real.'
     },source.object,message.id,whisper);
-    await message.update({[status]:'done',content:'<p>Pintura preparada por 12 horas.</p>'});
+    await message.update({[status]:'done',content:'<p>Pintura preparada por '+(profile.hours??12)+' horas.</p>'});
     return;
   }
   const combat=battleInScene(scene),prepared=mark&&timer(mark).warPaintState;
@@ -49,7 +48,7 @@ export async function resolveWarPaint({item,c,source,scene,message,karma,pay,app
   if(!combat?.combatants.some(combatant=>combatant.tokenId===source.id))throw Error('O evocador deve participar de um combate iniciado.');
   const used=actor.getFlag(MODULE_ID,'warPaintCombats')??{};
   if(used[combat.id])throw Error('A Marca de Guerra já foi ativada neste combate.');
-  const local=scene.tokens.filter(token=>token.id!==source.id&&present(token)&&distance(scene,source,token)<=15.00001);
+  const local=scene.tokens.filter(token=>token.id!==source.id&&present(token)&&distance(scene,source,token)<=(profile.range??15)+0.00001);
   const side=source.disposition;
   const allies=profile.allies&&side!==0?local.filter(token=>token.disposition===side):[];
   const recipients=[...new Map([source,...allies].map(token=>[token.actor.uuid,token])).values()];

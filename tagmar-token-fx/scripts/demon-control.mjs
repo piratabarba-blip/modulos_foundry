@@ -23,14 +23,11 @@ export function demonRank(actor){
 
 export function prepareDemonControl(scene,ids,source,rule,exempt){
   const tokens=ids.map(id=>scene.tokens.get(id)?.object);
-  const typed=tokens.map(token=>({token,rank:token?.actor?demonRank(token.actor):null}));
-  if(typed.some(row=>row.rank===null)||new Set(tokens.map(token=>token.actor.uuid)).size!==tokens.length)
-    throw Error('Marque demônios válidos de fichas distintas.');
-  if(rule.rank!==undefined&&typed[0]?.rank!==rule.rank)throw Error('Marque o tipo de demônio indicado neste efeito.');
-  if(rule.pair==='different'&&typed[0].rank===typed[1].rank)throw Error('Marque dois demônios de tipos diferentes.');
-  if(rule.pair==='same'&&(typed[0].rank!==typed[1].rank||!ids.includes(exempt)))
-    throw Error('Marque dois demônios do mesmo tipo e escolha qual fica sem RM.');
-  const automatic=rule.pair==='different'?typed.slice().sort((a,b)=>a.rank-b.rank)[0].token.id:exempt;
+  if(!tokens.length||tokens.some(token=>!token?.actor)||new Set(tokens.map(token=>token.actor.uuid)).size!==tokens.length)
+    throw Error('Marque alvos com fichas distintas.');
+  if(rule.pair&&(tokens.length!==2||!ids.includes(exempt)))
+    throw Error('Marque dois alvos e escolha qual fica sem RM.');
+  const automatic=rule.pair?exempt:null;
   const now=calendarNow(game)??game.time.worldTime;
   if(tokens.some(token=>active(token.actor,now).length))throw Error('Um dos demônios já está sob Domínio Demoníaco.');
   const kind=rule.mode==='service'?'demon-service':'demon-servitude';
@@ -52,7 +49,7 @@ export async function applyDemonControl(plan,item,c,fa,message,orders,applyMarke
     if(typeof result?.success!=='boolean')throw Error('O teste de RM do demônio não retornou resultado.');
     if(!result.success)await applyMarker(token.actor,item,{
       ...c,controlKind:plan.kind,effectName:item.name+' · '+label,
-      effectNote:c.effectNote+' Ordem registrada: '+orders,markerKey:'demon-control-'+message.id
+      effectNote:c.effectNote+(orders?' Ordem registrada: '+orders:''),markerKey:'demon-control-'+message.id
     },token,message.id,message.whisper);
     const status=result.success?'Passou na RM.':(result.waived?'Aceitou o efeito (sem RM). ':resist?'Falhou na RM. ':'')+label+' registrada em Efeitos.';
     const action=!result.success&&plan.kind==='demon-service'

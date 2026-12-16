@@ -44,6 +44,14 @@ export function serenityColor(item,original){
   const effect=serenityAttackEffect(item), state=profile(effect);
   if(!state)return {color:original};
   const {level,usedFailure,usedCritical}=state;
+  if(state.edited){
+    const action=state.firstOnly?'finish':undefined;
+    if(original==='verde'&&state.cancelFailure&&!usedFailure)return {color:'branco',action:action??'usedFailure',effectId:effect.id};
+    if(original==='roxo'&&state.critical&&!usedCritical)return {color:'cinza',action:action??'usedCritical',effectId:effect.id};
+    const index=colors.indexOf(original);
+    const add=state.steps||(state.white&&original==='branco'?1:0);
+    return {color:index<0?original:colors[Math.min(colors.length-1,index+add)],action,effectId:effect.id};
+  }
   if(level===1)return {color:original==='branco'?'amarelo':original,action:'finish',effectId:effect.id};
   if(original==='verde'&&level>=8&&!usedFailure)return {color:'branco',action:'usedFailure',effectId:effect.id};
   if(original==='roxo'&&level>=10&&!usedCritical)return {color:'cinza',action:'usedCritical',effectId:effect.id};
@@ -64,8 +72,9 @@ export async function finishSerenityAttack(item,result){
 export function serenityKeepsFocus(actor,attack,before,after){
   if(!attack||attack.critical||attack.percent<=0)return false;
   const state=profile(effectOf(actor,'attack'));
-  if(!state||![4,8,10].includes(state.level))return false;
   const hitsBody=Number.isFinite(before)&&Number.isFinite(after)&&after<before;
+  if(state?.edited)return hitsBody?state.anyEF||attack.percent<=state.focusLimit:state.focusEH&&attack.percent>=100;
+  if(!state||![4,8,10].includes(state.level))return false;
   if(!hitsBody)return attack.percent>=100;
   if(state.level===4)return false;
   return state.level===10||attack.percent<=50;

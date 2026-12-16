@@ -1,5 +1,6 @@
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
+import {rollSkillRank} from './seducao-effects.mjs';
 import {shadowRound} from './prisao-sombras.mjs';
 import {commitWallMovement} from './muralhas.mjs';
 import {activeTerrainZones,prepareTerrainZone} from './terreno-persistente.mjs';
@@ -14,12 +15,14 @@ function center(token){
 const combatFor=scene=>game.combats.find(combat=>combat.started&&(combat.scene?.id??combat.sceneId)===scene.id);
 
 export function prepareInviolable(scene,profile,source,radius,known,level,whisper){
-  if(!Number.isSafeInteger(radius)||radius<5||radius>profile.maxRadius)throw Error('Escolha um raio de 5 a '+profile.maxRadius+' metros.');
-  const expense=Math.ceil((radius-5)/10)*level;
+  const start=profile.initial??5;
+  if(!Number.isSafeInteger(radius)||radius<start||radius>profile.maxRadius)throw Error('Escolha um raio de '+start+' a '+profile.maxRadius+' metros.');
+  const expense=Math.ceil((radius-start)/(profile.step??10))*(profile.cost??level);
   const combat=combatFor(scene),origin=center(source);
   const zone=prepareTerrainZone(scene,origin,{...profile,radius,level},source,known,level,whisper);
   return {expense,zone:{...zone,
-    exempt:Array.isArray(known)?[...new Set(known.filter(id=>scene.tokens.get(id)?.actor))]:[],
+    ...(profile.initial!=null?{began:calendarNow(game)??game.time.worldTime}:{}),
+    exempt:[...new Set([...(profile.spare?[source.id]:[]),...(profile.marked!==false&&Array.isArray(known)?known.filter(id=>scene.tokens.get(id)?.actor):[])])],
     combat:combat?.id??null,startRound:combat?.round??null,checks:[]}};
 }
 
@@ -32,7 +35,7 @@ function distanceToPath(from,to,origin){
 function roundsElapsed(state,zone,combat){
   if(combat?.id&&combat.id===zone.combat)return Math.max(0,combat.round-zone.startRound);
   const now=state.clock==='world'?game.time.worldTime:calendarNow(game);
-  return Math.max(0,Math.floor((now-(state.endsAt-86400))/15));
+  return Math.max(0,Math.floor((now-(zone.began??(state.endsAt-86400)))/15));
 }
 
 export function movementRegions(token,destination){
@@ -45,11 +48,12 @@ export function movementRegions(token,destination){
   return activeTerrainZones(scene).flatMap(entry=>{
     const {state,zone}=entry;
     const shadows=zone.kind==='shadow'&&zone.slow>0;
-    if((!shadows&&zone.kind!=='inviolable')||zone.exempt.includes(token.id))return [];
-    const elapsed=shadows?null:roundsElapsed(state,zone,combat);
-    const radius=shadows?zone.radius:Math.min(zone.radius,5+elapsed*10);
+    const web=zone.kind==='web';
+    if((!web&&!shadows&&zone.kind!=='inviolable')||zone.exempt.includes(token.id))return [];
+    const elapsed=web||shadows?null:roundsElapsed(state,zone,combat);
+    const radius=web||shadows?zone.radius:Math.min(zone.radius,(zone.initial??5)+elapsed*(zone.step??10));
     if(distanceToPath(origin,end,state.scenePoint)>radius*scale+0.001)return [];
-    const occurrence=shadows?shadowRound(scene,state):combat?.id?'c:'+combat.id+':'+combat.round:'t:'+elapsed;
+    const occurrence=web||shadows?shadowRound(scene,state):combat?.id?'c:'+combat.id+':'+combat.round:'t:'+elapsed;
     return [{...entry,occurrence,scale,shadows}];
   });
 }
@@ -61,7 +65,7 @@ function baseMovement(actor){
 }
 
 async function recordCheck(effect,zone,entry){
-  const others=zone.checks.filter(check=>check.token!==entry.token&&check.occurrence===entry.occurrence);
+  const others=zone.checks.filter(check=>check.token!==entry.token&&(zone.kind==='web'||check.occurrence===entry.occurrence));
   await effect.update({[path+'.checks']:[...others,entry]});
 }
 
@@ -85,19 +89,31 @@ export async function resolveRegionMovement(message){
     const requested=Math.hypot(dest.x-from.x,dest.y-from.y)/scale;
     if(requested===0)continue;
     let check=zone.checks.find(entry=>entry.token===token.id&&entry.occurrence===occurrence);
+    const web=zone.kind==='web';
+    if(!check&&web){
+      const previous=zone.checks.find(c=>c.token===token.id);
+      let failures=previous?.failures??0,success=false;
+      if(!zone.failureLimit||failures<zone.failureLimit){
+        const skill=token.actor.items.find(it=>it.type==='Habilidade'&&it.name.trim().toLowerCase()==='escapar');
+        success=skill?await rollSkillRank(skill)>=zone.escapeRank:await foundry.applications.api.DialogV2.confirm({window:{title:'Teia Viscosa · Escapar'},content:'<p>O alvo '+escape(token.name)+' passou no teste de Escapar resolvido pela mesa?</p>'});
+        failures=success?0:failures+1;
+      }
+      check={token:token.id,occurrence,success,spent:0,failures};
+      await recordCheck(effect,zone,check);
+    }
     if(!check){
-      const outcome=shadows?{success:true}:await token.actor._rollResistencia(zone.level,'Física',{whisper:message.whisper});
+      const outcome=shadows||zone.roll===false?{success:true}:await token.actor._rollResistencia(zone.testForce??zone.level,'Física',{whisper:message.whisper});
       if(typeof outcome?.success!=='boolean')throw Error('O sistema não retornou o resultado de RF.');
       check={token:token.id,occurrence,success:outcome.success,spent:0};
       await recordCheck(effect,zone,check);
     }
     if(!check.success)fraction=0;
     else{
-      const base=baseMovement(token.actor),cap=shadows?base-zone.slow:base*zone.percent/100;
+      const base=baseMovement(token.actor),cap=web||shadows?base-zone.slow:base*zone.percent/100;
       fraction=Math.min(fraction,Math.max(0,cap-check.spent)/requested);
     }
     checks.push({effect,zone,check,requested});
-    notes.push(shadows?'Prisão das Sombras · movimento −'+zone.slow+' m':check.success?'RF bem-sucedida · VB a '+zone.percent+'%':'Falhou na RF · sem movimento nesta rodada');
+    notes.push(web?(check.success?'Escapou nesta rodada · movimento −'+zone.slow+' m':'Preso na teia · falhas seguidas: '+check.failures):shadows?'Prisão das Sombras · movimento −'+zone.slow+' m':check.success?(zone.roll===false?'Sem teste · VB a ':'RF bem-sucedida · VB a ')+zone.percent+'%':'Falhou na RF · sem movimento nesta rodada');
   }
   if(fraction>0){
     await commitWallMovement(token,{x:from.x+(dest.x-from.x)*fraction,y:from.y+(dest.y-from.y)*fraction},{tagmarRegionResolved:true});
@@ -117,7 +133,7 @@ export function registerInviolableMovement(enqueue,primary){
     const destination=position(token,changes);
     const areas=movementRegions(token,destination);
     if(!areas.length)return;
-    const label=areas.every(entry=>entry.shadows)?'Prisão das Sombras':'Região Inviolável';
+    const label=areas.some(entry=>entry.zone.kind==='web')?'Teia Viscosa':areas.every(entry=>entry.shadows)?'Prisão das Sombras':'Região Inviolável';
     const gm=primary();
     if(!gm){ui.notifications.warn('O mestre precisa estar conectado para resolver '+label+'.');return false;}
     void ChatMessage.create({

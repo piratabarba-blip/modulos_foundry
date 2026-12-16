@@ -11,6 +11,24 @@ function states(actor){
   });
 }
 
+export function fluidHit(actor,item,result,element,base,augments=[]){
+  if(result.critical||!(result.percent>0))return;
+  const form=states(actor).findLast(x=>x.fluid);
+  if(!form)return;
+  if(element==='lightning'&&form.shock>0){
+    const colors=['branco','amarelo','laranja','vermelho','azul','roxo'];
+    const before=colors.indexOf(result.color),after=Math.min(5,before+form.shock);
+    if(before>0&&after>before){
+      const extra=(after-before)*25;
+      result.damage+=Math.ceil(base*(result.percent+extra)/100)-Math.ceil(base*result.percent/100);
+      result.percent+=extra;
+      result.color=colors[after];
+    }
+  }
+  if(item.type==='Combate'&&item.system.tipo!=='MAG'&&(!isOrdinaryWeapon(item,[])||augments.some(({rule})=>rule.magicalWeapon)))
+    result.damage=Math.ceil(result.damage*form.magicShare/100);
+}
+
 export function immaterialCritical(attacker,defender){
   return states(defender).some(state=>state.criticalIn)||states(attacker).some(state=>state.criticalOut);
 }

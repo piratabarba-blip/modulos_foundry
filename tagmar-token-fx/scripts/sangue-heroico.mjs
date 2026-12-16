@@ -20,7 +20,14 @@ function existing(actor,label){
   });
 }
 
-function donorFor({actor,scene,source,record,sender}){
+function donorFor({actor,scene,source,record,sender,fx}){
+  if(fx){
+    const key=record?.subject?.trim();
+    const matches=scene.tokens.filter(t=>t.actor&&(sender.isGM||!t.hidden)&&
+      (t.id===key||t.uuid===key||fold(t.name)===fold(key)));
+    if(matches.length!==1)throw Error('Indique o ID ou nome único de um token visível na cena.');
+    return matches[0].actor;
+  }
   const donors=scene.tokens.filter(token=>token.actor&&token.id!==source.id&&(sender.isGM||!token.hidden)&&
     fold(token.name)===fold(record?.subject));
   if(donors.length!==1)throw Error('Indique o nome exato e único do adversário morto.');
@@ -44,31 +51,32 @@ function available(donor){
   return {docs,groups:groupCodes.filter(group=>rank(donor,group)>0)};
 }
 
-function selected(actor,body,record,level){
+function selected(actor,body,record,level,fx){
   const entries=String(record?.subject??'').split(';').map(value=>value.trim()).filter(Boolean);
-  if(!entries.length||entries.length>(level+1)/2)throw Error('Confira a quantidade de capacidades deste nível.');
+  if(!entries.length||entries.length>(fx?.bloodCount??(level+1)/2))throw Error('Confira a quantidade de capacidades deste nível.');
   const ids=new Set(),choices=[];
   for(const entry of entries){
     const parts=/^([HTG])\s*:\s*(.+)$/i.exec(entry);
     if(!parts)throw Error('Use H: Nome, T: Nome ou G: Código. Separe capacidades diferentes com ponto e vírgula.');
     const type=parts[1].toUpperCase(),name=fold(parts[2]),id=type+':'+name;
+    if(fx&&!fx['blood'+type])throw Error('Esse tipo de capacidade está desativado no FX.');
     if(ids.has(id))throw Error('Escolha capacidades diferentes.');
     ids.add(id);
     if(type==='G'){
       const group=body.groups.find(code=>fold(code)===name);
-      if(!group||level<5&&rank(actor,group)>0)throw Error(parts[2]+' não é um grupo elegível neste nível.');
+      if(!group||!fx&&level<5&&rank(actor,group)>0)throw Error(parts[2]+' não é um grupo elegível neste nível.');
       choices.push({group});continue;
     }
     const doc=body.docs.find(item=>item.type===itemTypes[type]&&fold(item.name)===name);
     const own=actor.items.find(item=>item.type===itemTypes[type]&&fold(item.name)===name&&!item.getFlag(MODULE_ID,'spiritBorrowed'));
-    if(!doc||level<5&&own&&learned(own))throw Error(parts[2]+' não é elegível neste nível.');
+    if(!doc||!fx&&level<5&&own&&learned(own))throw Error(parts[2]+' não é elegível neste nível.');
     choices.push({doc,own});
   }
   return choices;
 }
 
 async function activate(actor,item,c,source,message,body,choices,applyMarker){
-  const stage=Number(actor.system.estagio),created=[],benefits=[];
+  const stage=c.bloodFx?.bloodRank||Number(actor.system.estagio),created=[],benefits=[];
   if(!(stage>0))throw Error('Confira o Estágio do evocador.');
   try{
     for(const {group,doc,own} of choices){
@@ -79,7 +87,7 @@ async function activate(actor,item,c,source,message,body,choices,applyMarker){
           flags:{...doc.data.flags,[MODULE_ID]:{spiritBorrowed:message.id}}}]);
         id=copy.id;created.push(id);
       }
-      benefits.push({itemId:id,rank:stage});
+      benefits.push({itemId:id,rank:stage,...(c.bloodFx?{keepBest:true}:{})});
     }
     await applyMarker(actor,item,{...c,markerKey:buff,useKey:buff,effectName:'Sangue Heroico · capacidades de '+body.donor,
       spiritTrainingState:{created,benefits,cast:message.id}
@@ -91,10 +99,12 @@ async function activate(actor,item,c,source,message,body,choices,applyMarker){
 }
 
 export async function resolveHeroicBlood({item,c,source,scene,sender,record,message,karma,pay,applyMarker}){
-  const actor=item.actor,level=c.reviewedLevel;
+  const actor=item.actor,level=c.reviewedLevel,fx=c.bloodFx;
+  const unit={days:'dia(s)',hours:'hora(s)',minutes:'minuto(s)',seconds:'segundo(s)',rounds:'rodada(s)'};
+  const span=Number(c.duration)+' '+(unit[c.unit]??'');
   if(karma?.spent!==level)throw Error('Este rito gasta exatamente '+level+' Karma.');
   if(c.heroicBlood==='inscribe'){
-    const donor=donorFor({actor,scene,source,record,sender}),body={...available(donor),donor:donor.name,level};
+    const donor=donorFor({actor,scene,source,record,sender,fx}),body={...available(donor),donor:donor.name,level};
     if(!body.docs.length&&!body.groups.length)throw Error('A ficha do adversário não contém capacidades elegíveis.');
     await message.update({[status]:'running'});
     await pay(actor,karma);
@@ -103,19 +113,19 @@ export async function resolveHeroicBlood({item,c,source,scene,sender,record,mess
     await applyMarker(actor,item,{...c,markerKey:mark,heroicBloodState:body,effectName:'Sangue Heroico · tatuagem',
       effectNote:'Tatuagem criada com o sangue de '+donor.name+'.'
     },source.object,message.id,message.whisper);
-    const choices=[...body.docs.map(doc=>(doc.type==='Habilidade'?'H: ':'T: ')+doc.name),...body.groups.map(group=>'G: '+group)];
-    await message.update({[status]:'done',content:'<p>Tatuagem preparada por 30 dias.</p><p>'+choices.map(esc).join('; ')+'</p>'});
+    const choices=[...body.docs.filter(doc=>!fx||(doc.type==='Habilidade'?fx.bloodH:fx.bloodT)).map(doc=>(doc.type==='Habilidade'?'H: ':'T: ')+doc.name),...(fx&&!fx.bloodG?[]:body.groups).map(group=>'G: '+group)];
+    await message.update({[status]:'done',content:'<p>Tatuagem preparada por '+span+'.</p><p>'+choices.map(esc).join('; ')+'</p>'});
     return;
   }
   const body=tag(existing(actor,mark))?.heroicBloodState;
-  if(!body||level>body.level)throw Error('É necessária uma tatuagem ativa deste nível ou superior.');
+  if(!body||!fx&&level>body.level)throw Error('É necessária uma tatuagem ativa deste nível ou superior.');
   const combat=battleInScene(scene);
-  if(combat&&combat.combatant?.tokenId!==source.id)throw Error('Ative a tatuagem no turno do evocador.');
-  const choices=selected(actor,body,record,level);
+  if(!fx&&combat&&combat.combatant?.tokenId!==source.id)throw Error('Ative a tatuagem no turno do evocador.');
+  const choices=selected(actor,body,record,level,fx);
   await message.update({[status]:'running'});
   await pay(actor,karma);
   await activate(actor,item,c,source,message,body,choices,applyMarker);
-  await message.update({[status]:'done',content:'<p>'+choices.length+' capacidade(s) disponível(is) por 10 rodadas.</p>'});
+  await message.update({[status]:'done',content:'<p>'+choices.length+' capacidade(s) disponível(is) por '+span+'.</p>'});
 }
 
 export function registerBloodDonors(){

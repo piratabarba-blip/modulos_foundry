@@ -56,7 +56,7 @@ export async function manaWeaponAttacks(item,profile,templates){
     const ranged=Number(String(weapon.system.alcance??'').match(/\d+(?:[,.]\d+)?/)?.[0]?.replace(',','.'));
     if(projectile&&(!Number.isFinite(ranged)||ranged<=0))throw Error('Informe o alcance da arma de disparo.');
     return {
-      label:weapon.name,damage:table,bonusDamage:'AUR',projectile,
+      label:weapon.name,damage:table,bonusDamage:profile.bonusDamage==='none'?'':(profile.bonusDamage??'AUR'),projectile,
       range:projectile?ranged:weaponMeleeReach({system:weapon.system,actor:item.actor}),
       useCastForce:true,
       requiresProjectiles:projectile

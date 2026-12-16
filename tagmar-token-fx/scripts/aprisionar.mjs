@@ -66,21 +66,21 @@ export async function strikePrison(mark,token,damage,applyMarker,whisper){
   if(typeof result?.success!=='boolean')throw Error('O sistema precisa retornar o resultado da RF.');
   await mark.update({disabled:true,[flags+'.spellTimer.expired']:true});
   await actor._aplicarDano({valor:remainder,isCura:false,curaTipo:null,isCritico:false},token);
-  if(!result.success){
+  if(!result.success&&(shell.stunRounds??3)>0){
     const source={uuid:read(mark).source,name:'Aprisionar',img:mark.img,actor};
     await applyMarker(actor,source,{
       reviewedLevel:read(mark).effectLevel,effectName:'Aprisionar · atordoamento',markerKey:shell.cast+'-stun',
-      duration:3,unit:'rounds',conditionStatus:'stun',blocksSpells:true,blocksWeaponAttacks:true,
+      duration:shell.stunRounds??3,unit:'rounds',conditionStatus:'stun',blocksSpells:true,blocksWeaponAttacks:true,
       blocksTraining:true,blocksMovement:true
     },token,shell.cast,whisper);
   }
-  return {released:true,remainder,summary:'Prisão rompida. Excedente de '+remainder+' de dano. '+(result.success?'Passou na RF.':'Falhou na RF e fica atordoado por três rodadas.')};
+  return {released:true,remainder,summary:'Prisão rompida. Excedente de '+remainder+' de dano. '+(result.success?'Passou na RF.':'Falhou na RF. Rodadas de atordoamento: '+(shell.stunRounds??3)+'.')};
 }
 
 export function registerPrisons(enqueue,primary,applyMarker){
   const clean=(effect,deleted)=>{
     const state=read(effect),shell=state?.prisonShell,actor=effect.parent;
-    if(primary()?.id!==game.user.id||!shell||(!deleted&&!effect.disabled&&!state.expired))return;
+    if(primary()?.id!==game.user.id||!shell||shell.fatigueHours===0||(!deleted&&!effect.disabled&&!state.expired))return;
     void enqueue(async()=>{
       const key=shell.cast+'-fatigue';
       if(actor.effects.some(other=>read(other)?.markerKey===key)||!actor.items)return;
@@ -88,7 +88,7 @@ export function registerPrisons(enqueue,primary,applyMarker){
       const source={uuid:state.source,name:'Aprisionar',img:effect.img,actor};
       await applyMarker(actor,source,{
         reviewedLevel:state.effectLevel,effectName:'Aprisionar · cansaço',markerKey:key,
-        duration:2,unit:'hours',skillModifier:-1,prisonFatigue:true,effectNote:'−1 em habilidades e −25% no dano dos ataques.'
+        duration:shell.fatigueHours??2,unit:'hours',skillModifier:-1,prisonFatigue:true,effectNote:'−1 em habilidades e −25% no dano dos ataques.'
       },token,shell.cast,shell.whisper);
     });
   };

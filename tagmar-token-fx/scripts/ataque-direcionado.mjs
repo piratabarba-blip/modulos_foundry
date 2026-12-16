@@ -15,16 +15,18 @@ function liveTimers(actor){
 export function prepareRush(rule,source,tokens,scale){
   const targets=tokens.filter(token=>token.actor.uuid!==source.actor.uuid);
   if(!targets.length)return {column:0,targets:[]};
-  const speed=Number(source.actor.type==='NPC'?source.actor.system.v_base:source.actor.system.vb);
-  if(!Number.isFinite(speed)||speed<=0||!Number.isFinite(scale)||scale<=0)throw Error('Confira a VB e a escala da cena.');
-  for(const token of targets){
-    const height=token.document.elevation-source.elevation;
-    const horizontal=Math.hypot(source.object.center.x-token.center.x,source.object.center.y-token.center.y)/scale;
-    if(height<0||height>rule.height||Math.hypot(horizontal,height)>speed*rule.multiplier+0.001)
-      throw Error(token.name+' está fora do alcance da investida.');
+  if(rule.checkPath!==false){
+    const speed=Number(source.actor.type==='NPC'?source.actor.system.v_base:source.actor.system.vb);
+    if(!Number.isFinite(speed)||speed<=0||!Number.isFinite(scale)||scale<=0)throw Error('Confira a VB e a escala da cena.');
+    for(const token of targets){
+      const height=token.document.elevation-source.elevation;
+      const horizontal=Math.hypot(source.object.center.x-token.center.x,source.object.center.y-token.center.y)/scale;
+      if(height<0||height>rule.height||Math.hypot(horizontal,height)>speed*rule.multiplier+0.001)
+        throw Error(token.name+' está fora do alcance da investida.');
+    }
   }
   const combat=game.combat;
-  return {column:rule.column,targets:targets.map(token=>token.actor.uuid),sceneId:source.parent.id,
+  return {column:rule.column,rounds:rule.rounds??1,targets:targets.map(token=>token.actor.uuid),sceneId:source.parent.id,
     ...(combat?.started&&combat.scene?.id===source.parent.id?{combatId:combat.id,round:combat.round}:{})};
 }
 
@@ -34,7 +36,7 @@ export function attackAgainst(item,target,scene){
   if(item.flags?.tagmarSync?.healTarget||item.flags?.tagmarSync?.healingMode)return {column:0,blocked:false};
   const rush=type&&type!=='MAG'?timers.reduce((highest,{rush})=>{
     if(!rush?.targets.includes(target.uuid)||rush.sceneId!==scene?.id||
-      (rush.combatId&&(game.combat?.id!==rush.combatId||game.combat.round!==rush.round)))return highest;
+      (rush.combatId&&(game.combat?.id!==rush.combatId||game.combat.round<rush.round||game.combat.round>=rush.round+(rush.rounds??1))))return highest;
     return Math.max(highest,rush.column);
   },0):0;
   const posture=timers.map(t=>t.imposingPosture).filter(state=>state?.source===target.uuid);

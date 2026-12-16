@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {MODULE_ID} from './core.mjs';
 import {spellFingerprint} from './catalogue-spell-text.mjs';
 import {powerUse} from './innate-powers.mjs';
@@ -33,6 +34,11 @@ export function dragonProfile(actor){
   return null;
 }
 export const goldenSelection=actor=>dragonProfile(actor)?.kind==='golden'?actor.getFlag(MODULE_ID,selection):null;
+function settings(actor,variant){
+  if(!fxEnabled())return {};
+  const profile=dragonProfile(actor);
+  return profile?.kind==='golden'?profile.item.getFlag(MODULE_ID,'curseEdits')?.find(r=>r.variant===variant)?.values?.goldFx??{}:{};
+}
 const hasPower=(actor,index)=>goldenSelection(actor)?.powers.includes(index)??false;
 export const dragonOrdinaryImmunity=actor=>['necro','ghost'].includes(dragonProfile(actor)?.kind)||hasPower(actor,3);
 export function dragonSpellWard(actor,item,c,karma){
@@ -40,7 +46,7 @@ export function dragonSpellWard(actor,item,c,karma){
   const name=fold(c.powerAlias??item.name);
   if(dragonProfile(actor)?.kind==='necro'&&(c.mental||c.memoryEffect||c.sensoryEffect||c.blindness||c.asleep||mind.has(name)))
     return 'imunidade mental e sensorial do Necrodragão';
-  if(hasPower(actor,4)&&Number.isFinite(karma?.spent)&&karma.spent<=10)return 'Imunidade Parcial';
+  if(hasPower(actor,4)&&Number.isFinite(karma?.spent)&&karma.spent<=(settings(actor,'powers').immunity??10))return 'Imunidade Parcial';
   if(hasPower(actor,7)&&name!=='alucinacao'&&(c.illusion||c.invisible||illusions.has(name)))return 'Imune a Ilusões';
   return null;
 }
@@ -50,37 +56,39 @@ export function goldenPerceptionColor(item,color){
   const rank=['verde','branco','amarelo','laranja','vermelho','azul','roxo','cinza'];
   const result=rank.indexOf(color);
   return state.powers.includes(6)&&result>=1&&result<7&&/^(usar os sentidos|observar|escutar)$/u.test(fold(item.name))?
-    rank[Math.min(result+3,6)]:color;
+    rank[Math.min(result+(settings(item.actor,'powers').perception??3),6)]:color;
 }
 export function checkGoldenPower(item,c){
   if(c.goldenPower&&!hasPower(item.actor,c.goldenPower))throw Error('Este poder precisa estar entre as escolhas da ficha do dragão.');
 }
 export async function cancelGoldenSpell(actor){
-  if(!hasPower(actor,8)||!goldenSelection(actor)?.reserveDefense)return false;
-  const amount=Number(actor.system.karma_npc?.value);
-  if(!Number.isFinite(amount)||amount<20)return false;
-  await actor.update({'system.karma_npc.value':amount-20});
+  const choice=goldenSelection(actor);
+  if(!choice?.reserveDefense||!hasPower(actor,8)&&!(choice.manualWard&&fxEnabled()))return false;
+  const amount=Number(actor.system.karma_npc?.value),cost=settings(actor,'ward').karma??20;
+  if(!Number.isFinite(amount)||amount<cost)return false;
+  await actor.update({'system.karma_npc.value':amount-cost});
   return true;
 }
-function chosenPowers(record,quota,actor){
+function chosenPowers(record,quota,actor,fx){
   const [list,collegeText='',skillsText='',...extra]=String(record?.subject??'').split('|').map(value=>value.trim());
   const powers=list.split(',').map(value=>Number(value.trim()));
   const college=fold(collegeText),skills=skillsText.split(',').map(fold).filter(Boolean);
-  if(extra.length||powers.length!==quota||new Set(powers).size!==quota||powers.some(value=>!Number.isInteger(value)||value<1||value>goldenPowers.length))
-    throw Error('Informe '+quota+' números distintos da lista dos poderes.');
-  if(powers.includes(1)!==Boolean(college)||college&&!colleges.includes(college))
+  if(extra.length||!fx&&powers.length!==quota||new Set(powers).size!==powers.length||powers.some(value=>!Number.isInteger(value)||value<1||value>goldenPowers.length))
+    throw Error(fx?'Selecione números distintos da lista de poderes.':'Informe '+quota+' números distintos da lista dos poderes.');
+  if(!fx&&(powers.includes(1)!==Boolean(college)||college&&!colleges.includes(college)))
     throw Error('Membro de Colégio requer um colégio arcano adicional válido.');
-  if(powers.includes(11)?skills.length!==3||new Set(skills).size!==3||
+  const number=fx?.skills??3;
+  if(powers.includes(11)?skills.length!==number||new Set(skills).size!==number||
     skills.some(name=>!actor.items.some(item=>item.type==='Habilidade'&&fold(item.name)===name)):skills.length)
-    throw Error('Habilidades Fenomenais requer três habilidades diferentes que já existam na ficha.');
+    throw Error('Habilidades Fenomenais requer '+number+' habilidades diferentes que já existam na ficha.');
   return {powers,college,skills,reserveDefense:false};
 }
 export function goldenSkillTotal(item,total){
   const choice=goldenSelection(item.actor);
-  return item.type==='Habilidade'&&choice?.powers.includes(11)&&choice.skills.includes(fold(item.name))?58:total;
+  return item.type==='Habilidade'&&choice?.powers.includes(11)&&choice.skills.includes(fold(item.name))?(settings(item.actor,'powers').total??58):total;
 }
-export async function configureGoldenPowers(actor,record,quota){
-  const next=chosenPowers(record,quota,actor);
+export async function configureGoldenPowers(actor,record,quota,fx){
+  const next=chosenPowers(record,quota,actor,fx);
   await actor.setFlag(MODULE_ID,selection,next);
   return next.powers.map(index=>goldenPowers[index-1]).join(', ');
 }
@@ -99,33 +107,43 @@ function placement(scene,point,model,count){
   if(placements.length!==count)throw Error('Escolha uma posição com espaço suficiente para os elementais.');
   return placements;
 }
+function formInput(name,fx){
+  if(!fx||!name||name.includes('.'))return name;
+  return game.actors.get(name)?.uuid??(/^[a-zA-Z0-9]{16}$/.test(name)?'Compendium.'+game.system.id+'.criaturas-t3er.Actor.'+name:name);
+}
 async function summonGoldenElementals({item,source,scene,sender,record,message,request,c}){
-  checkGoldenPower(item,{goldenPower:9});
+  if(!c.goldFx)checkGoldenPower(item,{goldenPower:9});
   const [name,rawCount,...extra]=String(record?.subject??'').split('|').map(value=>value.trim());
-  const model=await chooseForm(name,sender),label=fold(model.name);
+  const fx=c.goldFx,model=await chooseForm(formInput(name,fx),sender),label=fold(model.name);
   const grade=label.match(/^elemental (?:da agua|do ar|do fogo|da terra).*\b(forte|medio)\b/u)?.[1];
-  const count=Number(rawCount),max=grade==='forte'?5:10;
-  if(!grade||extra.length||!Number.isSafeInteger(count)||count<1||count>max)
+  const category=fx?fold(extra[0]||grade||'medio'):grade;
+  const count=Number(rawCount),max=category==='forte'?(fx?.strong??5):(fx?.limit??10);
+  if(fx&&(extra.length>1||!['forte','medio'].includes(category)||!Number.isSafeInteger(count)||count<1||count>81))
+    throw Error('Indique a ficha, a quantidade de 1 a 81 e, se desejar, forte ou médio.');
+  if(!fx&&(!grade||extra.length||!Number.isSafeInteger(count)||count<1||count>max))
     throw Error('Escolha um elemental forte ou médio e indique a quantidade desejada.');
   const actor=item.actor,day=Math.floor((calendarNow(game)??game.time.worldTime)/86400);
   const previous=actor.getFlag(MODULE_ID,elementKey),used=previous?.day===day?previous.count:0;
-  if(used&&(previous.grade!==grade||used+count>max))throw Error('A cota diária para elementais excedeu o limite ou já usa outra categoria.');
+  const taken=previous?.day===day?(previous.byGrade?.[category]??(previous.grade===category?used:0)):0;
+  if(fx?.limited&&taken+count>max)throw Error('A cota diária configurada no FX acabou.');
+  if(!fx&&used&&(previous.grade!==grade||used+count>max))throw Error('A cota diária para elementais excedeu o limite ou já usa outra categoria.');
   const combat=game.combats.find(row=>row.started&&row.scene?.id===scene.id);
   const points=placement(scene,request.origin,model,count),created=[];
   try{
     for(const [index,origin] of points.entries()){
-      const {actor:summon}=await beginSummon(item,{...c,duration:1,unit:'rounds',permanentSummon:true,summonEndsOnDeath:true},
+      const {actor:summon}=await beginSummon(item,{...c,duration:1,unit:'rounds',permanentSummon:true,summonEndsOnDeath:fx?.death!==false},
         {sourceId:source.id,sceneId:scene.id,origin},message,sender,
         {generatedForm:model,generatedKind:'golden-dragon-elemental',entryId:String(index)});
       created.push(summon);
-      await summon.setFlag(MODULE_ID,elementKey,{source:actor.uuid,combat:combat?.id??null});
+      await summon.setFlag(MODULE_ID,elementKey,{source:actor.uuid,combat:fx?.combat===false?null:combat?.id??null});
     }
-    await actor.setFlag(MODULE_ID,elementKey,{day,grade,count:used+count});
+    await actor.setFlag(MODULE_ID,elementKey,fx?{day,grade:category,count:used+count,
+      byGrade:{medio:0,forte:0,...(previous?.day===day?previous.byGrade:{}),[category]:taken+count}}:{day,grade,count:used+count});
   }catch(error){
     for(const summon of created)await dismissSummon(summon,'evocação interrompida',message.whisper);
     throw error;
   }
-  return count+' elementais invocados. Saldo diário: '+(max-used-count)+'.';
+  return count+' criaturas invocadas.'+(fx?.limited===false?'':' Saldo diário: '+(max-taken-count)+'.');
 }
 export function registerGoldenElementals(enqueue,isGM){
   Hooks.on('deleteCombat',combat=>{
@@ -143,15 +161,15 @@ export async function useGoldenControl({item,c,source,scene,sender,record,messag
   const state=goldenSelection(item.actor),action=c.goldenControl;
   let note;
   if(action==='defense'){
-    checkGoldenPower(item,{goldenPower:8});
-    await item.actor.setFlag(MODULE_ID,selection,{...state,reserveDefense:!state.reserveDefense});
-    note=state.reserveDefense?'Defesa Mágica automática desativada.':'Defesa Mágica ativa: gasta 20 de Karma ao falhar na RM, se houver saldo.';
+    if(!c.goldFx)checkGoldenPower(item,{goldenPower:8});
+    await item.actor.setFlag(MODULE_ID,selection,{powers:[],skills:[],...state,manualWard:!!c.goldFx,reserveDefense:!state?.reserveDefense});
+    note=state?.reserveDefense?'Defesa Mágica automática desativada.':'Defesa Mágica ativa: gasta '+(c.goldFx?.karma??20)+' de Karma ao falhar na RM, se houver saldo.';
   }else if(action==='elemental'){
     note=await summonGoldenElementals({item,c,source,scene,sender,record,message,request});
   }else if(action==='shape'){
-    checkGoldenPower(item,{goldenPower:12});
-    const use=powerUse(item,{powerLimit:'day',powerUses:20,powerKey:'golden-dragon-shape'},scene);
-    const model=await chooseForm(record?.subject,sender),prior=source.getFlag(MODULE_ID,formKey)??{
+    if(!c.goldFx)checkGoldenPower(item,{goldenPower:12});
+    const use=powerUse(item,c.goldFx?c:{powerLimit:'day',powerUses:20,powerKey:'golden-dragon-shape'},scene);
+    const model=await chooseForm(formInput(record?.subject,c.goldFx),sender),prior=source.getFlag(MODULE_ID,formKey)??{
       texture:foundry.utils.deepClone(source._source.texture),width:source.width,height:source.height
     };
     if(model.uuid===item.actor.uuid)throw Error('Escolha a ficha de outra criatura.');

@@ -12,7 +12,7 @@ const root='flags.'+MODULE_ID+'.spellTimer';
 const status='flags.'+MODULE_ID+'.castRequest.status';
 const fold=text=>String(text??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
 const animal=actor=>actor.flags?.tagmarSync?.categoryCode==='AN'||/animal|fera/u.test(fold(actor.system.categoria));
-const hasSmell=actor=>validLivingTarget(actor)&&!actor.statuses.has('anosmia')&&!actor.statuses.has(CONFIG.specialStatusEffects?.DEFEATED??'dead');
+const hasSmell=(actor,editable)=>!!actor&&(editable||validLivingTarget(actor))&&!actor.statuses.has('anosmia')&&!actor.statuses.has(CONFIG.specialStatusEffects?.DEFEATED??'dead');
 
 function reach(source,target,meters){
   const a=center(source),b=center(target),scale=source?.parent?.grid?.size/source?.parent?.grid?.distance;
@@ -24,7 +24,7 @@ export function odorFor(item){
     return state?.odorField&&state.source===item.uuid&&live(effect)&&clock(state)<state.endsAt;
   });
 }
-export function odorSurprise(actor){return !!actor?.effects?.some(effect=>live(effect)&&timer(effect)?.odorTrance);}
+export function odorSurprise(actor){return !!actor?.effects?.some(effect=>live(effect)&&timer(effect)?.odorTrance&&timer(effect).odorSurprise!==false);}
 
 function sceneActors(scene){
   return [...new Map((scene?.tokens??[]).map(token=>[token.actor?.uuid,token.actor])).values()].filter(Boolean);
@@ -47,12 +47,12 @@ async function refreshOdor(effect,applyMarker){
     const token=scene.tokens.get(id),target=token?.actor;
     if(!target)continue;
     const existing=target.effects.find(mark=>timer(mark)?.odorTrance===field.id&&live(mark));
-    const valid=hasSmell(target)&&reach(source,token,meters);
+    const valid=hasSmell(target,field.editable)&&(meters===null||reach(source,token,meters));
     if(!valid){if(existing)await existing.delete();continue;}
     if(existing)continue;
     await applyMarker(target,item,{
       effectName:item.name+' '+field.level+' · transe',reviewedLevel:field.level,markerKey:'odor:'+field.id,
-      odorTrance:field.id,odorTranceToken:token.id,effectNote:'O alvo se dirige à origem do cheiro e sofre surpresa parcial se for atacado.'
+      odorTrance:field.id,odorTranceToken:token.id,odorSurprise:field.surprise,effectNote:field.surprise===false?'O alvo se dirige à origem do cheiro.':'O alvo se dirige à origem do cheiro e sofre surpresa parcial se for atacado.'
     },token.object??token,field.id,field.whisper,{clock:state.clock,endsAt:state.endsAt});
   }
 }
@@ -63,26 +63,26 @@ export async function resolveOdor({item,c,request,source,scene,sender,message,ka
   const rule=c.odor,rows=request.odorTargets;
   if(!Array.isArray(rows)||new Set(rows).size!==rows.length)throw Error('Selecione alvos distintos.');
   const targets=rows.map(id=>scene.tokens.get(id));
-  if(targets.some(t=>!t?.actor||!hasSmell(t.actor)||t.actor.uuid===item.actor.uuid||t.hidden&&!sender.isGM)||
+  if(targets.some(t=>!t?.actor||!hasSmell(t.actor,rule.editable)||t.actor.uuid===item.actor.uuid||t.hidden&&!sender.isGM)||
      new Set(targets.map(t=>t.actor.uuid)).size!==targets.length)throw Error('Confira os alvos que podem perceber o cheiro.');
   const animals=targets.filter(t=>animal(t.actor)),people=targets.filter(t=>!animal(t.actor));
-  if(animals.length>rule.animals||people.length&&!rule.people)throw Error('Os alvos excedem o limite do efeito escolhido.');
+  if(rule.editable?rule.limit&&targets.length>rule.limit:animals.length>rule.animals||people.length&&!rule.people)throw Error('Os alvos excedem o limite do efeito escolhido.');
   const middle=fold(request.record?.subject);
-  if(rule.mixed&&middle&&middle!=='nenhum'&&!animals.some(t=>fold(t.name)===middle))throw Error('O animal médio informado precisa estar entre os alvos.');
-  const plan=targets.map(token=>({token,meters:animal(token.actor)?1000:100}));
-  if(plan.some(({token,meters})=>!reach(source,token,meters)))throw Error('Há alvos fora do alcance do cheiro.');
+  if(!rule.editable&&rule.mixed&&middle&&middle!=='nenhum'&&!animals.some(t=>fold(t.name)===middle))throw Error('O animal médio informado precisa estar entre os alvos.');
+  const plan=targets.map(token=>({token,meters:rule.editable?rule.meters!==null&&rule.mixedRange&&animal(token.actor)?rule.animalRange:rule.meters:animal(token.actor)?1000:100}));
+  if(plan.some(({token,meters})=>meters!==null&&!reach(source,token,meters)))throw Error('Há alvos fora do alcance do cheiro.');
   await message.update({[status]:'running'});
   await pay(item.actor,karma);
   const passing=[];
   for(const {token,meters} of plan){
     if(spellWard(token.actor,item,c))continue;
     const whisper=token.hidden?game.users.filter(user=>user.isGM).map(user=>user.id):[...message.whisper];
-    const result=await spellResistance(token.actor,karma.force,'Magía',{whisper,token:token});
+    const result=rule.test===false?{success:false}:await spellResistance(token.actor,karma.force,'Magía',{whisper,token:token});
     if(typeof result?.success!=='boolean')throw Error('Confira o resultado da RM.');
     if(!result.success)passing.push({id:token.id,meters});
   }
   const field={id:message.id,sceneId:scene.id,sourceId:source.id,level:c.reviewedLevel,active:true,
-    targets:passing,whisper:[...message.whisper],charisma:rule.charisma??0};
+    ...(rule.editable?{editable:true,surprise:rule.surprise}:{}),targets:passing,whisper:[...message.whisper],charisma:rule.charisma??0};
   const created=await applyMarker(item.actor,item,{...c,odorField:field,markerKey:'odor:'+item.uuid,
     ...(field.charisma?{influenceSkill:{attribute:'CAR',value:field.charisma}}:{}),
     effectNote:c.effectNote+' Use a própria magia para desligar, reativar ou encerrar o odor.'},source.object,message.id,message.whisper);

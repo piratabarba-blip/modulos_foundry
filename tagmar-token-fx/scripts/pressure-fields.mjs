@@ -30,6 +30,13 @@ function onGround(token){
 
 function pressurePlan(field,token){
   if(field.kind==='illusory-fog')return {penalty:field.penalty,exposed:field.exposed,blindFight:field.blindFight};
+  if(field.editedWeather){
+    if((field.spareCaster&&token.actor.uuid===field.casterUuid)||(field.onlyGround&&!onGround(token)))return null;
+    const kg=Number(String(token.actor.system.peso??'').replace(',','.').match(/\d+(?:\.\d+)?/u)?.[0]);
+    if(field.weight&&kg>0&&kg>=field.weight)return null;
+    const acrobatics=kg>0?field.acrobatics.find(([threshold])=>kg<threshold)?.[1]??0:0;
+    return {penalty:field.penalty,acrobatics,difficultyPhysical:field.physicalDifficulty?1:0};
+  }
   if(!onGround(token))return null;
   if(field.physicalDifficulty)return {difficultyPhysical:1};
   const raw=token.actor.system.peso,kg=Number(String(raw??'').replace(',','.').match(/\d+(?:\.\d+)?/u)?.[0]);
@@ -40,9 +47,10 @@ function pressurePlan(field,token){
 
 function eligible(token,field,item,scene){
   const actor=token.actor,point=center(token),scale=scene.grid.size/scene.grid.distance;
+  if(field.spareCaster&&actor?.uuid===field.casterUuid)return false;
   if(!['Personagem','NPC'].includes(actor?.type)||actor.statuses.has(CONFIG.specialStatusEffects?.DEFEATED??'dead')||
     !point||Math.hypot(point.x-field.x,point.y-field.y)>field.radius*scale+0.001)return false;
-  return field.kind!=='illusory-fog'||!spectralSensoryImmunity(actor,{name:'Amizade'}, {})&&!spellWard(actor,item,field);
+  return field.editedWeather||field.kind!=='illusory-fog'||!spectralSensoryImmunity(actor,{name:'Amizade'}, {})&&!spellWard(actor,item,field);
 }
 
 export async function clearPressureMarker(uuid,field){
@@ -65,7 +73,7 @@ export async function reconcilePressure(scene,field,applyMarker){
     if(field.kind==='illusory-fog'){
       const key=actor.uuid.replaceAll('.','_');
       if(!Object.hasOwn(field.resistance,key)){
-        const saved=await spellResistance(actor,field.force,'Magía',{whisper});
+        const saved=field.rollRM===false?{success:false}:await spellResistance(actor,field.force,'Magía',{whisper});
         if(typeof saved?.success!=='boolean')throw Error('Confira a RM de '+actor.name+'.');
         field.resistance[key]=saved.success;
         if(!saved.success&&field.ehLoss){

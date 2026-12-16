@@ -1,5 +1,6 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {ganisWeaponRank} from './ganis-weapon.mjs';
-import {MODULE_ID} from './core.mjs';
+import {MODULE_ID,edgeDistance} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 
 const quarterstaff={tipo:'EL',bonus:'AGI',forca_min:-1,def_l:2,def_m:-1,def_p:-3};
@@ -57,19 +58,23 @@ export async function createConjuredWeapons(actor,spell,configuration,target,req
   if(configuration.armament.columnFromEffect)column=configuration.reviewedLevel;
   else if(configuration.manaBlade||configuration.armament.totalFromSpell)
       column=Number(spell.system.nivel)+(Number(actor.system.atributos?.AUR)||0)+(Number(spell.system.total?.valorKarma)||0);
-  const previous=actor.effects.filter(effect=>!effect.disabled&&marker(effect)?.conjuredWeapon?.key===key);
+  const previous=actor.effects.filter(effect=>!effect.disabled&&(marker(effect)?.conjuredWeapon?.key===key||
+    configuration.immaterialForm?.fluid&&marker(effect)?.immaterialForm?.fluid));
   await applyMarker(actor,spell,{...configuration,markerKey:requestId,armamentState:state},null,requestId,whisper);
   const effect=actor.effects.find(entry=>marker(entry)?.markerKey===requestId&&entry.origin===spell.uuid);
   const items=attacks.map((attack,index)=>{
     const damage=damageTable(attack.damage);
     const adjusted=addAttributeDamage(damage,actor,attack);
-    const profile=attack.profile==='quarterstaff'
+    const f=attack.claw;
+    const profile=f?{tipo:'CL',nivel:Number(spell.system.nivel),bonus:f.clawAttr==='none'?'':f.clawAttr,
+      def_l:f.clawL,def_m:f.clawM,def_p:f.clawP,bonus_magico:0}
+      :attack.profile==='quarterstaff'
       ?{...quarterstaff,nivel:quarterstaffLevel(actor),bonus_magico:attack.magicBonus}
       :attack.weaponProfile?{...attack.weaponProfile,nivel:ganisWeaponRank(actor,attack.weaponProfile),bonus_magico:0}
-      :{tipo:'MAG',nivel:column??configuration.reviewedLevel};
+      :{tipo:'MAG',nivel:(configuration.immaterialForm?.fluid?attack.column:undefined)??column??configuration.reviewedLevel};
     return {name:spell.name+(attack.label?' · '+attack.label:''),type:'Combate',img:spell.img,
       system:{...profile,bonus_dano:attack.bonusDamage??'',dano:adjusted,dano_base:damage,alcance:attack.range,
-        ...(attack.dragonGrip?{descricao:configuration.effectNote}:{})},
+        ...(attack.dragonGrip||attack.claw?{descricao:configuration.effectNote}:{})},
       flags:{[MODULE_ID]:{conjuredWeapon:{effectId:effect.id,source:spell.uuid,index,...(attack.mundane?{mundane:true}:{})},
         ...(attack.spit?{jb2aFx:{enabled:true,automatic:true,file:'jb2a.arrow.physical.white.01',
           mode:'projectile',scale:0.65,opacity:80}}:{}),
@@ -89,16 +94,6 @@ export async function createConjuredWeapons(actor,spell,configuration,target,req
   }
 }
 
-export function lightWeaponEligibility(actor,kind){
-  const category=actor.flags?.tagmarSync?.categoryCode;
-  if(['DE','MV'].includes(category))return true;
-  if(kind==='divineArrow'&&['CC','AO'].includes(category))return true;
-  if(actor.type==='Personagem'||['RC','AD','RS','RG','AG'].includes(category))return false;
-  if(kind==='lightBlade'&&['CC','AO','EL','DR','DI','LI','CV','CM','CDT','HI'].includes(category))return false;
-  if(kind==='divineArrow'&&['EL','CM','CDT','HI'].includes(category))return false;
-  return null;
-}
-
 export async function validateConjuredTarget(state,source,targets,scene){
   if(!state)return;
   if(targets.length!==1||targets[0].actor.uuid===source.actor.uuid)throw Error('Marque um alvo para atacar com a arma conjurada.');
@@ -106,20 +101,44 @@ export async function validateConjuredTarget(state,source,targets,scene){
   if(state.target&&state.target!==target.document.uuid)throw Error('A lança só pode atacar o alvo escolhido na evocação.');
   const scale=scene.grid.size/scene.grid.distance;
   if(!Number.isFinite(scale)||scale<=0)throw Error('Confira a escala da cena.');
-  if(Math.hypot(source.center.x-target.center.x,source.center.y-target.center.y)>state.attack.range*scale+0.001)
+  const laboratory=fxEnabled();
+  if(laboratory&&state.attack.range==null)return;
+  const distance=laboratory&&[1,1.5].includes(state.attack.range)?edgeDistance(scene,source.document,target.document)*scale:
+    Math.hypot(source.center.x-target.center.x,source.center.y-target.center.y);
+  if(distance>state.attack.range*scale+0.001)
     throw Error('O alvo deve estar a até '+state.attack.range+' m.');
-  const kind=state.attack.eligible;
-  if(!kind)return;
-  const eligible=lightWeaponEligibility(target.actor,kind);
-  if(eligible===true)return;
-  if(eligible===null){
-    const name=foundry.utils.escapeHTML(target.name);
-    const groups=kind==='lightBlade'?'demônio ou morto-vivo':'morto-vivo, sombrio, infernal ou artificial';
-    const approved=await foundry.applications.api.DialogV2.confirm({window:{title:'Confirmar alvo da arma de luz'},
-      content:'<p>'+name+' é '+groups+'?</p>',rejectClose:false});
-    if(approved===true)return;
-  }
-  throw Error('A arma de luz não afeta este alvo.');
+}
+
+
+export async function clawHit(weapon,token,beforeEF,beforeEH,percent,combatId,message,applyMarker){
+  let state;
+  try{state=activeConjuration(weapon)}catch{return ''}
+  const f=state?.attack.claw;
+  if(!f)return '';
+  const actor=token.actor,suffix=actor.type==='NPC'?'_npc':'';
+  if(!(Number(actor.system['ef'+suffix]?.value)<beforeEF||
+       percent>=100&&Number(actor.system['eh'+suffix]?.value)<beforeEH))return '';
+  const t=marker(state.effect),spell=await fromUuid(t.source);
+  if(!spell)return '';
+  const previous=t.clawVictims?.combatId===combatId?t.clawVictims.targets:[];
+  if(f.onceInFight&&combatId&&previous.includes(actor.uuid))return ' · Extra das garras já usado.';
+  const common={reviewedLevel:t.level||1,markerKey:'claw-'+weapon.actor.id};
+  const disarm=f.dropWeapon&&await foundry.applications.api.DialogV2.confirm({
+    window:{title:'Garras · desarme'},content:'<p>Desarmar '+foundry.utils.escapeHTML(actor.name)+' a '+f.dropMeters+' m? Se não houver arma, escolha Não para aplicar a penalidade.</p>'
+  });
+  const penalty=f.clawLoss&&!disarm?{...common,effectName:'Garras · ferimento',duration:f.clawTurns*15,unit:'seconds',
+    combatModifier:-f.clawLoss,skillModifier:-f.clawLoss}:null;
+  if(f.clawStun){
+    await applyMarker(actor,spell,{...common,effectName:f.clawFall?'Garras · queda':'Garras · paralisia',
+      duration:f.clawStun,unit:'rounds',conditionStatus:f.clawFall?'prone':'stunned',
+      blocksMovement:true,blocksSpells:true,blocksTraining:true,blocksWeaponAttacks:true,
+      ...(penalty?{catalogueAfter:penalty}:{})},token,message.id,message.whisper);
+  }else if(penalty)await applyMarker(actor,spell,penalty,token,message.id,message.whisper);
+  if(f.onceInFight&&combatId)await state.effect.update({['flags.'+MODULE_ID+'.spellTimer.clawVictims']:{combatId,targets:[...previous,actor.uuid]}});
+  const note=(disarm?'Desarme a '+f.dropMeters+' m. ':'')+(f.clawStun?(f.clawFall?'Queda':'Paralisia')+' por '+f.clawStun+' rodada(s). ':'')+
+    (penalty?'Penalidade de '+f.clawLoss+' por '+f.clawTurns+' rodada(s).':'');
+  if(note)await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor}),whisper:message.whisper,content:'<p>Garras · '+note+'</p>'});
+  return note?' · '+note:'';
 }
 
 export async function pruneConjuredWeapons(actor){

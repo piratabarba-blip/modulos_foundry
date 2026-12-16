@@ -19,7 +19,7 @@ export function readFairyRays(row){
   }));
 }
 
-export function groupFairyRays(count,entries,targets){
+export function groupFairyRays(count,entries,targets,limit=3){
   if(!Array.isArray(entries)||entries.length!==count)throw Error(`Distribua os ${count} raios.`);
   const groups=new Map();
   for(const entry of entries){
@@ -27,7 +27,7 @@ export function groupFairyRays(count,entries,targets){
     if(!actorId||!Object.hasOwn(colors,entry?.color))throw Error('Escolha um alvo marcado e uma cor para cada raio.');
     const selected=groups.get(actorId)??{target:entry.target,colors:[]};
     if(selected.target!==entry.target)throw Error('Use somente um token por ficha.');
-    if(selected.colors.includes(entry.color)||selected.colors.length>=3)throw Error('Cada alvo pode receber até três raios, com cores diferentes.');
+    if(selected.colors.includes(entry.color)||selected.colors.length>=limit)throw Error('Cada alvo pode receber até '+limit+' raios, com cores diferentes.');
     selected.colors.push(entry.color);
     groups.set(actorId,selected);
   }
@@ -51,7 +51,7 @@ async function pushRay(token,source,meters){
   return `Empurrado ${meters} m`;
 }
 
-export async function resolveFairyRays({item,token,source,level,force,selected,whisper,apply}){
+export async function resolveFairyRays({item,token,source,level,force,selected,whisper,apply,settings={}}){
   const {actor}=token;
   const resistance=await spellResistance(actor,force,'Magía',{whisper});
   if(typeof resistance?.success!=='boolean')throw Error('O sistema não retornou o resultado da RM.');
@@ -60,24 +60,25 @@ export async function resolveFairyRays({item,token,source,level,force,selected,w
   const ordered=selected.includes('anil')?['anil',...selected.filter(color=>color!=='anil')]:selected;
   for(const color of ordered){
     if(color==='vermelho'){
-      damage=await fieldDamage(actor,resistance.success?Math.ceil(level/2):level,'toxic');
+      const base=settings.redDamage??level;
+      damage=await fieldDamage(actor,resistance.success?Math.ceil(base*(settings.resistedDamage??50)/100):base,'toxic');
       continue;
     }
     if(resistance.success)continue;
-    const marker={reviewedLevel:level,effectName:`${item.name} · ${colors[color]}`,unit:'rounds',duration:10,
+    const marker={reviewedLevel:level,effectName:`${item.name} · ${colors[color]}`,unit:'rounds',duration:settings.colorTurns??10,
       markerKey:`fairy-${color}`};
-    const half=Math.ceil(level/2),third=Math.ceil(level/3);
-    if(color==='laranja')Object.assign(marker,{duration:half,effectNote:'Fuja apavorado na maior velocidade possível.'});
+    const half=settings.yellowPenalty??Math.ceil(level/2),third=(color==='verde'?settings.greenPenalty:settings.bluePenalty)??Math.ceil(level/3);
+    if(color==='laranja')Object.assign(marker,{duration:settings.orangeTurns??Math.ceil(level/2),effectNote:'Fuja apavorado na maior velocidade possível.'});
     if(color==='amarelo')Object.assign(marker,{initiativeModifier:-half,effectNote:`−${half} na iniciativa. Se já foi rolada, a mesa ajusta a ordem.`});
     if(color==='verde')Object.assign(marker,{resourceMode:'bonuses',bonuses:[{attribute:'DEF',value:-third}],effectNote:`−${third} na Defesa.`});
     if(color==='azul')Object.assign(marker,{skillModifier:-third,combatModifier:-third,moraleBonus:-third,
       resistanceModifier:-third,effectNote:`−${third} em todos os testes. A mesa aplica o ajuste aos testes avulsos de atributo.`});
-    if(color==='violeta')Object.assign(marker,{duration:Math.ceil(level/4),conditionStatus:'stun',blocksMovement:true,
+    if(color==='violeta')Object.assign(marker,{duration:settings.violetTurns??Math.ceil(level/4),conditionStatus:'stun',blocksMovement:true,
       blocksWeaponAttacks:true,blocksSpells:true,effectNote:'Atordoado. Sem atacar ou se deslocar, mas ainda pode se defender com EH.'});
     if(color==='anil'){
-      const meters=level/2;
+      const meters=settings.indigoMeters??level/2;
       notes.push(await pushRay(token,source,meters));
-      if(meters<=1.5)continue;
+      if(meters<=(settings.fallThreshold??1.5))continue;
       Object.assign(marker,{effectCondition:'Até se levantar',conditionStatus:'prone',effectNote:'Caiu pelo empurrão. Encerre o marcador quando o alvo se levantar.'});
     }
     if(await apply(marker))notes.push(`${colors[color]} registrado em Efeitos`);

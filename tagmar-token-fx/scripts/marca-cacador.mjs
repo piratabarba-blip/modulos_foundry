@@ -83,7 +83,7 @@ export function hunterActivation(item,source,target,level,rule){
   if(!mark)throw Error('Marque uma criatura que tenha a sua cicatriz.');
   const scar=timer(mark).hunterScar;
   if(level>scar.level)throw Error('O nível escolhido excede o da cicatriz.');
-  if(scar.lastSuccess===day())throw Error('A cicatriz já foi ativada com sucesso hoje.');
+  if(rule.dailyLimit!==false&&scar.lastSuccess===day())throw Error('A cicatriz já foi ativada com sucesso hoje.');
   if(rule.range!==null&&distance(source,target.document)>rule.range)throw Error('A cicatriz está fora do alcance deste nível.');
   return mark;
 }
@@ -101,27 +101,27 @@ export async function activateHunter({item,target,mark,profile,force,level,messa
   await mark.update({[flag+'.hunterScar.lastSuccess']:day()});
   if(profile.immediate)await loseEF(actor,profile.immediate);
   let note='Cicatriz reativada.';
-  if(level===11){
+  if(profile.initialRF??level===11){
     const pain=await actor._rollResistencia(force,'Física',{whisper:message.whisper});
     if(typeof pain?.success!=='boolean')throw Error('A RF inicial da cicatriz não retornou resultado.');
     if(!pain.success)note+=' A vítima grita de dor.';
   }
   await applyMarker(actor,item,{effectName:'Marca do Caçador · dor',reviewedLevel:level,useKey:'hunter-pain',
-    duration:profile.hours,unit:'hours',combatModifier:level===11?0:-profile.penalty,skillModifier:-profile.penalty,
-    effectNote:note,hunterPain:{level,force,whisper:[...message.whisper]}},target,message.id,message.whisper);
+    duration:profile.hours,unit:'hours',combatModifier:(profile.combatPain??level!==11)?-profile.penalty:0,skillModifier:-profile.penalty,
+    effectNote:note,hunterPain:{...profile,level,force,whisper:[...message.whisper]}},target,message.id,message.whisper);
   return note;
 }
 
 export async function advanceHunterPain(actor,effect,state,now){
   const pain=state.hunterPain;
-  if(!pain||effect.disabled||state.expired||!Number.isFinite(now)||value(actor,'ef')<=-16||pain.level<16)return;
-  const seconds=pain.level===16?3600:7200,cap=pain.level===16?3:12;
-  const due=Math.min(cap,Math.floor((now-pain.start)/seconds));
+  if(!pain||effect.disabled||state.expired||!Number.isFinite(now)||value(actor,'ef')<=-16||!(pain.painCount??(pain.level>=16)))return;
+  const seconds=(pain.painInterval??(pain.level===16?1:2))*3600,cap=pain.painCount??(pain.level===16?3:12);
+  const due=Math.min(cap,Math.floor((Math.min(state.endsAt??now,now)-pain.start)/seconds));
   for(let step=pain.done+1;step<=due;step++){
     if(value(actor,'ef')<=-16)break;
-    if(pain.level===16||step%2===0)await loseEF(actor,pain.level===16?3:4);
+    if(step%(pain.painEvery??(pain.level===16?1:2))===0)await loseEF(actor,pain.painDamage??(pain.level===16?3:4));
     let statuses=[...effect.statuses];
-    if(pain.level===20&&value(actor,'ef')>-16){
+    if((pain.painRF??pain.level===20)&&value(actor,'ef')>-16){
       const answer=await actor._rollResistencia(pain.force,'Física',{whisper:pain.whisper});
       if(typeof answer?.success!=='boolean')throw Error('A RF periódica da cicatriz não retornou resultado.');
       statuses=statuses.filter(status=>status!=='unconscious');

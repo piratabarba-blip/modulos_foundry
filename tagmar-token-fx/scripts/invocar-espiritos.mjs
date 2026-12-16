@@ -24,6 +24,8 @@ const valid=(actor,scene)=>[...actor.effects].filter(effect=>{
 export const isSpiritField=field=>field?.kind==='nature-spirits';
 export const spiritMagicPenalty=(actor,scene)=>-valid(actor,scene).reduce((sum,entry)=>sum+timer(entry).spirits.penalty,0);
 
+const ranks=['','Rotineiro','Fácil','Médio','Difícil','Muito difícil','Absurdo','Impossível'];
+const focusRank=field=>field.concentration===false?0:field.rank??4;
 const knownMystic=actor=>actor.items.some(item=>item.type==='Magia'&&Number(item.system.nivel)>0);
 const sides=(a,b)=>a===1&&b===-1||a===-1&&b===1;
 function adversaries(scene,field,source){
@@ -51,27 +53,31 @@ async function mark(token,field,item,kind,applyMarker){
   const passive=actor.system.d_passiva;
   const config={reviewedLevel:field.level,markerKey:field.id+':'+kind,
     effectName:confined?'Invocar Espíritos · Confinamento':'Invocar Espíritos · Interferência',
-    spirits:{id:field.id,sceneId:token.parent.id,kind,penalty:confined?0:field.penalty},
-    effectNote:confined?'Sem ações. Defende-se com defesa passiva e pode usar EH.':'Concentração Difícil para evocar ou manter uma magia.',
-    ...(confined?{blocksSpells:true,blocksWeaponAttacks:true,blocksTraining:true,
-      spiritPassive:{category:passive?.categoria,value:passive?.valor}}:
+    spirits:{id:field.id,sceneId:token.parent.id,kind,penalty:confined?0:field.penalty,rank:confined?0:focusRank(field),hold:field.hold!==false},
+    effectNote:confined?['Confinamento.',field.hold!==false?'Sem deslocamento.':'',field.passive!==false?'Defesa passiva.':'',
+      field.blockMagic!==false?'Sem evocação.':'',field.blockAttack!==false?'Sem ataques.':'',field.blockTraining!==false?'Sem técnicas.':''].filter(Boolean).join(' '):
+      'Penalidade de '+field.penalty+' coluna(s).'+(focusRank(field)?' Concentração '+ranks[focusRank(field)]+' para evocar ou manter uma magia.':''),
+    ...(confined?{blocksSpells:field.blockMagic!==false,blocksWeaponAttacks:field.blockAttack!==false,blocksTraining:field.blockTraining!==false,
+      ...(field.passive!==false?{spiritPassive:{category:passive?.categoria,value:passive?.valor}}:{})}:
       {combatModifier:-field.penalty,skillModifier:-field.penalty})
   };
   await applyMarker(actor,item,config,token.object??{document:token},field.id,token.hidden?gmIds():field.whisper,
     {clock:field.clock,endsAt:field.endsAt});
 }
 
-async function concentration(actor,whisper){
+async function concentration(actor,whisper,rank){
+  if(!rank)return true;
   const skill=actor.items.find(entry=>['Tecnica_Combate','Habilidade'].includes(entry.type)&&
     fold(entry.name)==='concentracao'&&Number(entry.system.nivel)>0);
-  const passed=Boolean(skill&&await rollSkillRank(skill)>=4);
-  await ChatMessage.create({whisper,content:'<p>'+esc(actor.name)+' · Concentração Difícil · '+(passed?'Passou.':'Falhou.')+'</p>'});
+  const passed=Boolean(skill&&rank<7&&await rollSkillRank(skill)>=rank);
+  await ChatMessage.create({whisper,content:'<p>'+esc(actor.name)+' · Concentração '+ranks[rank]+' · '+(passed?'Passou.':'Falhou.')+'</p>'});
   return passed;
 }
 
 export async function checkSpiritsEvocation(item,scene,whisper){
-  if(item.type!=='Magia'||!spiritMagicPenalty(item.actor,scene))return true;
-  return concentration(item.actor,whisper);
+  if(item.type!=='Magia')return true;
+  const ranks=valid(item.actor,scene).map(e=>timer(e).spirits).filter(s=>s.kind==='penalty').map(s=>s.rank??4);
+  return concentration(item.actor,whisper,Math.max(0,...ranks));
 }
 
 function maintained(actor){
@@ -101,7 +107,7 @@ export async function reconcileSpiritField(scene,field,applyMarker){
     const id=token.id,effects=knownMystic(actor)?maintained(actor):[];
     if(effects.length&&field.hits[id]!==round){
       field.hits[id]=round;
-      if(!await concentration(actor,token.hidden?gmIds():field.whisper))
+      if(!await concentration(actor,token.hidden?gmIds():field.whisper,focusRank(field)))
         await actor.deleteEmbeddedDocuments('ActiveEffect',effects.map(effect=>effect.id));
     }
   }
@@ -136,9 +142,11 @@ export async function confineSpirits({item,sender,request,message,applyMarker}){
     if(!within(scene,field,token))throw Error(token.name+' está fora da área de Invocar Espíritos.');
     if(inside.get(uuid)?.id!==id)throw Error(token.name+' precisa estar entre os adversários da área.');
     if(seen.has(uuid)||field.attempted.includes(uuid))throw Error(token.name+' já foi escolhido para a RM deste campo.');
+    if(!field.editable){
     const height=measurement(actor.system.altura),weight=measurement(actor.system.peso);
     if(!(height>0)||!Number.isFinite(weight))throw Error('Confira a altura e o peso de '+token.name+' na aba Básico.');
     if(height>2||weight>200)throw Error(token.name+' excede o limite de 2 m ou 200 kg da magia.');
+    }
     seen.add(uuid);
     return token;
   });
@@ -148,7 +156,7 @@ export async function confineSpirits({item,sender,request,message,applyMarker}){
   await save();
   let trapped=0;
   for(const token of tokens){
-    const result=await spellResistance(token.actor,field.force,'Magía',{whisper:token.hidden?gmIds():field.whisper,token:token});
+    const result=field.roll===false?{success:false}:await spellResistance(token.actor,field.force,'Magía',{whisper:token.hidden?gmIds():field.whisper,token:token});
     if(result?.success!==false)continue;
     await mark(token,field,item,'confined',applyMarker);
     field.confined.push(token.actor.uuid);
@@ -163,7 +171,7 @@ const registered=new WeakSet();
 export function registerSpiritFieldControls(){
   Hooks.on('preUpdateToken',(token,changes,options,userId)=>{
     if(!token.actor||!['x','y','elevation'].some(field=>field in changes)||game.users.get(userId)?.isGM)return;
-    if(!valid(token.actor,token.parent).some(effect=>timer(effect).spirits.kind==='confined'))return;
+    if(!valid(token.actor,token.parent).some(effect=>timer(effect).spirits.kind==='confined'&&timer(effect).spirits.hold!==false))return;
     ui.notifications.warn('Invocar Espíritos impede o movimento deste token.');
     return false;
   });

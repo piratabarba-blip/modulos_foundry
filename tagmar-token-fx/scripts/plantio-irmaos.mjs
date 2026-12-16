@@ -1,4 +1,4 @@
-import {MODULE_ID} from './core.mjs';
+import {MODULE_ID,edgeDistance} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 
 const status='flags.'+MODULE_ID+'.castRequest.status';
@@ -15,10 +15,9 @@ function seedDimensions(scene,point){
   return {x:point.x-size/2,y:point.y-size/2,width:size,height:size};
 }
 
-function validPlantPoint(source,point,scene){
-  const rect=canvas.dimensions?.sceneRect;
-  const from=source.object?.center;
-  return rect?.contains(point?.x,point?.y)&&from&&Math.hypot(point.x-from.x,point.y-from.y)*scene.grid.distance/scene.grid.size<=2;
+function validPlantPoint(source,point,scene,range){
+  return canvas.dimensions?.sceneRect?.contains(point?.x,point?.y)&&
+    (range==null||edgeDistance(scene,source,point,{point:true})<=range+0.001);
 }
 
 function chooseStock(actor,name,level,quantity){
@@ -39,29 +38,33 @@ export async function resolvePlanting({item,c,record,request,source,scene,messag
     if(!karma)throw Error('Confirme o Karma do preparo.');
     const stockName='Sementes encantadas · '+label+' · Nível '+c.reviewedLevel;
     const existing=actor.items.find(entry=>norm(entry.name)===norm(stockName)&&getStock(entry)?.level===c.reviewedLevel);
+    const price=rule.charge?amount*rule.silver:0,coins=Number(actor.system.dinheiro?.mp);
+    if(price&&!(coins>=price))throw Error('Prata insuficiente para encantar o lote.');
     await message.update({[status]:'running'});
-    await pay(actor,karma);
+    await pay(actor,karma,price?{'system.dinheiro.mp':coins-price}:{});
     if(existing)await existing.update({'system.quant':Number(existing.system.quant)+amount});
     else await actor.createEmbeddedDocuments('Item',[{
       name:stockName,type:'Pertence',img:item.img,
       system:{quant:amount,descricao:'Sementes de Plantio dos Irmãos. Plante na cena pelo poder correspondente, no mesmo nível.'},
-      flags:{[MODULE_ID]:{[stockKey]:{label,level:c.reviewedLevel,delay:rule.delay}}}
+      flags:{[MODULE_ID]:{[stockKey]:{label,level:c.reviewedLevel,delay:rule.delay??0}}}
     }]);
     await message.update({[status]:'done',content:'<p>'+amount+' sementes preparadas em <strong>'+esc(stockName)+'</strong>.</p>'});
     return;
   }
   if(rule.operation==='grow'){
     const plot=scene.drawings.get(label),seed=plot&&getPlot(plot);
-    if(!seed||seed.caster!==actor.uuid||seed.level!==9||seed.grown||now(seed.clock)>=seed.endsAt)
-      throw Error('Informe o código de um plantio de nível 9 seu, pendente e na cena atual.');
+    if(!seed||seed.caster!==actor.uuid||seed.level!==c.reviewedLevel||seed.growAt!=null||seed.grown||now(seed.clock)>=seed.endsAt)
+      throw Error('Informe o código de um plantio seu deste nível, pendente e na cena atual.');
     await growPlot(plot,seed);
     await message.update({[status]:'done',content:'<p>As sementes floresceram ao comando do sacerdote.</p>'});
     return;
   }
-  if(!validPlantPoint(source,request.origin,scene))throw Error('Escolha o ponto de plantio a até 2 m do token.');
+  if(!validPlantPoint(source,request.origin,scene,c.scenePointRange))throw Error('Escolha um ponto de plantio dentro da cena e do alcance configurado.');
+  const seconds=c.duration*({rounds:15,seconds:1,minutes:60,hours:3600,days:86400,weeks:604800})[c.unit];
+  if(!Number.isFinite(seconds)||seconds<=rule.delay*15)throw Error('Confira a duração e as rodadas para florescer no FX.');
   const stock=chooseStock(actor,name,c.reviewedLevel,amount);
   const clock=calendarNow(game)===null?'world':'tagmar',at=now(clock),type=getStock(stock).label;
-  const seed={caster:actor.uuid,label:type,level:c.reviewedLevel,amount,clock,endsAt:at+600,
+  const seed={caster:actor.uuid,label:type,level:c.reviewedLevel,amount,clock,endsAt:at+seconds,
     growAt:rule.delay?at+rule.delay*15:null,grown:false,whisper:message.whisper};
   const plot=seedDimensions(scene,request.origin);
   await message.update({[status]:'running'});
@@ -73,7 +76,7 @@ export async function resolvePlanting({item,c,record,request,source,scene,messag
   try{await stock.update({'system.quant':Number(stock.system.quant)-amount});}
   catch(error){await drawing.delete();throw error;}
   await message.update({[status]:'done',content:'<p>'+amount+' sementes de '+esc(type)+' plantadas. '+
-    (rule.delay?'Florescem após '+rule.delay+' rodadas.':'Florescem ao comando em até dez minutos. Código '+esc(drawing.id)+'.')+'</p>'});
+    (rule.delay?'Florescem após '+rule.delay+' rodadas.':'Florescem ao comando antes do fim do efeito. Código '+esc(drawing.id)+'.')+'</p>'});
 }
 
 async function growPlot(drawing,seed){

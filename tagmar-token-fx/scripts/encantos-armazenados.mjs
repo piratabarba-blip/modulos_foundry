@@ -26,7 +26,7 @@ const stamp=(actor,scene)=>{
 };
 const clockValue=clock=>clock==='tagmar'?calendarNow(game):game.time.worldTime;
 const expiry=seconds=>({clock:calendarNow(game)===null?'world':'tagmar',endsAt:now()+seconds});
-const inTime=entry=>clockValue(entry.clock)!==null&&clockValue(entry.clock)<entry.endsAt;
+const inTime=entry=>entry.endsAt===null||clockValue(entry.clock)!==null&&clockValue(entry.clock)<entry.endsAt;
 const tell=(message,text)=>message.update({[status]:'done',content:'<p>'+esc(text)+'</p>'});
 const parts=record=>String(record?.subject??'').split('|').map(value=>value.trim());
 const karmaPath=actor=>'system.'+(actor.type==='NPC'?'karma_npc':'karma')+'.value';
@@ -148,7 +148,7 @@ async function fireStored({stored,ownerSpell,source,origin,targetIds,scene,messa
   const {copy,effect}=await grantCopiedSpell(ownerSpell,original,stored.tier,{
     title:'Encanto armazenado',level:stored.tier,minutes:10,uses:1,storedExactForce:stored.force
   },sourcePoint.object,message,applyMarker);
-  const preserved=Object.fromEntries(['visualFx','magicFx','jb2aFx','compendiumPreset'].map(key=>[key,original.getFlag(MODULE_ID,key)]).filter(([,value])=>value!==undefined));
+  const preserved={...original.flags[MODULE_ID]};
   try{
     await copy.update(Object.fromEntries(Object.entries({...preserved,[storedKey]:{
       source:sourcePoint.uuid,original:stored.spell,tier:stored.tier,variant:stored.variant,prepared:stored.prepared
@@ -184,35 +184,55 @@ function lookupTrap(scene,id,item){
   return traps(scene).find(row=>row.id===id&&row.owner===item.actor.uuid&&row.rite===item.uuid&&inTime(row));
 }
 
+async function consumeTrap(scene,row){
+  const remaining=(row.rechargeAt&&now()>=row.rechargeAt?row.totalUses:row.remainingUses??1)-1;
+  const entries=traps(scene);
+  const updated={...row,remainingUses:remaining,rechargeAt:remaining===0&&row.recharge?now()+row.recharge:null};
+  await scene.setFlag(MODULE_ID,trapsKey,remaining||row.recharge?entries.map(r=>r.id===row.id?updated:r):entries.filter(r=>r.id!==row.id));
+  return remaining;
+}
+const trapReady=row=>(row.remainingUses??1)>0||Boolean(row.rechargeAt&&now()>=row.rechargeAt);
 async function soundSpellTrap(ctx){
   const {item,c,scene,source,targetIds,record,request,message,karma,pay,sender,applyMarker}=ctx;
   const rule=c.storageSpec,tier=c.reviewedLevel,action=c.storageAction;
   if(action==='arm'){
-    const point=request.origin;
-    if(!karma||!record?.trigger||!point||!Number.isFinite(point.x)||!Number.isFinite(point.y))
+    const point=rule.kind==='inscription'?center(source):request.origin;
+    if(!karma||(rule.kind!=='inscription'&&!record?.trigger)||!point||!Number.isFinite(point.x)||!Number.isFinite(point.y))
       throw Error('Posicione a armadilha, registre o gatilho e confira os custos.');
     const stored=await payload(item,parts(record),rule.cap,item.actor);
     const seconds=rule.months?calendarMonthsSeconds(rule.months):rule.days*day;
     const row={id:message.id,tier,rite:item.uuid,owner:item.actor.uuid,source:source.uuid,disposition:source.disposition,
       point:{x:point.x,y:point.y,elevation:source.elevation??0},trigger:record.trigger,stored:withoutCost(stored),
-      whisper:message.whisper,
-      ...expiry(seconds)};
+      whisper:message.whisper,kind:rule.kind,cap:rule.cap,slots:rule.slots??1,extra:[],
+      totalUses:rule.uses??1,remainingUses:rule.uses??1,recharge:rule.recharge??0,
+      ...(seconds>0?expiry(seconds):{endsAt:null})};
     await pay(item.actor,karma,{},stored.cost.spent);
     await scene.setFlag(MODULE_ID,trapsKey,[...traps(scene),row]);
-    return tell(message,'Armadilha '+row.id+' criada. '+stored.name+' '+stored.tier+' · '+stored.rangeText+
+    return tell(message,'Preparo '+row.id+' · '+row.remainingUses+' uso(s). '+stored.name+' '+stored.tier+' · '+stored.rangeText+
       ' · '+seconds/day+' dias de calendário. Gatilho registrado: '+row.trigger+'.');
   }
   const row=lookupTrap(scene,parts(record)[0],item);
   if(!row||row.tier!==tier)throw Error('Informe o código de uma Armadilha Sonora ativa deste nível na cena.');
+  if(action==='inscribe'){
+    if(1+(row.extra?.length??0)>=(row.slots??1))throw Error('O objeto está cheio.');
+    const added=await payload(item,parts(record).slice(1),row.cap,item.actor);
+    await payFxKarma(item.actor,added.cost);
+    await scene.setFlag(MODULE_ID,trapsKey,traps(scene).map(r=>r.id===row.id?{...r,extra:[...(r.extra??[]),withoutCost(added)]}:r));
+    return tell(message,added.name+' inscrita. Usos disponíveis: '+row.remainingUses+'.');
+  }
   if(action==='remove'){
     await scene.setFlag(MODULE_ID,trapsKey,traps(scene).filter(entry=>entry.id!==row.id));
     return tell(message,'Armadilha encerrada.');
   }
-  if(!sender.isGM)throw Error('A mestragem confirma que o gatilho objetivo da armadilha aconteceu.');
+  if(!trapReady(row))throw Error('O preparo aguarda recarga.');
+  if(row.kind!=='inscription'&&!sender.isGM)throw Error('A mestragem confirma que o gatilho objetivo da armadilha aconteceu.');
   const origin=await trapSource(row,scene);
   if(!origin)throw Error('A ficha vinculada que preparou a armadilha precisa estar disponível.');
-  await fireStored({stored:row.stored,ownerSpell:item,source:origin,origin:row.point,targetIds,scene,message,applyMarker,randomize:true});
-  await scene.setFlag(MODULE_ID,trapsKey,traps(scene).filter(entry=>entry.id!==row.id));
+  const stored=[row.stored,...(row.extra??[])][Number(parts(record)[1]||1)-1];
+  if(!stored)throw Error('Escolha uma magia inscrita neste preparo.');
+  await fireStored({stored,ownerSpell:item,source:row.kind==='inscription'?source:origin,origin:row.kind==='inscription'?null:row.point,targetIds,scene,message,applyMarker,randomize:row.kind!=='inscription'});
+  const remaining=await consumeTrap(scene,row);
+  await message.update({content:message.content+'<p>Usos restantes: '+remaining+'.</p>'});
 }
 
 async function suspend(target,vault){
@@ -267,8 +287,9 @@ async function closeVessel(effect,row,removeEffect=true){
 }
 
 function validateSlot(actor,vault,kind){
-  if(currentVessels(actor).filter(effect=>effect.id!==vault.id&&vessel(effect).contents?.kind===kind).length>=3)
-    throw Error('Já existem três Receptáculos preenchidos com este tipo de conteúdo.');
+  const limit=vessel(vault).typeLimit??3;
+  if(limit>0&&currentVessels(actor).filter(effect=>effect.id!==vault.id&&vessel(effect).contents?.kind===kind).length>=limit)
+    throw Error('O limite de '+limit+' Receptáculos com este conteúdo foi atingido.');
 }
 
 async function useVessel(ctx){
@@ -276,11 +297,11 @@ async function useVessel(ctx){
   const actor=item.actor,tier=c.reviewedLevel,action=c.storageAction,values=parts(record);
   if(action==='create'){
     const [name,duration]=values,minutes=Number(duration),gold=Number(actor.system.dinheiro?.mo);
-    if(!name||!karma||!Number.isSafeInteger(minutes)||minutes<1||minutes>36100*1440||!Number.isFinite(gold)||gold<3)
-      throw Error('Informe nome, prazo em minutos definido pela mesa e reserve o Karma e três moedas de ouro.');
-    const limit=Math.min(6,Math.max(1,Number(item.system.nivel)||0));
+    if(!name||!karma||!Number.isSafeInteger(minutes)||minutes<1||minutes>36100*1440||!Number.isFinite(gold)||gold<(c.storageSpec.price??3))
+      throw Error('Informe nome, prazo em minutos definido pela mesa e reserve o Karma e as moedas da preparação.');
+    const limit=Math.min(c.storageSpec.limit??6,Math.max(1,Number(item.system.nivel)||0));
     const previous=currentVessels(actor).sort((a,b)=>vessel(a).created-vessel(b).created||a._stats.createdTime-b._stats.createdTime);
-    const row={id:message.id,created:now(),tier,capacity:karma.force,name,contents:null,pending:null,source:source.uuid};
+    const row={id:message.id,created:now(),tier,typeLimit:c.storageSpec.typeLimit??3,capacity:c.storageSpec.capacity||karma.force,name,contents:null,pending:null,source:source.uuid};
     let gear,effect;
     try{
       await applyMarker(actor,item,{reviewedLevel:tier,markerKey:message.id,effectName:'Receptáculo · '+name,
@@ -290,7 +311,7 @@ async function useVessel(ctx){
       if(!effect)throw Error('O Receptáculo não foi registrado.');
       [gear]=await actor.createEmbeddedDocuments('Item',[{name:'Receptáculo · '+name,type:'Pertence',
         system:{quant:1,descricao:'Caixa frágil de armazenamento mágico.'},flags:{[MODULE_ID]:{[carrierKey]:row.id}}}]);
-      await pay(actor,karma,{'system.dinheiro.mo':gold-3});
+      await pay(actor,karma,{'system.dinheiro.mo':gold-(c.storageSpec.price??3)});
     }catch(error){
       if(gear)await gear.delete();
       if(effect)await effect.delete();
@@ -307,7 +328,7 @@ async function useVessel(ctx){
   }
   if(action==='break'){
     const current=stamp(actor,scene);
-    if(actor.getFlag(MODULE_ID,debitStamp)===current)throw Error('Só é possível quebrar um Receptáculo por rodada.');
+    if(c.storageSpec.onePerRound!==false&&actor.getFlag(MODULE_ID,debitStamp)===current)throw Error('Só é possível quebrar um Receptáculo por rodada.');
     if(row.contents?.kind==='spell')await fireStored({stored:row.contents.stored,ownerSpell:item,source,targetIds,scene,message,applyMarker,randomize:false});
     if(row.contents?.kind==='karma'){
       const key=karmaPath(actor),total=read(actor,key.replace('.value','.max')),current=read(actor,key);
@@ -329,21 +350,21 @@ async function useVessel(ctx){
   if(action==='beginCreature'){
     validateSlot(actor,vault,'creature');
     const target=scene.tokens.get(targetIds[0]),who=target?.actor;
-    if(!alive(target)||who.uuid===actor.uuid||edgeDistance(scene,source,target,{elevation:true})>1.5+0.001||Number(who.system.estagio)>row.capacity)
+    if(!alive(target)||who.uuid===actor.uuid||edgeDistance(scene,source,target,{elevation:true})>(c.storageSpec.contactRange??1.5)+0.001||Number(who.system.estagio)>row.capacity)
       throw Error('Marque uma criatura ao toque que caiba no limite de Estágio do Receptáculo.');
     const choice=fold(values[1]);
     if(!['aceita','resiste'].includes(choice))throw Error('Informe aceita ou resiste após o nome do Receptáculo.');
     const accepts=choice==='aceita'&&(sender.isGM||who.testUserPermission(sender,'OWNER'));
-    await updateVessel(vault,{...row,pending:{kind:'creature',target:target.uuid,accepts,ready:now()+60}});
-    return tell(message,'Mantenha contato por um minuto antes de terminar o armazenamento.');
+    await updateVessel(vault,{...row,pending:{kind:'creature',target:target.uuid,accepts,contactRange:c.storageSpec.contactRange??1.5,ready:now()+(c.storageSpec.contactSeconds??60)}});
+    return tell(message,'Tempo de contato: '+(c.storageSpec.contactSeconds??60)+' s.');
   }
   if(action==='beginKarma'){
     validateSlot(actor,vault,'karma');
     const amount=Number(values[1]);
     if(!Number.isSafeInteger(amount)||amount<1||amount>row.capacity||amount>Number(read(actor,karmaPath(actor))))
       throw Error('Confira a capacidade do objeto e o Karma disponível para transferência.');
-    await updateVessel(vault,{...row,pending:{kind:'karma',amount,ready:now()+amount*round}});
-    return tell(message,'Transfira '+amount+' de Karma durante '+amount+' rodadas.');
+    await updateVessel(vault,{...row,pending:{kind:'karma',amount,ready:now()+amount*(c.storageSpec.secondsPerKarma??round)}});
+    return tell(message,'Transfira '+amount+' de Karma durante '+(amount*(c.storageSpec.secondsPerKarma??round))+' s.');
   }
   const pending=row.pending;
   if(action!=='seal'||!pending||now()<pending.ready)throw Error('O tempo de contato ou transferência ainda não terminou.');
@@ -357,7 +378,7 @@ async function useVessel(ctx){
     return tell(message,pending.amount+' de Karma armazenados.');
   }
   const target=await fromUuid(pending.target);
-  if(!alive(target)||target.parent.id!==scene.id||edgeDistance(scene,source,target,{elevation:true})>1.5+0.001||
+  if(!alive(target)||target.parent.id!==scene.id||edgeDistance(scene,source,target,{elevation:true})>(pending.contactRange??1.5)+0.001||
     Number(target.actor.system.estagio)>row.capacity)
     throw Error('A criatura precisa continuar ao toque e dentro da capacidade.');
   if(!pending.accepts){
@@ -374,7 +395,7 @@ async function useVessel(ctx){
 }
 
 export function resolveSpellStorage(ctx){
-  return ctx.c.storageSpec?.kind==='trap'?soundSpellTrap(ctx):useVessel(ctx);
+  return ['trap','inscription'].includes(ctx.c.storageSpec?.kind)?soundSpellTrap(ctx):useVessel(ctx);
 }
 
 export function registerSpellStorage(enqueue,isGM,applyMarker){
@@ -403,7 +424,7 @@ export function registerSpellStorage(enqueue,isGM,applyMarker){
     void enqueue(async()=>{
       for(const row of traps(scene)){
         const trigger=/^quando (uma criatura|um inimigo) entrar no alcance[.!]?$/u.exec(fold(row.trigger));
-        if(!trigger||!inTime(row)||row.owner===token.actor.uuid||!solid(token,row.point,row.stored.radius)||!before)continue;
+        if(!trigger||!trapReady(row)||!inTime(row)||row.owner===token.actor.uuid||!solid(token,row.point,row.stored.radius)||!before)continue;
         const size=scene.grid.size/scene.grid.distance;
         if(Math.hypot(before.x-row.point.x,before.y-row.point.y)/size<=row.stored.radius)continue;
         const source=await trapSource(row,scene),item=await fromUuid(row.rite);
@@ -412,7 +433,7 @@ export function registerSpellStorage(enqueue,isGM,applyMarker){
         const whisper=[...new Set([...row.whisper,...game.users.filter(user=>user.isGM).map(user=>user.id)])];
         const message=await ChatMessage.create({whisper,content:'<p>Gatilho da Armadilha Sonora confirmado pela entrada no alcance.</p>'});
         await fireStored({stored:row.stored,ownerSpell:item,source,origin:row.point,targetIds:[token.id],scene,message,applyMarker,randomize:true});
-        await scene.setFlag(MODULE_ID,trapsKey,traps(scene).filter(entry=>entry.id!==row.id));
+        await consumeTrap(scene,row);
       }
     });
   });

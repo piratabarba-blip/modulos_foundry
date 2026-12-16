@@ -24,7 +24,7 @@ function active(effect,state){
 export function matancaEffect(actor,combatId){
   return actor?.effects.find(effect=>{
     const state=timer(effect);
-    return state?.killFrenzy&&(!combatId||state.killFrenzy.combatId===combatId)&&active(effect,state);
+    return state?.killFrenzy&&(!combatId||state.killFrenzy.combatId===combatId||state.killFrenzy.editable&&!state.killFrenzy.combatId&&state.killFrenzy.sceneId===game.combats.get(combatId)?.scene?.id)&&active(effect,state);
   });
 }
 
@@ -33,7 +33,7 @@ export function matancaDefenseBlocked(item){
   if(!blocked?.has(spellRuleName(item.name)))return false;
   return item.actor?.effects.some(effect=>{
     const state=timer(effect);
-    return state?.killFrenzy&&game.combats.get(state.killFrenzy.combatId)?.started&&(!effect.disabled||state.expired);
+    return state?.killFrenzy&&!state.killFrenzy.editable&&game.combats.get(state.killFrenzy.combatId)?.started&&(!effect.disabled||state.expired);
   })??false;
 }
 
@@ -41,8 +41,12 @@ function combatActors(combat){
   return [...new Map(Array.from(combat.combatants).flatMap(entry=>entry.actor?[[entry.actor.uuid,entry.actor]]:[])).values()];
 }
 
-export function matancaCast(item,scene){
+export function matancaCast(item,scene,config){
   const fight=battleInScene(scene);
+  if(config?.editable){
+    if(matancaEffect(item.actor))throw Error('Matança já está ativa nesta ficha.');
+    return {combatId:fight?.id??null,sceneId:scene.id,wounded:[]};
+  }
   if(!fight||!combatActors(fight).some(actor=>actor.uuid===item.actor.uuid))
     throw Error('Matança exige que o sacerdote participe de um combate iniciado.');
   if(matancaEffect(item.actor,fight.id))throw Error('Matança já está ativa nesta ficha.');
@@ -54,7 +58,8 @@ function physicalWeapon(item){
     !item.flags?.tagmarSync?.healTarget&&!item.flags?.tagmarSync?.healingMode;
 }
 
-export const matancaWeapon=item=>physicalWeapon(item)&&Boolean(matancaEffect(item.actor));
+export const matancaWeapon=item=>physicalWeapon(item)&&Boolean(matancaEffect(item.actor)||
+  item.actor.effects.some(e=>timer(e)?.killFrenzyGrant&&active(e,timer(e))));
 
 export function matancaDamageBonus(item,scene){
   const fight=scene&&battleInScene(scene);
@@ -68,19 +73,21 @@ export function matancaDamageBonus(item,scene){
 export async function recordMatancaHit({weapon,source,target,scene,result,beforeEF,beforeEH,requestId,whisper,applyMarker,combatId}){
   if(!matancaWeapon(weapon)||result.critical)return false;
   const fight=battleInScene(scene),victim=target?.actor;
-  if(!fight||combatId&&fight.id!==combatId||!victim||victim.uuid===weapon.actor.uuid||!validLivingTarget(victim))return false;
-  if(target.document.disposition===source.document.disposition||
-    target.document.disposition===CONST.TOKEN_DISPOSITIONS.NEUTRAL)return false;
+  if(!fight||combatId&&fight.id!==combatId||!victim||victim.uuid===weapon.actor.uuid)return false;
   const effect=matancaEffect(weapon.actor,fight.id),state=effect&&timer(effect),frenzy=state?.killFrenzy;
-  if(!frenzy||frenzy.wounded.includes(victim.uuid))return false;
+  if(!frenzy||frenzy.once!==false&&frenzy.wounded.includes(victim.uuid))return false;
+  if(!frenzy.editable&&(!validLivingTarget(victim)||target.document.disposition===source.document.disposition||
+    target.document.disposition===CONST.TOKEN_DISPOSITIONS.NEUTRAL))return false;
   const targetEF=victim.system[key(victim,'ef')]?.value;
   const targetEH=victim.system[key(victim,'eh')]?.value;
-  if(!(targetEF<beforeEF||result.percent>=100&&targetEH<beforeEH))return false;
+  const threshold=frenzy.percent??100;
+  if(!(frenzy.efHit!==false&&targetEF<beforeEF||threshold>0&&result.percent>=threshold&&targetEH<beforeEH))return false;
   const now=clock(state);
   if(!Number.isFinite(now))throw Error('O relógio da Matança não está disponível.');
   const spell=await fromUuid(state.source);
   if(spell?.actor?.uuid!==weapon.actor.uuid)return false;
-  const updates={[stateFlag+'.killFrenzy.wounded']:[...frenzy.wounded,victim.uuid]};
+  const updates={[stateFlag+'.killFrenzy.combatId']:fight.id};
+  if(frenzy.once!==false)updates[stateFlag+'.killFrenzy.wounded']=[...frenzy.wounded,victim.uuid];
   if(state.endsAt===null){
     updates[stateFlag+'.endsAt']=now+15*frenzy.duration;
     updates[stateFlag+'.condition']=null;
@@ -90,7 +97,7 @@ export async function recordMatancaHit({weapon,source,target,scene,result,before
   await applyMarker(weapon.actor,spell,{
     effectName:'Matança · '+victim.name,
     effectNote:'Bônus por adversário abatido.',
-    reviewedLevel:state.effectLevel,markerKey:'matanca-'+fight.id+'-'+victim.uuid,
+    reviewedLevel:state.effectLevel,markerKey:'matanca-'+fight.id+'-'+victim.uuid+(frenzy.once===false?'-'+requestId:''),
     duration:frenzy.rounds,unit:'rounds',resourceMode:'bonuses',
     bonuses:[{attribute:'EH',value:frenzy.eh},{attribute:'COMBAT',value:frenzy.columns}],
     temporaryEH:frenzy.eh,killFrenzyGrant:{combatId:fight.id,damage:frenzy.damage}
@@ -110,7 +117,8 @@ export function registerMatanca(enqueue,primary){
       for(const actor of combatActors(combat)){
         const ids=actor.effects.filter(effect=>{
           const state=timer(effect);
-          return state?.killFrenzy?.combatId===combat.id||state?.killFrenzyGrant?.combatId===combat.id;
+          return state?.killFrenzy?.combatId===combat.id||state?.killFrenzyGrant?.combatId===combat.id||
+            state?.killFrenzy?.editable&&!state.killFrenzy.combatId&&state.killFrenzy.sceneId===combat.scene?.id;
         }).map(effect=>effect.id);
         if(ids.length)await actor.deleteEmbeddedDocuments('ActiveEffect',ids);
       }

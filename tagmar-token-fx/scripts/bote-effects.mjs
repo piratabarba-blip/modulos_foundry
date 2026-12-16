@@ -30,14 +30,14 @@ function stateFor(actor){
 }
 
 export function boteForAttack(item,target,scene){
-  if(!isMelee(item)||!target)return null;
+  if(!target||!item.actor||item.type!=='Combate'||item.flags?.tagmarSync?.healTarget||item.flags?.tagmarSync?.healingMode)return null;
   const effect=stateFor(item.actor),p=state(effect);
-  if(!p||p.ambush.sceneId!==scene?.id||p.ambush.target!==target.uuid)return null;
+  if(!p||!p.ambush.edited&&!isMelee(item)||p.ambush.sceneId!==scene?.id||p.ambush.target!==target.uuid)return null;
   const profile=p.ambush,turn=elapsed(profile,effect);
-  if(profile.last===turn||profile.first===null&&turn>2||profile.first!==null&&turn>profile.first+profile.followups)return null;
+  if(profile.last===turn||profile.first===null&&turn>=(profile.window??3)||profile.first!==null&&turn>profile.first+profile.followups)return null;
   const technique=item.actor.items.find(row=>row.type==='Tecnica_Combate'&&fold(row.name)==='ataque oportuno');
   const level=Number(technique?.system.nivel)||0,perception=Number(item.actor.system.atributos?.PER)||0;
-  return {effect,profile,turn,bonus:level+perception,directEF:profile.first===null&&profile.situation==='total'};
+  return {effect,profile,turn,bonus:(profile.tech===false?0:level+perception)+(profile.column??0),directEF:profile.direct!==false&&profile.first===null&&profile.situation==='total'};
 }
 
 export async function commitBoteUse(bote){
@@ -45,9 +45,13 @@ export async function commitBoteUse(bote){
   await effect.update({[path+'.last']:turn,[path+'.first']:profile.first??turn});
 }
 
-async function morale(token,amount,whisper,orig,applyMarker,source){
+async function morale(token,amount,whisper,orig,applyMarker,source,profile){
   const actor=token.actor;
-  if(actor.type!=='NPC'||!Number.isInteger(moraleDefense(actor)))return true;
+  if(!profile.edited&&actor.type!=='NPC')return true;
+  if(!Number.isInteger(moraleDefense(actor))){
+    if(profile.edited)await ChatMessage.create({whisper,content:'<p>Bote · a mesa resolve o teste de Moral de '+escape(token.name)+' ('+difficulty[amount]+').</p>'});
+    return true;
+  }
   const roll=await new Roll('1d20').evaluate();
   const result=attackResult(game.tagmar.tabela_resol,moraleDefense(actor),roll.total,0);
   const pass=rank[result.color]>=amount;
@@ -55,7 +59,7 @@ async function morale(token,amount,whisper,orig,applyMarker,source){
     flavor:'Bote · Moral ('+difficulty[amount]+') · '+(pass?'Resistiu':'Em fuga')});
   if(!pass)await applyMarker(actor,orig,{
     effectName:'Bote · em fuga',effectCondition:'Até a mestragem encerrar a fuga',reviewedLevel:1,
-    conditionStatus:'frightened',blocksSpells:true,blocksWeaponAttacks:true,blocksTraining:true,
+    conditionStatus:'frightened',...(profile.stop===false?{}:{blocksSpells:true,blocksWeaponAttacks:true,blocksTraining:true}),
     markerKey:'bote-moral:'+source,effectNote:'A criatura foge. A mesa conduz a rota e determina quando ela volta ao combate.'
   },token.object??token,'bote-moral',whisper);
   return pass;
@@ -63,13 +67,13 @@ async function morale(token,amount,whisper,orig,applyMarker,source){
 
 export async function resolveBoteHit(bote,token,scene,{ef,eh,percent},message,applyMarker){
   const {effect,profile}=bote;
-  if(!profile.morale||profile.moraleDone||!(ef||eh&&percent>=100))return;
+  if(!profile.morale||profile.moraleDone||!(ef||eh&&percent>=(profile.hit??100)))return;
   await effect.update({[path+'.moraleDone']:true});
   const source=await fromUuid(state(effect).source);
   if(!source)return;
   const target=token.document??token;
   const whisper=target.hidden?game.users.filter(u=>u.isGM).map(u=>u.id):message.whisper;
-  if(await morale(token,profile.morale,whisper,source,applyMarker,message.id)||!profile.allyMorale||!target.disposition)return;
+  if(await morale(token,profile.morale,whisper,source,applyMarker,message.id,profile)||!profile.allyMorale||!target.disposition)return;
   const visited=new Set([target.actor.uuid]);
   for(const row of scene.tokens){
     if(!row.actor||row.disposition!==target.disposition||visited.has(row.actor.uuid))continue;
@@ -79,7 +83,7 @@ export async function resolveBoteHit(bote,token,scene,{ef,eh,percent},message,ap
     if(fight&&!fight.combatants.some(combatant=>combatant.tokenId===row.id))continue;
     if(row.actor.statuses.has(CONFIG.specialStatusEffects?.DEFEATED??'dead'))continue;
     const privateChat=row.hidden?game.users.filter(u=>u.isGM).map(u=>u.id):message.whisper;
-    await morale(row,profile.allyMorale,privateChat,source,applyMarker,message.id);
+    await morale(row,profile.allyMorale,privateChat,source,applyMarker,message.id,profile);
   }
 }
 
@@ -95,21 +99,22 @@ async function initiativeFor(source,target,scene){
 }
 
 export async function startBote({item,c,source,target,scene,message,karmaCost,pay,applyMarker}){
-  if(!target?.actor||!karmaCost||target.actor.uuid===item.actor.uuid)throw Error('Marque um oponente a até 10 m.');
+  if(!target?.actor||!karmaCost||target.actor.uuid===item.actor.uuid)throw Error('Marque outro alvo para o Bote.');
   if(stateFor(item.actor))throw Error('Conclua o Bote em andamento antes de evocar outro.');
   const tracker=await initiativeFor(source,target,scene);
   const time=calendarNow(game),clock=time===null?'world':'tagmar',start=time??game.time.worldTime;
-  const spec=c.ambush,profile={...spec,followups:spec.situation==='normal'?0:spec.followups,first:null,last:-1,
+  const spec=c.ambush,window=spec.window??3;
+  if(tracker&&spec.priority===false)tracker.boosted=null;
+  const profile={...spec,followups:!spec.edited&&spec.situation==='normal'?0:spec.followups,first:null,last:-1,
     moraleDone:false,sceneId:scene.id,target:target.actor.uuid,initiative:tracker,startedRound:tracker?.round??null,started:start};
   const status='flags.'+MODULE_ID+'.castRequest.status';
   await message.update({[status]:'running'});
   try{
     await pay(item.actor,karmaCost);
     await applyMarker(item.actor,item,{effectName:'Bote '+c.reviewedLevel,reviewedLevel:c.reviewedLevel,markerKey:message.id,
-      ambush:profile,effectNote:'Primeiro ataque em até três rodadas. A ficha aplica Ataque Oportuno contra '+target.name+
-      ' e considera a iniciativa entre os dois.'},source.object,message.id,message.whisper,{clock,endsAt:start+15*(3+profile.followups)});
+      ambush:profile,effectNote:'Primeiro ataque em até '+window+' rodada(s) contra '+target.name+'. '+(spec.note??'')},source.object,message.id,message.whisper,{clock,endsAt:start+15*(window+profile.followups)});
     if(tracker?.boosted!==null&&tracker)await game.combats.get(tracker.combatId)?.combatants.get(tracker.combatantId)?.update({initiative:tracker.boosted});
-    await message.update({[status]:'done',content:'<p>Bote preparado contra '+escape(target.name)+'. Faça o primeiro ataque corpo a corpo em até três rodadas.</p>'});
+    await message.update({[status]:'done',content:'<p>Bote preparado contra '+escape(target.name)+'. Primeiro ataque em até '+window+' rodada(s). '+escape(spec.note??'')+'</p>'});
   }catch(error){await message.update({[status]:'interrupted'});throw error;}
 }
 
@@ -135,7 +140,7 @@ export function registerBote(enqueue,primary){
         const effect=stateFor(actor),profile=state(effect)?.ambush;
         if(!profile)continue;
         const turn=elapsed(profile,effect);
-        if(profile.first===null&&turn>2||profile.first!==null&&turn>profile.first+profile.followups)await effect.delete();
+        if(profile.first===null&&turn>=(profile.window??3)||profile.first!==null&&turn>profile.first+profile.followups)await effect.delete();
       }
     });
   };

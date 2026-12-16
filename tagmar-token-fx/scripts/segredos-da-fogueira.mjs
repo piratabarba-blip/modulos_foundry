@@ -38,18 +38,26 @@ export function campfireSkillColor(item,color){
 
 export function blockCampfireUse(item){
   if(item.type==='Habilidade'||['Tecnica_Combate','Combate','Magia'].includes(item.type)){
-    if(liveEffects(item.actor).some(([,state])=>state.campfireState.damage>0))
+    if(liveEffects(item.actor).some(([,state])=>state.campfireState.damage>0&&state.campfireState.singleFlame==null))
       throw Error('A figura ofensiva exige concentração. Encerre-a para agir fora dos limites do efeito.');
   }
 }
 
-async function prepPowder({item,message,karma,pay,record}){
-  const actor=item.actor,mp=Number(actor.system.dinheiro?.mp),ready=stamp()+3600;
-  if(!(mp>=1))throw Error('É necessária 1 M.P. em minerais para preparar o pó.');
+async function deliverPowder(actor,tint,amount){
+  const powder=ownerPowder(actor,tint);
+  if(powder)await powder.update({'system.quant':Number(powder.system.quant)+amount});
+  else await actor.createEmbeddedDocuments('Item',[{name:'Pó de chamas ('+tint+')',type:'Pertence',img:'icons/svg/fire.svg',
+    system:{quant:amount,peso:0},flags:{[MODULE_ID]:{[powderFlag]:{tint}}}}]);
+}
+async function prepPowder({item,message,karma,pay,record,spell}){
+  const cost=spell.powderCost??1,minutes=spell.powderMinutes??60,amount=spell.powderYield??3;
+  const actor=item.actor,mp=Number(actor.system.dinheiro?.mp),ready=stamp()+minutes*60;
+  if(cost&&!(mp>=cost))throw Error('É preciso gastar '+cost+' M.P. em minerais para preparar o pó.');
   const planned=actor.getFlag(MODULE_ID,prep)??[],tint=colorName(record?.subject);
   if(!Object.hasOwn(shades,tint))throw Error('Escolha verde, branco, amarelo, laranja, vermelho, azul ou roxo.');
-  await pay(actor,karma,{'system.dinheiro.mp':mp-1,[path+prep]:[...planned,{id:message.id,ready,tint}]});
-  await message.update({[status]:'done',content:'<p>Três punhados de pó de chamas ficarão prontos em uma hora.</p>'});
+  await pay(actor,karma,{...(cost?{'system.dinheiro.mp':mp-cost}:{}),...(minutes?{[path+prep]:[...planned,{id:message.id,ready,tint,amount}]}:{})});
+  if(!minutes)await deliverPowder(actor,tint,amount);
+  await message.update({[status]:'done',content:'<p>'+amount+' punhado(s) de pó de chamas. Preparo: '+minutes+' min.</p>'});
 }
 const scale=scene=>scene.grid.size/scene.grid.distance;
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -63,31 +71,33 @@ async function kindleLight(scene,data,point){
   return light.id;
 }
 
+const singleTarget=field=>field.singleFlame??field.level===6;
 const controls=field=>(field.damage?'<button type="button" data-tagmar-campfire-action="move">'+
-  (field.level===6?'Atacar o alvo marcado':'Mover a figura pelas criaturas no caminho')+'</button>':'')+
+  (singleTarget(field)?'Atacar o alvo marcado':'Mover a figura pelas criaturas no caminho')+'</button>':'')+
   '<button type="button" data-tagmar-campfire-action="end">Encerrar figura</button>';
 export async function invokeCampfire({item,c,source,scene,request,record,message,karma,pay,applyMarker,sender}){
   if(!karma)throw Error('Confirme o Karma do efeito.');
-  if(c.campfire.mode==='powder')return prepPowder({item,message,karma,pay,record});
+  if(c.campfire.mode==='powder')return prepPowder({item,message,karma,pay,record,spell:c.campfire});
   const actor=item.actor,[name,color]=String(record?.subject??'').split('|').map(value=>value.trim());
   const tint=colorName(color),powder=ownerPowder(actor,tint),quantity=Number(powder?.system.quant);
   const point=request.origin,origin=center(source);
-  if(!powder||quantity<1||!valid(scene,point)||!origin||edgeDistance(scene,source,point,{point:true})>1.5+0.001)
-    throw Error('Tenha um punhado de pó de chamas e escolha uma fonte de fogo a até 1,5 m.');
-  const spell=c.campfire,ready=stamp()+15;
+  const spell=c.campfire,delay=spell.delayRounds??1,rounds=spell.rounds??4,reach=spell.flameReach??1.5;
+  if(!powder||quantity<1||!valid(scene,point)||!origin||edgeDistance(scene,source,point,{point:true})>reach+0.001)
+    throw Error('Tenha um punhado de pó de chamas e escolha uma fonte de fogo a até '+reach+' m.');
+  const ready=stamp()+delay*15;
   if(!name)throw Error('Descreva a figura feita de chamas.');
   if(spell.damage&&[...(actor.effects??[])].some(effect=>!effect.disabled&&timer(effect)?.campfireState?.damage&&
     stamp()<timer(effect).campfireState.ends))
     throw Error('Encerre a figura ofensiva anterior.');
   const data={id:message.id,item:item.uuid,actor:actor.uuid,token:source.id,point,startPoint:point,
-    level:c.reviewedLevel,ready,ends:ready+60,force:karma.force,damage:spell.damage??0,floor:spell.floor,
+    level:c.reviewedLevel,ready,ends:ready+rounds*15,singleFlame:spell.singleFlame,flameWidth:spell.flameWidth,spareFriends:spell.spareFriends,force:karma.force,damage:spell.damage??0,floor:spell.floor,
     speed:spell.speed??0,started:game.time.worldTime,whisper:message.whisper,light:null,tint};
   await pay(actor,karma);
   await powder.update({'system.quant':quantity-1});
   try{
     await scene.setFlag(MODULE_ID,key,[...fields(scene),data]);
-    const marker={...c,duration:75,unit:'seconds',effectCondition:null,markerKey:message.id,effectName:'Segredos da Fogueira · '+name,
-      campfireState:data,effectNote:data.damage?'Controle ofensivo por quatro rodadas após a evocação. Mova apenas metade da VB, fale e defenda-se com EH.':
+    const marker={...c,duration:(rounds+delay)*15,unit:'seconds',effectCondition:null,markerKey:message.id,effectName:'Segredos da Fogueira · '+name,
+      campfireState:data,effectNote:data.damage?'Controle ofensivo por '+rounds+' rodadas após a evocação.':
         'A figura ilustra o relato e aplica o resultado mínimo indicado a habilidades de Influência.'};
     await applyMarker(actor,item,marker,source.object,message.id,message.whisper,{scenePoint:{sceneId:scene.id,...point}});
   }catch(error){
@@ -95,7 +105,7 @@ export async function invokeCampfire({item,c,source,scene,request,record,message
     await powder.update({'system.quant':quantity});
     throw error;
   }
-  await message.update({[status]:'done',content:'<p>'+esc(name)+' · a figura surge após uma rodada e dura quatro rodadas.</p>'+controls(data)});
+  await message.update({[status]:'done',content:'<p>'+esc(name)+' · espera de '+delay+' rodada(s), duração de '+rounds+' rodada(s).</p>'+controls(data)});
 }
 
 export async function usePlainCampfirePowder({item,sender,request,message}){
@@ -142,16 +152,16 @@ export async function campfireAction({item,sender,request,message}){
   if(request.mode!=='move'||!canUse(field)||!field.damage)throw Error('A figura precisa estar ativa no modo ofensivo.');
   const round=fieldExposureStamp(scene,field.started);
   if(round===field.round)throw Error('A figura já se moveu ou atacou nesta rodada.');
-  const source=scene.tokens.get(field.token),target=scene.tokens.get(request.target),start=field.level===6?field.startPoint:field.point;
+  const source=scene.tokens.get(field.token),target=scene.tokens.get(request.target),start=singleTarget(field)?field.startPoint:field.point;
   if(!source?.object)throw Error('O evocador precisa estar na cena.');
-  const end=field.level===6?target&&center(target):request.point;
+  const end=singleTarget(field)?target&&center(target):request.point;
   if(!valid(scene,end)||pointDistance(scene,start,end)>field.speed+0.001||
-    field.level===6&&(!target?.object||target.hidden&&!sender.isGM||target.id===source.id))
+    singleTarget(field)&&(!target?.object||target.hidden&&!sender.isGM||target.id===source.id))
     throw Error('O destino ou alvo excede o deslocamento do efeito.');
-  const selected=field.level===6?[target]:scene.tokens.filter(token=>{
+  const selected=singleTarget(field)?[target]:scene.tokens.filter(token=>{
     const point=center(token),width=Math.max(token.width,token.height)*scene.grid.size/2;
     const opposing=token.disposition!==source.disposition&&token.disposition!==0;
-    return opposing&&token.id!==field.token&&token.actor&&token.object&&point&&segmentDistance(point,start,end)<=0.75*scale(scene)+width;
+    return (opposing||field.spareFriends===false)&&token.id!==field.token&&token.actor&&token.object&&point&&segmentDistance(point,start,end)<=(field.flameWidth??0.75)*scale(scene)+width;
   });
   const next={...field,point:end,round};
   await scene.setFlag(MODULE_ID,key,fields(scene).map(row=>row.id===field.id?next:row));
@@ -178,10 +188,7 @@ export function registerCampfires(enqueue,isGM){
         const plans=actor.getFlag(MODULE_ID,prep)??[],ready=plans.filter(row=>row.ready<=stamp());
         if(!ready.length)continue;
         for(const [tint,batch] of Object.entries(Object.groupBy(ready,row=>row.tint))){
-          const amount=3*batch.length,powder=ownerPowder(actor,tint);
-          if(powder)await powder.update({'system.quant':Number(powder.system.quant)+amount});
-          else await actor.createEmbeddedDocuments('Item',[{name:'Pó de chamas ('+tint+')',type:'Pertence',img:'icons/svg/fire.svg',
-            system:{quant:amount,peso:0},flags:{[MODULE_ID]:{[powderFlag]:{tint}}}}]);
+          await deliverPowder(actor,tint,batch.reduce((n,b)=>n+(b.amount??3),0));
         }
         await actor.setFlag(MODULE_ID,prep,plans.filter(row=>row.ready>stamp()));
       }
@@ -200,7 +207,7 @@ export function registerCampfires(enqueue,isGM){
   Hooks.on('preUpdateToken',(token,changes,options)=>{
     if(options.tagmarFxForcedMovement||(changes.x==null&&changes.y==null))return;
     const field=liveEffects(token.actor).map(([,state])=>state.campfireState).find(row=>row.damage&&row.token===token.id);
-    if(!field)return;
+    if(!field||field.singleFlame!=null)return;
     const speed=Number(token.actor.type==='NPC'?token.actor.system.v_base:token.actor.system.vb);
     const round=fieldExposureStamp(token.parent,field.started),last=token.getFlag(MODULE_ID,'campfireMovement');
     const travelled=pointDistance(token.parent,token,{x:changes.x??token.x,y:changes.y??token.y});
@@ -235,7 +242,7 @@ export function registerCampfires(enqueue,isGM){
       if(!field)return;
       let point,target;
       if(mode==='move'){
-        if(field.level===6){
+        if(singleTarget(field)){
           if(game.user.targets.size!==1){ui.notifications.warn('Marque um alvo.');return;}
           target=[...game.user.targets][0].id;
         }else{

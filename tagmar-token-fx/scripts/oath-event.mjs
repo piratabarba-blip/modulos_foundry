@@ -24,8 +24,6 @@ export function honorWindow(level,game){
 }
 
 export function validateOathEvent(actor,level,minutes,game){
-  if(level===20&&String(actor.system.deus?.value??actor.system.deus??'').trim().toLocaleLowerCase('pt-BR')!=='blator')
-    throw Error('Honra 20 é exclusiva dos sacerdotes de Blator.');
   const window=honorWindow(level,game);
   if(!positive(minutes,Math.ceil(window.seconds/60))||minutes*60>window.seconds)
     throw Error('O evento deve terminar até o limite deste efeito: '+window.limit+'.');
@@ -34,9 +32,10 @@ export function validateOathEvent(actor,level,minutes,game){
 
 export async function requestDishonor(actor,effect){
   if(!game.user.isGM||!timerFor(effect)?.honorOath)return;
+  const fx=timerFor(effect).honorOath.fx;
   const rounds=await foundry.applications.api.DialogV2.prompt({window:{title:'Resolver tentativa de desonra'},
-    content:'<label>Rodadas de paralisia se falhar na RM<input name="rounds" type="number" min="1" max="1000" step="1" required></label>',
-    ok:{label:'Rolar RM',callback:(_event,button)=>button.form.elements.rounds.valueAsNumber},rejectClose:false});
+    content:'<label>Rodadas de paralisia'+(fx?.oathRoll===false?'':' se falhar na RM')+'<input value="'+(Number(fx?.oathRounds)||1)+'" name="rounds" type="number" min="1" max="1000" step="1" required></label>',
+    ok:{label:fx?.oathRoll===false?'Aplicar':'Rolar RM',callback:(_event,button)=>button.form.elements.rounds.valueAsNumber},rejectClose:false});
   if(rounds==null)return;
   if(!positive(rounds,1000))throw Error('Informe as rodadas de paralisia.');
   await ChatMessage.create({user:game.user.id,whisper:game.users.filter(user=>user.isGM).map(user=>user.id),
@@ -59,12 +58,13 @@ export function registerOathEvents(enqueue,primary,applyMarker){
         const item=await fromUuid(timer.source);
         if(item?.type!=='Magia'||!Number.isFinite(Number(actor.system.rm)))throw Error('Confira a magia original e a RM do alvo.');
         await message.update({[status]:'running'});
-        const result=await spellResistance(actor,timer.honorOath.force,'Magía',{whisper:message.whisper,card:message});
+        const fx=timer.honorOath.fx;
+        const result=fx?.oathRoll===false?{success:false}:await spellResistance(actor,timer.honorOath.force,'Magía',{whisper:message.whisper,card:message,spell:item.name});
         if(typeof result?.success!=='boolean')throw Error('O sistema não retornou o resultado da RM.');
         if(!result.success)await applyMarker(actor,item,{reviewedLevel:timer.effectLevel,effectName:'Honra · paralisia',
           markerKey:message.id,duration:pending.rounds,unit:'rounds',conditionStatus:'paralysis',
-          globalMovementBlock:true,blocksSpells:true,blocksWeaponAttacks:true,blocksPhysicalSkills:true},null,message.id,message.whisper);
-        await message.update({[status]:'done',content:`<p>${escape(actor.name)} ${result.success?'passou na RM.':'falhou na RM e sofre paralisia por '+pending.rounds+' rodada(s).'} O juramento continua até o fim do evento.</p>`});
+          globalMovementBlock:fx?.oathHold??true,blocksSpells:fx?.oathMagic??true,blocksWeaponAttacks:fx?.oathStrike??true,blocksPhysicalSkills:fx?.oathPhysical??true},null,message.id,message.whisper);
+        await message.update({[status]:'done',content:`<p>${escape(actor.name)} ${result.success?'passou na RM.':(result.waived?'aceitou o efeito e ':fx?.oathRoll===false?'sem RM, ':'falhou na RM e ')+'sofre paralisia por '+pending.rounds+' rodada(s).'} O juramento continua até o fim do evento.</p>`});
       }catch(error){
         await message.update({[status]:message.getFlag(MODULE_ID,'dishonorRequest')?.status==='running'?'interrupted':'rejected',content:'<p>'+escape(error.message)+'</p>'});
       }

@@ -1,5 +1,6 @@
 import {spellResistance} from './spell-resistance.mjs';
 import {MODULE_ID} from './core.mjs';
+import {SPELL_UNITS} from './cast-rules.mjs';
 import {calendarNow} from './timers.mjs';
 import {demonRank} from './demon-control.mjs';
 import {leaveScene,restoreDeparture} from './banishment.mjs';
@@ -38,16 +39,17 @@ export async function prepareDemonicPrison(item,c,source,targets,request){
     (held&&targets.some(row=>row.uuid!==target.uuid)))
     throw Error('Marque um demônio ou selecione o recipiente da prisão que quer renovar.');
   if(held&&source.parent.id!==target.parent.id)throw Error('A mestragem precisa levar o token da prisão à cena do recipiente antes de renovar.');
-  if(target.actor.flags?.tagmarSync?.categoryCode!=='DE'&&demonRank(target.actor)===null)
+  if(!c.demonicPrison.tableTarget&&target.actor.flags?.tagmarSync?.categoryCode!=='DE'&&demonRank(target.actor)===null)
     throw Error('A ficha do alvo precisa identificar um demônio.');
   const stage=Number(target.actor.system.estagio);
-  if(!Number.isSafeInteger(stage)||stage<0||stage>c.demonicPrison.stage)
+  if(!c.demonicPrison.tableTarget&&(!Number.isSafeInteger(stage)||stage<0||stage>c.demonicPrison.stage))
     throw Error('Este efeito aprisiona demônios de Estágio até '+c.demonicPrison.stage+'.');
   if(!held&&(target.getFlag(MODULE_ID,'planeDeparture')||tracked().some(effect=>effect.parent.uuid===target.actor.uuid)))
     throw Error('A criatura já está retirada ou aprisionada.');
   const gold=item.actor.system.dinheiro?.mo;
-  if(gold!==undefined&&(!Number.isFinite(Number(gold))||Number(gold)<1))throw Error('O ritual exige uma moeda de ouro.');
-  return {container,target,held,old,payment:gold===undefined?{}:{[goldPath]:Number(gold)-1}};
+  const price=c.demonicPrison.gold??1;
+  if(gold!==undefined&&(!Number.isFinite(Number(gold))||Number(gold)<price))throw Error('O ritual exige '+price+' MO.');
+  return {container,target,held,old,payment:gold===undefined?{}:{[goldPath]:Number(gold)-price}};
 }
 
 export async function captureDemon(item,c,plan,cost,message,applyMarker,pay){
@@ -58,14 +60,15 @@ export async function captureDemon(item,c,plan,cost,message,applyMarker,pay){
   if(answer.success)return {mark:null,text:held?'Passou na nova RM. O prazo anterior foi preservado.':'Passou na RM. O recipiente não aprisionou o demônio.'};
   if(!held)await leaveScene(target,message);
   try{
-    const duration=c.duration*(c.unit==='hours'?3600:86400);
+    const rageRounds=c.demonicPrison.rageRounds??20;
+    const duration=c.duration*SPELL_UNITS[c.unit];
     const endsAt=old?Math.max(old.endsAt,seconds(old)+duration):undefined;
     await applyMarker(actor,item,{
       ...c,useKey:'prisao-demoniaca',effectName:'Prisão Demoníaca · '+container.name,
-      effectNote:'Prisioneiro no recipiente '+container.name+'. Ao sair, entra em fúria por 20 rodadas.',
+      effectNote:'Prisioneiro no recipiente '+container.name+'. Ao sair, rodadas de fúria: '+rageRounds+'.',
       blocksSpells:true,blocksWeaponAttacks:true,blocksTraining:true,globalMovementBlock:true,
       demonicPrison:{container:container.uuid,token:target.uuid,departure:old?.demonicPrison.departure??message.id,
-        card:message.id,level:c.reviewedLevel,whisper:message.whisper}
+        card:message.id,rageRounds,level:c.reviewedLevel,whisper:message.whisper}
     },target.object,message.id,message.whisper,{clock:old?.clock,endsAt});
   }catch(error){
     if(!held)await restoreDeparture(target,message.id);
@@ -85,14 +88,19 @@ async function releaseDemon(effect,state,applyMarker){
   const [carrier]=holders;
   const relocate=holders.length===1?{x:carrier._source.x,y:carrier._source.y}:null;
   await restoreDeparture(token,prison.departure,{show:true,relocate});
+  const rageRounds=prison.rageRounds??20;
+  if(!rageRounds){
+    await ChatMessage.create({whisper:prison.whisper,content:'<p>'+escape(token.name)+' saiu da Prisão Demoníaca.</p>'});
+    return;
+  }
   const source={uuid:state.source,name:'Prisão Demoníaca',img:effect.img,actor:token.actor};
   await applyMarker(token.actor,source,{
     reviewedLevel:prison.level,effectName:'Prisão Demoníaca · fúria da soltura',
-    effectNote:'Por 20 rodadas, a mesa conduz os ataques do demônio contra as criaturas próximas. Depois, retorna aos planos infernais.',
-    duration:20,unit:'rounds',markerKey:prison.departure+'-furia',
+    effectNote:'Por '+rageRounds+' rodadas, a mesa conduz os ataques do demônio contra as criaturas próximas. Depois, retorna aos planos infernais.',
+    duration:rageRounds,unit:'rounds',markerKey:prison.departure+'-furia',
     demonicRage:{token:token.uuid,whisper:prison.whisper}
   },token.object,prison.departure,prison.whisper);
-  await ChatMessage.create({whisper:prison.whisper,content:'<p>'+escape(token.name)+' saiu da Prisão Demoníaca. Fúria por 20 rodadas.</p>'});
+  await ChatMessage.create({whisper:prison.whisper,content:'<p>'+escape(token.name)+' saiu da Prisão Demoníaca. Fúria por '+rageRounds+' rodadas.</p>'});
 }
 
 export function registerDemonicPrison(enqueue,primary,applyMarker){

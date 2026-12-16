@@ -16,7 +16,7 @@ export function gazeAttack(item,target){
   if(item.type!=='Combate'||!item.actor||!target)return tactics;
   const attacker=item.actor.uuid,victim=target.uuid;
   return {
-    column:tactics.column+(activeGazes(target).some(gaze=>gaze.includeCaster||gaze.caster!==attacker)?2:0),
+    column:tactics.column+(activeGazes(target).filter(gaze=>gaze.includeCaster||gaze.caster!==attacker).map(gaze=>gaze.gazeBonus??2).sort((a,b)=>b-a)[0]??0),
     blocked:tactics.blocked||activeGazes(item.actor).some(gaze=>gaze.block&&gaze.caster===victim)
   };
 }
@@ -36,12 +36,12 @@ export async function endGazeTurn(combat,previous,current){
     const x=token=>token.x+scene.grid.size*token.width/2,y=token=>token.y+scene.grid.size*token.height/2;
     const distance=Math.hypot((x(source)-x(victim))*scene.grid.distance/scene.grid.size,
       (y(source)-y(victim))*scene.grid.distance/scene.grid.size,source.elevation-victim.elevation);
-    if(distance>=4)continue;
+    if(distance>=(gaze.gazeRadius??4))continue;
     const key=victim.actor.type==='NPC'?'eh_npc':'eh',value=victim.actor.system[key]?.value;
     if(!Number.isFinite(value)||value<=0)continue;
     const occurrence=combat.id+':'+previous.round+':'+previous.turn;
     if(gaze.effect.getFlag(MODULE_ID,'lastGazeTurn')===occurrence)continue;
     await gaze.effect.setFlag(MODULE_ID,'lastGazeTurn',occurrence);
-    await victim.actor.update({['system.'+key+'.value']:Math.max(0,value-4)});
+    await victim.actor.update({['system.'+key+'.value']:Math.max(0,value-(gaze.gazeLoss??4))});
   }
 }

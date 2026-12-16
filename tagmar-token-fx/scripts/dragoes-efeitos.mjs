@@ -2,7 +2,7 @@ import {MODULE_ID} from './core.mjs';
 import {dragonProfile} from './poderes-draconianos.mjs';
 import {center} from './resistance-areas.mjs';
 import {calendarNow} from './timers.mjs';
-import {beginSummon} from './summoning.mjs';
+import {beginSummon,resolveSummonForm} from './summoning.mjs';
 import {validLivingTarget} from './attack-aftermath.mjs';
 import {itemAttackResult} from './item-attack.mjs';
 import {attackToChat} from './attack-chat.mjs';
@@ -30,45 +30,45 @@ async function commitAura(source,applyMarker){
   const {actor,parent:scene}=source,state=source.getFlag(MODULE_ID,auraFlag),origin=center(source);
   if(!actor||!state||!origin)return;
   const scale=scene.grid.size/scene.grid.distance;
-  const power=dragonProfile(actor)?.item;
+  const power=dragonProfile(actor)?.item,fx=state.fx,radius=fx?.radius??1000;
   if(!power)return;
   const tokens=scene.tokens.filter(token=>token.actor&&token.actor.uuid!==actor.uuid);
   const next=new Map();
   for(const target of tokens){
     const point=center(target),previous=auraAt(target.actor,source.uuid);
-    const inside=!state.off&&point&&Math.hypot(point.x-origin.x,point.y-origin.y)<=1000*scale+0.001&&validLivingTarget(target.actor);
+    const inside=!state.off&&point&&Math.hypot(point.x-origin.x,point.y-origin.y)<=radius*scale+0.001&&(fx||validLivingTarget(target.actor));
     const seen=next.get(target.actor.uuid);
     if(seen!==undefined)continue;
     if(!inside){
       if(tokens.some(other=>other.id!==target.id&&other.actor?.uuid===target.actor.uuid&&center(other)&&
-        Math.hypot(center(other).x-origin.x,center(other).y-origin.y)<=1000*scale)&&!state.off)continue;
+        Math.hypot(center(other).x-origin.x,center(other).y-origin.y)<=radius*scale)&&!state.off)continue;
       if(previous)await previous.delete();
       continue;
     }
     const prior=state.seen.find(([id])=>id===target.actor.uuid)?.[1];
-    const passed=prior??await resistance(target.actor,25,'Magía',whisper(target));
+    const passed=prior??(fx?.roll===false?false:await resistance(target.actor,fx?.force??25,'Magía',whisper(target)));
     next.set(target.actor.uuid,passed);
     if(passed||previous)continue;
     const frenzy=state.mode==='raging';
-    await applyMarker(target.actor,power,{reviewedLevel:1,conditionStatus:frenzy?null:'fear',
-      combatModifier:frenzy?5:-5,skillModifier:frenzy?0:-5,
+    await applyMarker(target.actor,power,{reviewedLevel:1,conditionStatus:(fx?.fright??!frenzy)?'fear':null,
+      combatModifier:fx?.combat??(frenzy?5:-5),skillModifier:fx?.skill??(frenzy?0:-5),
       effectName:frenzy?'Dragão Fantasma · aura de fúria':'Dragão Fantasma · aura de medo',
-      effectCondition:'Enquanto permanecer na aura de 1 km',markerKey:source.uuid,
-      ghostDragonAura:{source:source.uuid},effectNote:frenzy?'Frenesi: ataque as pessoas ao redor.':'−5 nas ações. A mestragem conduz a queda da Moral.'
+      effectCondition:'Enquanto permanecer na aura de '+radius+' m',markerKey:source.uuid,
+      ghostDragonAura:{source:source.uuid},effectNote:fx?'A mesa conduz as reações à aura.':frenzy?'Frenesi: ataque as pessoas ao redor.':'−5 nas ações. A mestragem conduz a queda da Moral.'
     },target.object??{document:target},null,whisper(target));
   }
   if(state.off)await source.unsetFlag(MODULE_ID,auraFlag);
   else if(JSON.stringify([...next])!==JSON.stringify(state.seen))
     await source.setFlag(MODULE_ID,auraFlag,{...state,seen:[...next]});
 }
-async function setAura(source,mode,applyMarker){
+async function setAura(source,mode,applyMarker,fx){
   const previous=source.getFlag(MODULE_ID,auraFlag);
   if(previous){
     await source.setFlag(MODULE_ID,auraFlag,{...previous,off:true});
     await commitAura(source,applyMarker);
   }
   if(mode==='off')return;
-  await source.setFlag(MODULE_ID,auraFlag,{mode,seen:[]});
+  await source.setFlag(MODULE_ID,auraFlag,{mode,seen:[],...(fx?{fx}:{})});
   await commitAura(source,applyMarker);
 }
 async function phase(source,item,applyMarker,visible,context){
@@ -101,35 +101,43 @@ async function createUndead(item,scene,source,target,template,key,message,sender
 }
 export async function ghostDragonAction({item,c,source,scene,targetIds,sender,request,message,applyMarker}){
   if(dragonProfile(item.actor)?.kind!=='ghost')throw Error('Este poder pertence ao Dragão Fantasma.');
-  const mode=c.ghostDragonAction;
+  const mode=c.ghostDragonAction,fx=c.dragonFx;
   let summary;
   if(['fear','raging','off'].includes(mode)){
-    await setAura(source,mode,applyMarker);
-    summary=mode==='off'?'A aura foi encerrada.':'Aura ativa no raio de 1 km, com RM contra FA 25.';
+    await setAura(source,mode,applyMarker,fx);
+    summary=mode==='off'?'A aura foi encerrada.':'Aura ativa no raio de '+(fx?.radius??1000)+' m'+(fx?.roll===false?' sem RM.':' com RM contra FA '+(fx?.force??25)+'.');
   }else if(mode==='appear'||mode==='vanish'){
     await phase(source,item,applyMarker,mode==='appear',message);
     summary=mode==='appear'?'O dragão ficou visível.':'O dragão tornou-se invisível.';
   }else if(mode==='through'){
     const point=request.origin,{width,height}=source,origin=center(source),scale=scene.grid.size/scene.grid.distance;
-    if(!point||!origin||!scene.dimensions.rect.contains(point.x,point.y)||Math.hypot(point.x-origin.x,point.y-origin.y)>50*scale+0.001)
-      throw Error('Posicione o espectro dentro da cena, a até 50 m.');
+    const reach=c.scenePointRange;
+    if(!point||!origin||!scene.dimensions.rect.contains(point.x,point.y)||Number.isFinite(reach)&&Math.hypot(point.x-origin.x,point.y-origin.y)>reach*scale+0.001)
+      throw Error('Posicione o espectro dentro da cena'+(Number.isFinite(reach)?', a até '+reach+' m.':'.'));
     await source.update({x:Math.round(point.x-width*scene.grid.size/2),y:Math.round(point.y-height*scene.grid.size/2)},
       {animate:false,tagmarFxForcedMovement:true});
     summary='O dragão atravessou a matéria. Confirme o trajeto com a mestragem.';
   }else if(mode==='possession'){
     const target=scene.tokens.get(targetIds[0]);
-    if(!sender.isGM||!target?.actor||target.actor.uuid===item.actor.uuid||!validLivingTarget(target.actor)||spawned(target.uuid,'ghostDragonVictim'))
-      throw Error('A mestragem deve indicar uma criatura viva que ainda não se tornou Desalmado.');
-    const template=await undeadTemplate('desalmado comum');
-    if(await resistance(target.actor,30,'Magía',message.whisper))summary='A vítima passou na RM contra FA 30.';
+    if(!sender.isGM||!target?.actor||target.actor.uuid===item.actor.uuid||!fx&&!validLivingTarget(target.actor)||
+      fx?.spawn!==false&&spawned(target.uuid,'ghostDragonVictim')||marks(target.actor,t=>t?.markerKey==='ghost-possession').length)
+      throw Error('A mestragem deve marcar outra ficha sem possessão ativa.');
+    const force=fx?.force??30;
+    if(fx?.roll!==false&&await resistance(target.actor,force,'Magía',message.whisper))summary='A vítima passou na RM contra FA '+force+'.';
     else{
-      const result=await createUndead(item,scene,source,target,template,'ghostDragonVictim',message,sender);
+      const id=fx?.form?.trim();
+      const template=fx?.spawn===false?null:id?await resolveSummonForm(id.includes('.')?id:'Actor.'+id,sender):await undeadTemplate('desalmado comum');
+      const result=template?await createUndead(item,scene,source,target,template,'ghostDragonVictim',message,sender):null;
+      const hide=fx?.hide!==false&&!target.hidden;
       await applyMarker(target.actor,item,{reviewedLevel:1,effectName:'Possessão dracônica · alma despedaçada',
-        markerKey:'ghost-possession',effectCondition:'Até a restituição da alma',blocksSpells:true,blocksWeaponAttacks:true,
-        blocksTraining:true,blocksMovement:true,effectNote:'O Desalmado gerado ocupa o lugar deste corpo. A ficha original permanece disponível à mestragem.'
+        markerKey:'ghost-possession',effectCondition:c.effectCondition||'Até a restituição da alma',
+        blocksSpells:fx?.spells??true,blocksWeaponAttacks:fx?.attacks??true,
+        blocksTraining:fx?.training??true,blocksMovement:fx?.movement??true,
+        ...(fx&&hide?{ghostDragonPhase:{restore:target.uuid}}:{}),
+        effectNote:'A mesa conduz a restituição da alma.'
       },target.object,message.id,message.whisper);
-      await target.update({hidden:true});
-      summary='A alma foi despedaçada e surgiu '+esc(result.name)+'.';
+      if(hide)await target.update({hidden:true});
+      summary=result?'A alma foi despedaçada e surgiu '+esc(result.name)+'.':'Possessão aplicada.';
     }
   }else throw Error('Ação desconhecida.');
   await message.update({[status]:'done',content:'<p>'+summary+'</p>'});
@@ -172,6 +180,14 @@ export async function applyGhostDamage(actor,damage){
   return applied;
 }
 export function registerGhostDragons(enqueue,isGM,applyMarker){
+  Hooks.on('deleteActiveEffect',effect=>{
+    const uuid=timer(effect)?.ghostDragonPhase?.restore;
+    if(!uuid||!isGM())return;
+    void enqueue(async()=>{
+      const target=await fromUuid(uuid);
+      if(target?.hidden&&target.actor?.uuid===effect.parent?.uuid)await target.update({hidden:false});
+    });
+  });
   Hooks.on('updateToken',(token,change)=>{
     if(!isGM()||!['x','y','elevation'].some(key=>key in change))return;
     const sources=token.parent.tokens.filter(entry=>entry.getFlag(MODULE_ID,auraFlag));

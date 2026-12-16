@@ -2,7 +2,7 @@ export const BONUS_CHOICES=[
   ['EH','EH temporária'],['EF','EF temporária'],
   ...['INT','AUR','CAR','FOR','FIS','AGI','PER'].map(k=>[k,k]),
   ['ABS','Absorção máxima'],['DEF','Defesa'],['KMA','Karma máximo'],['VB','Velocidade base'],
-  ['RFIS','Resistência física'],['RMAG','Resistência à magia'],
+  ['INIT','Iniciativa'],['RFIS','Resistência física'],['RMAG','Resistência à magia'],
   ['COMBAT','Combate (colunas)'],['SKILL','Todas as habilidades (colunas)'],
   ['GROUP:profissional','Grupo · Profissional'],['GROUP:manobra','Grupo · Manobra'],
   ['GROUP:conhecimento','Grupo · Conhecimento'],['GROUP:subterfugio','Grupo · Subterfúgio'],
@@ -22,5 +22,5 @@ export function bonusEntries(config){
 }
 export const bonusTotal=(config,attribute)=>bonusEntries(config).filter(r=>r.attribute===attribute).reduce((n,r)=>n+r.value,0);
 export const hasBonuses=config=>bonusEntries(config).some(r=>r.value!==0);
-export const nativeBonuses=config=>bonusEntries(config).filter(r=>!['EH','EF','COMBAT','SKILL','SKILL_NAME','SKILL_TRAIN'].includes(r.attribute)&&!r.attribute.startsWith('GROUP:')&&r.value!==0);
+export const nativeBonuses=config=>bonusEntries(config).filter(r=>!['EH','EF','INIT','COMBAT','SKILL','SKILL_NAME','SKILL_TRAIN'].includes(r.attribute)&&!r.attribute.startsWith('GROUP:')&&r.value!==0);
 export const bonusLabel=key=>BONUS_CHOICES.find(([k])=>k===key)?.[1]??key;

@@ -66,15 +66,15 @@ export function prepareWall(scene,source,request,profile,range){
   for(const {start,end} of segments){
     if([start,end].some(point=>!rect.contains(point.x,point.y)||Math.hypot(point.x-from.x,point.y-from.y)>range*scale+0.001))
       throw Error('Toda a extensão da muralha precisa ficar dentro da cena e do alcance.');
-    if(scene.tokens.some(token=>eligible(token)&&altitude(token)>=height&&altitude(token)<height+6&&
-      pointDistance(center(token),start,end)<1.5*scale))
+    if(scene.tokens.some(token=>eligible(token)&&altitude(token)>=height&&altitude(token)<height+(profile.wallHeight??6)&&
+      pointDistance(center(token),start,end)<(profile.wallDepth??3)/2*scale))
       throw Error('A muralha não pode ocupar o espaço de uma criatura com aura.');
   }
   return {...profile,scene:scene.id,height,scale,segments:segments.map(segment=>({...segment,ef:profile.ef}))};
 }
 
 function drawingFor(segment,wall,cast,index){
-  const {start:a,end:b}=segment,dx=b.x-a.x,dy=b.y-a.y,unit=Math.hypot(dx,dy),width=1.5*wall.scale;
+  const {start:a,end:b}=segment,dx=b.x-a.x,dy=b.y-a.y,unit=Math.hypot(dx,dy),width=(wall.wallDepth??3)/2*wall.scale;
   const x=-dy/unit*width,y=dx/unit*width;
   const corners=[{x:a.x+x,y:a.y+y},{x:b.x+x,y:b.y+y},{x:b.x-x,y:b.y-y},{x:a.x-x,y:a.y-y}];
   const minX=Math.min(...corners.map(p=>p.x)),minY=Math.min(...corners.map(p=>p.y));
@@ -121,9 +121,11 @@ export function crossingWalls(token,destination){
   if(samePoint(from,to))return [];
   return activeWalls(token.parent).flatMap(entry=>{
     const {wall}=entry,elevation=altitude(token);
-    if(elevation<wall.height||elevation>=wall.height+6)return [];
-    const crossed=wall.segments.filter(segment=>crossesBand(from,to,segment,1.5*wall.scale));
-    return crossed.length?[{...entry,blocked:crossed.some(segment=>segment.ef>0)}]:[];
+    if(elevation<wall.height||elevation>=wall.height+(wall.wallHeight??6))return [];
+    const crossed=wall.segments.filter(segment=>crossesBand(from,to,segment,(wall.wallDepth??3)/2*wall.scale));
+    const intact=crossed.some(segment=>segment.ef>0);
+    if(wall.crossDamage!=null)return intact?[{...entry,blocked:false}]:[];
+    return crossed.length?[{...entry,blocked:intact}]:[];
   });
 }
 
@@ -135,12 +137,32 @@ async function moveThroughWall(message){
     !Number.isFinite(to?.x)||!Number.isFinite(to?.y)||!canvas.dimensions.sceneRect.contains(to.x,to.y)||!samePoint(pos(token),request.origin))
     throw Error('Confira a posição e a permissão sobre o token, na cena aberta pela mestragem.');
   const loss=await commitWallMovement(token,to);
-  return esc(token.name)+(loss?' atravessou e perdeu '+loss+' de EF.':' se deslocou.');
+  if(loss===null)return esc(token.name)+' permaneceu no lugar.';
+  return esc(token.name)+(loss?' atravessou e sofreu '+loss+' de dano.':' se deslocou.');
 }
 
 export async function commitWallMovement(token,to,options={}){
   const crossed=crossingWalls(token,to);
   if(crossed.some(entry=>entry.blocked))throw Error('A muralha bloqueia o caminho. Abra uma passagem ou contorne por cima ou por baixo.');
+  let scratches=0;
+  const initial=pos(token);
+  for(const {wall} of crossed){
+    if(wall.crossDamage==null)continue;
+    const decision=await foundry.applications.api.DialogV2.wait({
+      window:{title:'Parede de Espinhos'},rejectClose:false,
+      content:'<p>'+esc(token.name)+' · Escapar (Difícil, penalidade '+wall.escapePenalty+'). Confirme a decisão da mesa.</p>',
+      buttons:[
+        {action:'escape',label:'Passou',callback:()=>'escape'},
+        {action:'cross',label:'Atravessar com '+wall.crossDamage+' de dano',callback:()=>'cross'},
+        {action:'stay',label:'Permanecer',default:true,callback:()=>'stay'}
+      ]
+    });
+    if(!['escape','cross'].includes(decision))return null;
+    if(decision==='cross')scratches+=wall.crossDamage;
+  }
+  if(!samePoint(initial,pos(token))||crossed.some(e=>e.wall.crossDamage!=null)&&
+    crossingWalls(token,to).map(e=>e.effect.uuid).join()!==crossed.map(e=>e.effect.uuid).join())
+    throw Error('A cena mudou durante a decisão. Confira o caminho novamente.');
   await token.update(to,{...options,tagmarWallResolved:true,animate:false});
   if(!samePoint(pos(token),to))throw Error('O deslocamento foi interrompido por outro efeito.');
   const loss=crossed.reduce((total,entry)=>total+entry.wall.crossing,0);
@@ -149,7 +171,8 @@ export async function commitWallMovement(token,to,options={}){
     if(!Number.isFinite(energy))throw Error('A criatura cruzou a muralha. Confira sua EF para descontar '+loss+'.');
     await token.actor.update({['system.'+key+'.value']:energy-loss});
   }
-  return loss;
+  if(scratches)await token.actor._aplicarDano({valor:scratches,isCura:false,curaTipo:null,isCritico:false},token.object);
+  return loss+scratches;
 }
 
 export function registerSpellWalls(enqueue,primary){
@@ -183,7 +206,7 @@ export function registerSpellWalls(enqueue,primary){
     void enqueue(async()=>{
       const drawings=scene.drawings.filter(doc=>doc.getFlag(MODULE_ID,'wallCast')===wall.cast);
       if(!drawings.length)return;
-      if(!deleted&&state.expired&&wall.element==='thorn')
+      if(!deleted&&state.expired&&wall.element==='thorn'&&wall.crossDamage==null)
         await scene.updateEmbeddedDocuments('Drawing',drawings.map(doc=>({_id:doc.id,fillColor:'#b45b82',fillAlpha:0.28,
           ['flags.'+MODULE_ID+'.wallCast']:null})));
       else await scene.deleteEmbeddedDocuments('Drawing',drawings.map(doc=>doc.id));

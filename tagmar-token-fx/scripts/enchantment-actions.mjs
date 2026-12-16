@@ -56,7 +56,7 @@ export async function prepareEnchantment(item,c,scene,ids,pick,native){
   let cost=null,edit=null;
   if(c.enchantment==='break'){
     const level=effectLevel(effect,state,original);
-    if(!Number.isSafeInteger(level)||level>c.reviewedLevel)throw Error('O nível de Quebra de Encantos é insuficiente ou o nível original não está registrado.');
+    if(!Number.isSafeInteger(level)||level>(c.breakLevel??c.reviewedLevel))throw Error('O nível de Quebra de Encantos é insuficiente ou o nível original não está registrado.');
     if(!own){
       const known=knownLevel(item.actor,original.name);
       const permanent=state.madePermanent||/permanente|até quebra de encantos/i.test(state.condition??'');

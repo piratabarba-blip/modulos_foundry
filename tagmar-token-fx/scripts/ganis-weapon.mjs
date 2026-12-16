@@ -1,3 +1,4 @@
+import {fxEnabled} from './fx-enabled.mjs';
 import {MODULE_ID} from './core.mjs';
 
 const normalized=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
@@ -19,16 +20,17 @@ function weaponProfile(weapon){
     ...(weapon.actor.type==='NPC'&&Number(nivel)>0?{npcRank:Number(nivel)}:{})};
 }
 
+const lab=()=>fxEnabled();
 function trained(weapon){
   return weapon.type==='Combate'&&groups.has(weapon.system.tipo)&&!weapon.getFlag(MODULE_ID,'conjuredWeapon')&&
-    ganisWeaponRank(weapon.actor,weaponProfile(weapon))>0;
+    (lab()||ganisWeaponRank(weapon.actor,weaponProfile(weapon))>0);
 }
 
 export function ganisWeaponField(item,rule,escape){
   if(!rule.ganisWeapon)return '';
   const options=item.actor.items.filter(trained).map(weapon=>
     '<option value="'+escape(weapon.id)+'">'+escape(weapon.name)+'</option>');
-  return '<label>Arma que o evocador sabe manejar<select data-ganis-weapon required><option value="">Escolha uma arma</option>'+options.join('')+'</select></label>';
+  return '<label>Arma de referência<select data-ganis-weapon required><option value="">Escolha uma arma</option>'+options.join('')+'</select></label>';
 }
 
 export function weaponMeleeReach(weapon){
@@ -36,20 +38,21 @@ export function weaponMeleeReach(weapon){
   const reachText=normalized(weapon.system.descricao).match(/alcance corporal por raca:\s*([^<]*(?:<[^>]+>[^<]*)*)/i)?.[1]??'';
   const matches=[...reachText.matchAll(/(?:^|[;>])\s*(pequenino|anao|elfo|meio[- ]elfo|humano)\s+(x|\d+(?:[,.]\d+)?)\s*m?/g)];
   const reach=matches.find(match=>match[1].replace(' ','-')===race)?.[2];
-  if(reach==='x')throw Error('O tamanho dessa arma é incompatível com a raça da ficha.');
+  if(reach==='x'&&!lab())throw Error('O tamanho dessa arma é incompatível com a raça da ficha.');
   return metres(reach)||2;
 }
 
 export function ganisAttacks(actor,id,attack){
   const weapon=typeof id==='string'?actor.items.get(id):null;
   if(!weapon||!trained(weapon))throw Error('Escolha na ficha uma arma que o evocador sabe manejar.');
-  const range=weaponMeleeReach(weapon);
-  const ranged=metres(weapon.system.alcance),profile=weaponProfile(weapon);
+  const custom=attack.unlimitedRange||attack.inheritReach===false;
+  const range=custom?attack.range:weaponMeleeReach(weapon);
+  const ranged=custom&&rangedGroups.has(weapon.system.tipo)?attack.range:metres(weapon.system.alcance),profile=weaponProfile(weapon);
   const base={...attack,weaponProfile:profile,label:weapon.name+' de '+attack.material};
   if(rangedGroups.has(profile.tipo)){
-    if(!ranged)throw Error('Informe o alcance à distância na arma de referência.');
+    if(!ranged&&!custom)throw Error('Informe o alcance à distância na arma de referência.');
     return [{...base,range:ranged,projectile:true}];
   }
   const melee={...base,range};
-  return ranged?[melee,{...base,label:base.label+' · arremesso',range:ranged,projectile:true}]:[melee];
+  return ranged?[melee,{...base,label:base.label+' · arremesso',range:custom?range:ranged,projectile:true}]:[melee];
 }

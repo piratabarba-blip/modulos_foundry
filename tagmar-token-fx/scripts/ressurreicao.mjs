@@ -18,6 +18,15 @@ export function prepareDivineReturnPayment(cost,extra){
 
 export function validateDeathRite(actor,rite,elapsed,level){
   if(!['Personagem','NPC'].includes(actor?.type))throw Error('Marque a ficha da pessoa ou criatura falecida.');
+  if(rite.kind==='martyr'&&rite.fx){
+    const ef=actor.system[efKey(actor)],stage=Number(actor.system.estagio),battle=actor.getFlag(MODULE_ID,'lastBattle');
+    if(!Number.isFinite(ef?.value)||ef.value>fatalEF&&!actor.statuses.has(defeated()))throw Error('Marque uma ficha falecida.');
+    if(!Number.isSafeInteger(elapsed)||elapsed<0)throw Error('Confira os dias desde a morte.');
+    if(!Number.isInteger(stage)||stage<0||!Number.isFinite(ef.max)||ef.max<=0)throw Error('Confira Estágio e EF máxima na ficha.');
+    const loss=rite.loss*Math.floor(elapsed/rite.period);
+    return {ef,stage:Math.min(stage,Math.max(rite.min,stage-loss)),restore:Math.ceil(ef.max*rite.pool/100),
+      clearBattle:battle?.status==='fallen'};
+  }
   if(sacrificeBodyUnavailable(actor))throw Error('O corpo foi levado por Selimom.');
   if(['revive','martyr'].includes(rite.kind)&&reducedByCruine(actor))throw Error('O veredicto de Cruine impede a ressurreição.');
   const ef=actor.system[efKey(actor)];
@@ -73,7 +82,7 @@ export async function applyDeathRite({item,target,rite,plan,level,message,applyM
   const wasDefeated=actor.statuses.has(defeated());
   if(wasDefeated)await actor.toggleStatusEffect(defeated(),{active:false});
   try{
-    await actor.update({[efPath]:martyr?plan.ef.max:-15,[flag]:null,...(plan.lastBattle?{['flags.'+MODULE_ID+'.-=lastBattle']:null}:{}),...(martyr?{'system.estagio':plan.stage}:{})});
+    await actor.update({[efPath]:martyr?(plan.restore??plan.ef.max):-15,[flag]:null,...(plan.lastBattle||plan.clearBattle?{['flags.'+MODULE_ID+'.-=lastBattle']:null}:{}),...(martyr?{'system.estagio':plan.stage}:{})});
   }catch(error){
     if(wasDefeated&&actor.system[efKey(actor)]?.value<=fatalEF)
       await actor.toggleStatusEffect(defeated(),{active:true});
@@ -81,7 +90,7 @@ export async function applyDeathRite({item,target,rite,plan,level,message,applyM
   }
   const obsolete=actor.effects.filter(effect=>['resurrection-soul','resurrection-words'].includes(timerOf(effect)?.markerKey));
   if(obsolete.length)await actor.deleteEmbeddedDocuments('ActiveEffect',obsolete.map(effect=>effect.id));
-  return martyr?'Corpo restaurado, EF completa e Estágio '+plan.stage+'. A mesa encerra ferimentos críticos registrados fora da EF.'
+  return martyr?'Corpo restaurado, '+(plan.restore??plan.ef.max)+' EF e Estágio '+plan.stage+'. A mesa encerra ferimentos críticos registrados fora da EF.'
     :'Alvo vivo e estabilizado com −15 de EF.';
 }
 

@@ -15,7 +15,7 @@ const active=effect=>!effect.disabled&&!effect.isSuppressed&&!timer(effect)?.exp
 const defeated=actor=>actor.statuses.has(CONFIG.specialStatusEffects?.DEFEATED??'dead')||actor.statuses.has('unconscious');
 
 export function badLuckDifficulty(actor){
-  return actor?.effects?.some(effect=>timer(effect)?.badLuck?.difficulty&&active(effect))?1:0;
+  return Math.max(0,...Array.from(actor?.effects??[],effect=>active(effect)?Number(timer(effect)?.badLuck?.difficulty)||0:0));
 }
 
 async function checkLock(actor){
@@ -46,12 +46,12 @@ async function savingThrow(token,item,rule,force,whisper){
 }
 async function affect({item,token,rule,level,force,clock,endsAt,damage,whisper,id,applyMarker}){
   const actor=token.actor;
-  if(await savingThrow(token,item,{reviewedLevel:level},force,whisper))return 'O alvo resistiu.';
+  if(rule.resist!==false&&await savingThrow(token,item,{reviewedLevel:level},force,whisper))return 'O alvo resistiu.';
   if(damage>0)await actor._aplicarDano({valor:damage,isCura:false,curaTipo:null,isCritico:false},token.object??token);
   const combat=rule.mode==='combat',blocks=rule.noAttack?{blocksWeaponAttacks:true}:rule.cough?{blocksTraining:true,blocksSpells:true}:{};
   await applyMarker(actor,item,{
     effectName:'Azar '+level+(combat?' · descontrole':''),reviewedLevel:level,markerKey:'azar:'+item.uuid,
-    combatModifier:-(rule.penalty??0),skillModifier:-(rule.penalty??0),badLuck:{difficulty:rule.difficulty??0,
+    combatLimitRounds:rule.combatLimitRounds,combatModifier:-(rule.penalty??0),skillModifier:-(rule.penalty??0),badLuck:{difficulty:rule.difficulty??0,
       lock:combat&&rule.penalty?id:null},effectNote:rule.note,...blocks
   },token.object??token,id,whisper,{clock,endsAt});
   if(combat&&rule.penalty)await item.actor.setFlag(MODULE_ID,lock,{actor:actor.uuid,id});
@@ -71,14 +71,15 @@ export async function resolveBadLuck({item,c,target,scene,source,message,karma,r
   await message.update({[status]:'running'});
   await pay(item.actor,karma);
   let text;
-  if(combat){
+  const delayRounds=rule.delayRounds??2;
+  if(combat||delayRounds===0){
     text=await affect({item,token:target,rule,level,force,clock,endsAt:now+secondsFor(c),damage,whisper,id,applyMarker});
   }else{
-    const pending={id,rule,level,force,delay:now+30,seconds:secondsFor(c),sceneId:scene.id,
+    const pending={id,rule,level,force,delay:now+15*delayRounds,seconds:secondsFor(c),sceneId:scene.id,
       casterId:source.id,targetId:target.id,whisper};
     await applyMarker(item.actor,item,{effectName:'Azar · evocando',reviewedLevel:level,markerKey:'azar-pendente',
-      effectNote:'A RM será resolvida depois das duas rodadas de evocação.',badLuckPending:pending},source.object,id,whisper,{clock,endsAt:pending.delay});
-    text='Evocação em duas rodadas.';
+      effectNote:'O efeito será resolvido após '+delayRounds+' rodada(s) de evocação.',badLuckPending:pending},source.object,id,whisper,{clock,endsAt:pending.delay});
+    text='Evocação em '+delayRounds+' rodada(s).';
   }
   await message.update({[status]:'done',content:'<p><strong>Azar '+level+'</strong> · '+esc(text)+'</p>'});
 }

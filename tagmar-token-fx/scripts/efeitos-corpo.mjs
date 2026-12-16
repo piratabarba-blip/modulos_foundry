@@ -8,6 +8,15 @@ export function animalArmor(config,actor,caster){
   const armor=actor.items.some(item=>item.type==='Defesa'&&(actor.type==='NPC'||item.system.equipado)&&
     (Number(item.system.absorcao)>0||item.system.defesa_base?.tipo));
   const bonuses=[];
+  if(config.animalArmor.edited){
+    const a=full?config.animalArmor:config.animalArmor.other;
+    if(armor&&a.defense)bonuses.push({attribute:'DEF',value:a.defense});
+    const natural=!armor&&a.category!=='none'?{category:a.category,value:a.value}:null;
+    const description=armor?'Defesa +'+a.defense:natural?'Defesa natural '+a.category+a.value:'Defesa natural a critério da mesa';
+    return {...config,bonuses,naturalArmorDefense:natural,
+      protectionPool:a.absorption?{kind:'typed-armor',filter:config.animalArmor.filter,max:a.absorption}:null,
+      effectNote:(full?'Totem principal':'Totem secundário')+' · '+description+' · absorção '+a.absorption+'. '+config.effectNote};
+  }
   const protectionPool={kind:'typed-armor',filter:'physicalArmor',max:full?absorption:absorption/2};
   if(armor&&defense)bonuses.push({attribute:'DEF',value:full?defense:defense/2});
   return {...config,bonuses,protectionPool,
@@ -37,7 +46,7 @@ export async function toggleWildMovement(effect){
   switching.add(effect.uuid);
   try{
     const mode=timer.wildMovement.mode==='walk'?'run':'walk';
-    const value=timer.wildMovement.walk*(mode==='run'?2:1);
+    const value=mode==='run'?(timer.wildMovement.run??timer.wildMovement.walk*2):timer.wildMovement.walk;
     const prefix='flags.'+MODULE_ID+'.spellTimer';
     const bonuses=timer.bonuses.filter(entry=>entry.attribute!=='VB');
     await effect.update({[prefix+'.wildMovement.mode']:mode,[prefix+'.bonuses']:[...bonuses,{attribute:'VB',value}]});

@@ -46,7 +46,8 @@ export function validateWrathRevival(actor,kind,caster){
 
 export function wrathPersuasion(item,opponent){
   if(!opponent||item.type!=='Habilidade'||fold(item.name)!=='persuasao')return 0;
-  return active(opponent).some(effect=>mark(effect).tier===3&&mark(effect).caster===item.actor.uuid)?5:0;
+  const effect=active(opponent).find(e=>mark(e).tier===3&&mark(e).mode==='instant'&&mark(e).caster===item.actor.uuid);
+  return effect?(mark(effect).fx?.persuasion??5):0;
 }
 
 export async function allowWrathAction(item){
@@ -54,18 +55,18 @@ export async function allowWrathAction(item){
   if(!present(actor)||!['Habilidade','Magia','Tecnica_Combate','Combate'].includes(item.type))return true;
   for(const effect of active(actor)){
     const row=mark(effect);
-    if(row.mode!=='instant'||row.tier!==5&&row.tier!==7)continue;
+    if(row.fx?.rf===false||row.mode!=='instant'||row.tier!==5&&row.tier!==7)continue;
     const combat=game.combats.find(fight=>fight.started&&fight.combatants.some(member=>member.actor?.uuid===actor.uuid));
     const stamp=combat?combat.id+'-'+combat.round+'-'+combat.turn:Math.floor(game.time.worldTime/roundSeconds);
     const prior=actionRolls.get(effect.uuid);
-    if(row.tier===5&&prior?.stamp===stamp){
+    if((row.fx?.perTurn??(row.tier===5))&&prior?.stamp===stamp){
       if(!prior.allowed)ui.notifications.warn('A Ira Divina impede esta ação neste turno.');
       if(!prior.allowed)return false;
       continue;
     }
     const whisper=game.users.filter(user=>user.isGM||actor.testUserPermission(user,'OWNER')).map(user=>user.id);
     const result=await actor._rollResistencia(row.fa,'Física',{whisper});
-    if(row.tier===5)actionRolls.set(effect.uuid,{stamp,allowed:result?.success===true});
+    if(row.fx?.perTurn??(row.tier===5))actionRolls.set(effect.uuid,{stamp,allowed:result?.success===true});
     if(result?.success!==true){ui.notifications.warn('A Ira Divina impede esta ação.');return false;}
   }
   return true;
@@ -76,10 +77,14 @@ function battleStart(scene,target){
   return fight?{combat:fight.id,round:fight.round}:null;
 }
 
-function instantTargets(scene,source,ids,tier,subject,rebound){
+function instantTargets(scene,source,ids,tier,subject,rebound,fx){
   if(rebound)return [source];
   const selected=ids.map(id=>scene.tokens.get(id)).filter(token=>token?.id!==source.id&&present(token?.actor));
   const distinct=[...new Map(selected.map(token=>[token.actor.uuid,token])).values()];
+  if(fx){
+    if(!distinct.length||fx.limit&&distinct.length>fx.limit)throw Error(fx.limit?'Marque de 1 a '+fx.limit+' alvos.':'Marque um alvo.');
+    return distinct;
+  }
   if(tier===5){
     const enemies=String(subject??'').split('|')[1]?.split(',').map(fold).filter(Boolean)??[];
     const primary=distinct.filter(token=>enemies.includes(fold(token.name)));
@@ -92,33 +97,34 @@ function instantTargets(scene,source,ids,tier,subject,rebound){
 }
 
 async function ritual({item,c,scene,source,request,record,sender,message,karma,pay,applyMarker}){
-  const tier=c.reviewedLevel,where=request.origin;
-  if(!sender.isGM||!where||!Number.isFinite(where.x)||!Number.isFinite(where.y))
+  const tier=c.reviewedLevel,where=request.origin,w=c.wrathFx,r=w?.radius??radius[tier],duration=w?.duration??7,unit=w?.unit??'days';
+  if((!w&&!sender.isGM)||!where||!Number.isFinite(where.x)||!Number.isFinite(where.y))
     throw Error('A mestragem deve confirmar o ponto e a condição do ritual.');
   const [reason,omen,scope]=String(record?.subject??'').split('|').map(value=>value.trim());
-  if(!reason||!omen||!scope)throw Error('Informe o motivo, a praga e a condição dos afetados ou poupados.');
-  const text=plagues[tier]+' · '+omen+'. Condição: '+scope+'.';
-  const data={tier,mode:'ritual',caster:item.actor.uuid,scene:scene.id,x:where.x,y:where.y,radius:radius[tier],scope,reason,omen};
+  if(!w&&(!reason||!omen||!scope))throw Error('Informe o motivo, a praga e a condição dos afetados ou poupados.');
+  const text=w?plagues[tier]:plagues[tier]+' · '+omen+'. Condição: '+scope+'.';
+  const data={tier,mode:'ritual',caster:item.actor.uuid,scene:scene.id,x:where.x,y:where.y,radius:r,...(w?{}:{scope,reason,omen})};
   await pay(item.actor,karma);
-  await applyMarker(item.actor,item,{reviewedLevel:tier,markerKey:message.id,duration:7,unit:'days',
+  await applyMarker(item.actor,item,{reviewedLevel:tier,markerKey:message.id,duration,unit,
     effectName:'Ira Divina · ritual',effectNote:text,divineWrath:data},source.object,message.id,message.whisper);
   if(tier===3){
     const scale=scene.grid.size/scene.grid.distance;
-    for(const token of (request.terrainKnown??[]).map(id=>scene.tokens.get(id))){
+    for(const token of [...new Set(request.terrainKnown??[])].map(id=>scene.tokens.get(id))){
       if(!token?.actor||token.id===source.id||!present(token.actor)||
-         Number(token.actor.system[token.actor.type==='NPC'?'eh_npc':'eh']?.max)>0)continue;
+         !w&&Number(token.actor.system[token.actor.type==='NPC'?'eh_npc':'eh']?.max)>0)continue;
       const position=center(token);
-      if(!position||!Number.isFinite(scale)||scale<=0||Math.hypot(position.x-where.x,position.y-where.y)>scale*radius[tier])continue;
-      await applyMarker(token.actor,item,{reviewedLevel:tier,markerKey:message.id,duration:7,unit:'days',moraleBonus:-3,
-        conditionStatus:'fear',effectName:'Ira Divina · terror na região',effectNote:'Apavorado. −3 colunas de Moral.'},token.object,message.id,message.whisper);
+      if(!position||!Number.isFinite(scale)||scale<=0||Math.hypot(position.x-where.x,position.y-where.y)>scale*r)continue;
+      await applyMarker(token.actor,item,{reviewedLevel:tier,markerKey:message.id,duration,unit,moraleBonus:w?.morale??-3,
+        ...(w?.fear===false?{}:{conditionStatus:'fear'}),effectName:'Ira Divina · terror na região',effectNote:'Moral '+(w?.morale??-3)+'.'},token.object,message.id,message.whisper);
     }
   }
-  await report(message,'<p>'+esc(text)+' Raio de '+radius[tier]+' m por sete dias.</p>');
+  await report(message,'<p>'+esc(text)+' Raio de '+r+' m.</p>');
 }
 
 export async function resolveDivineWrath(ctx){
   const {item,c,scene,source,targetIds,sender,record,message,karma,pay,applyMarker}=ctx,tier=c.reviewedLevel;
-  if(!sender.isGM||!record?.subject)throw Error('A mestragem deve confirmar a ofensa e a proporcionalidade da Ira Divina.');
+  const w=c.wrathFx;
+  if(!w&&(!sender.isGM||!record?.subject))throw Error('A mestragem deve confirmar a ofensa e a proporcionalidade da Ira Divina.');
   if(c.divineWrath==='cancel'){
     const token=scene.tokens.get(targetIds[0]),actor=token?.actor;
     const effect=actor&&active(actor).find(effect=>mark(effect).tier===9&&mark(effect).phase==='tests'&&mark(effect).caster===item.actor.uuid);
@@ -129,30 +135,32 @@ export async function resolveDivineWrath(ctx){
   }
   if(!karma)throw Error('Confira o Karma para evocar Ira Divina.');
   if(c.divineWrath==='ritual')return ritual(ctx);
-  const [reason]=record.subject.split('|');
-  if(!reason.trim())throw Error('Informe o motivo da Ira Divina.');
-  const targets=instantTargets(scene,source,targetIds,tier,record.subject,c.divineWrath==='rebound');
+  const [reason]=String(record?.subject??'').split('|');
+  if(!w&&!reason.trim())throw Error('Informe o motivo da Ira Divina.');
+  const targets=instantTargets(scene,source,targetIds,tier,record?.subject,c.divineWrath==='rebound',w);
   await pay(item.actor,karma);
   const results=[];
   for(const target of targets){
     const actor=target.actor;
-    const resist=await spellResistance(actor,karma.force,'Magía',{whisper:message.whisper,card:message});
+    const resist=w?.rm===false?{success:false}:await spellResistance(actor,karma.force,'Magía',{whisper:message.whisper,card:message});
     if(typeof resist?.success!=='boolean')throw Error('A RM do alvo não retornou resultado.');
-    results.push('<p><strong>'+esc(target.name)+':</strong> '+(resist.success?'Passou na RM.':'Falhou na RM.')+'</p>');
+    results.push('<p><strong>'+esc(target.name)+':</strong> '+(w?.rm===false?'Sem RM inicial.':resist.success?'Passou na RM.':'Falhou na RM.')+'</p>');
     if(resist.success)continue;
     const normalizedDeity=fold(deity(item.actor));
-    const data={tier,mode:'instant',caster:item.actor.uuid,deity:normalizedDeity,fa:karma.force,whisper:message.whisper,
+    const data={tier,mode:'instant',...(w?{fx:w}:{}),caster:item.actor.uuid,deity:normalizedDeity,fa:karma.force,whisper:message.whisper,
       ...(tier===9?{phase:'tests',count:0,start:clock(),token:target.uuid,combat:battleStart(scene,target)}:{})};
     const markerKey=message.id+'-'+target.id;
-    await applyMarker(actor,item,{reviewedLevel:tier,markerKey,effectName:'Ira Divina '+tier,effectNote:notes[tier],divineWrath:data,
-      ...(tier===9?{effectCondition:'Até concluir duas rodadas de RM',conditionStatus:'prone',blocksMovement:true,
+    await applyMarker(actor,item,{reviewedLevel:tier,markerKey,effectName:'Ira Divina '+tier,effectNote:w?.note??notes[tier],divineWrath:data,
+      ...(w?(tier===9?{effectCondition:'Até concluir os testes de RM',...(w.prone?{conditionStatus:'prone'}:{}),
+        blocksMovement:w.immobile,blocksSpells:w.magic,blocksTraining:w.training,blocksWeaponAttacks:w.weapon}:
+        {duration:w.duration,unit:w.unit}):tier===9?{effectCondition:'Até concluir duas rodadas de RM',conditionStatus:'prone',blocksMovement:true,
         blocksSpells:true,blocksTraining:true,blocksWeaponAttacks:true}:tier===5?{duration:2,unit:'rounds'}:{duration:1,unit:'days'}),
-      ...(tier===1?{combatModifier:-3,skillModifier:-3,resistanceModifier:-3}:{}),
-      ...(tier===3?{conditionStatus:'fear'}:{})},target.object,message.id,message.whisper);
+      ...(tier===1?{combatModifier:w?.combat??-3,skillModifier:w?.skill??-3,resistanceModifier:w?.resistance??-3}:{}),
+      ...(tier===3&&w?.fear!==false?{conditionStatus:'fear'}:{})},target.object,message.id,message.whisper);
     if(tier===7){
       const effect=active(actor).find(effect=>timer(effect).markerKey===markerKey);
       const changes=['system.vb','system.v_base'].filter(key=>Number.isFinite(foundry.utils.getProperty(actor,key)))
-        .map(key=>({key,mode:1,value:'0.5',priority:30}));
+        .map(key=>({key,mode:1,value:String((w?.movement??50)/100),priority:30}));
       if(effect&&changes.length)await effect.update({changes:[...effect.changes,...changes]});
     }
   }
@@ -165,13 +173,19 @@ async function advanceLastWrath(actor,effect,item,applyMarker){
   const fight=state.combat&&game.combats.get(state.combat.combat);
   const round=fight?.started?fight.round-state.combat.round:Math.floor((clock()-state.start)/roundSeconds);
   if(round<=state.count||!token||!item)return;
-  while(state.count<Math.min(2,round)){
+  const rounds=state.fx?.rounds??2;
+  while(state.count<Math.min(rounds,round)){
     const count=state.count+1;
     const resist=await spellResistance(actor,state.fa,'Magía',{whisper:state.whisper});
     if(typeof resist?.success!=='boolean')throw Error('A RM de Ira Divina não retornou resultado.');
     if(!resist.success){
+      if(state.fx?.lethal===false){
+        await effect.delete();
+        await announce(esc(actor.name)+' falhou na RM. A mesa decide o desfecho.',state.whisper);
+        return;
+      }
       await actor.update({[efKey(actor)]:Math.min(-16,Number(foundry.utils.getProperty(actor,efKey(actor)))),
-        [path+deadFlag]:{deity:state.deity,caster:state.caster}});
+        [path+deadFlag]:{deity:state.fx?'':state.deity,caster:state.caster}});
       await actor.toggleStatusEffect(CONFIG.specialStatusEffects?.DEFEATED??'dead',{active:true});
       await effect.delete();
       await announce(esc(actor.name)+' falhou na RM e morreu pela Ira Divina.',state.whisper);
@@ -180,14 +194,15 @@ async function advanceLastWrath(actor,effect,item,applyMarker){
     state={...state,count};
     await effect.update({[path+'spellTimer.divineWrath.count']:count});
   }
-  if(state.count===2){
+  if(state.count===rounds){
+    if(state.fx?.limb===false){await effect.delete();return}
     const limb=(await new Roll('1d4').evaluate()).total;
     const label=['','Braço direito','Braço esquerdo','Perna direita','Perna esquerda'][limb];
     await applyMarker(actor,item,{reviewedLevel:9,markerKey:effect.id+'-limb',effectName:'Ira Divina · '+label,
       effectCondition:'Permanente',effectNote:label+' perdeu o funcionamento. A mesa conduz as ações que dependem do membro.',
       divineWrath:{...state,phase:'limb',limb:label}},token.object,effect.id,state.whisper);
     await effect.delete();
-    await announce(esc(actor.name)+' resistiu às duas RM e perdeu o funcionamento do membro: '+esc(label)+'.',state.whisper);
+    await announce(esc(actor.name)+' passou nos testes de RM e perdeu o funcionamento do membro: '+esc(label)+'.',state.whisper);
   }
 }
 
