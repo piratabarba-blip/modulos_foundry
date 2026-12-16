@@ -64,8 +64,9 @@ export async function mount(root,actorId='players'){
     <div class="su-filters"><label>Fichas<select data-scope>${opt('players','Todos os personagens',actorId)}${opt('all','Personagens e NPCs',actorId)}${actors.map(a=>opt(a.id,a.name+(a.type==='NPC'?' · NPC':''),actorId)).join('')}</select></label>
     <label>Buscar<input data-search type="search" placeholder="Magia ou personagem"></label>
     <label>Exibir<select data-filter><option value="all">Todas as magias</option><option value="learned">Nível 1 ou maior</option><option value="review">Sem regra do sistema</option><option value="custom">FX personalizados</option><option value="marked">Selecionadas</option></select></label></div>
-    <p>Abra o nome para comparar os textos. <b>Só automação</b> mantém o texto e o visual. <b>Magia completa</b> usa os dados e o visual do compêndio e substitui os ajustes do FX.</p>
-    <div class="su-bar">${button('mark','Marcar automações compatíveis')}${button('clear','Limpar seleção')}<small data-stats></small></div>
+    <p>Clique no nome para comparar. <b>Só automação</b> preserva texto e visual. <b>Magia completa</b> também traz os dados e o visual do compêndio. Ambas substituem os ajustes de automação.</p>
+    <div class="su-bar">${button('all','Selecionar todas')}${button('mark','Marcar automações compatíveis')}${button('clear','Limpar seleção')}<small data-stats></small></div>
+    <div class="su-bar su-bulk"><b>Nas marcadas</b>${button('auto','Atualizar somente automações')}${button('full','Atualizar magias completas')}</div>
     <div data-list></div><div data-result role="status"></div>
     <footer>${button('undo','Desfazer último lote')}${button('apply','Revisar seleção','su-main')}</footer>
     <small data-log></small>`;
@@ -83,7 +84,8 @@ export async function mount(root,actorId='players'){
   function stats(){
     const n=selected().length,m=visible.filter(r=>r.mode!=='keep').length;
     el('[data-stats]').textContent=visible.length+' de '+rows.length+' · '+n+' marcadas'+(n>m?' ('+(n-m)+' fora do filtro)':'');
-    el('[data-op=apply]').disabled=!n;el('[data-op=clear]').disabled=!n;
+    el('[data-op=all]').disabled=!visible.some(r=>r.suggest!=='keep'&&r.mode==='keep');
+    for(const op of ['apply','clear','auto','full'])el('[data-op='+op+']').disabled=!n;
   }
   function draw(){
     const q=norm(el('[data-search]').value.trim()),filter=el('[data-filter]').value;
@@ -101,13 +103,36 @@ export async function mount(root,actorId='players'){
   list.addEventListener('change',e=>{
     const target=e.target,node=target.closest('[data-row]');if(!node)return;
     const index=Number(node.dataset.row),row=visible[index];row.open=node.querySelector('details').open;
+    report('');
     if(target.dataset.field==='source'){row.source=Number(target.value);plan(row)}
     else row.mode=target.dataset.field==='select'?(target.checked?row.suggest:'keep'):target.value;
     if(el('[data-filter]').value==='marked'&&row.mode==='keep')draw();
     else {node.outerHTML=line(row,index);stats()}
   });
-  el('[data-search]').oninput=draw;el('[data-filter]').onchange=draw;
+  el('[data-search]').oninput=el('[data-filter]').onchange=()=>{report('');draw()};
   el('[data-scope]').onchange=()=>{if(selected().length)report('A seleção foi limpa ao trocar as fichas.');reload()};
+  el('[data-op=all]').onclick=()=>{
+    const eligible=visible.filter(r=>r.suggest!=='keep');
+    for(const row of eligible)if(row.mode==='keep')row.mode=row.suggest;
+    const skipped=visible.length-eligible.length;
+    report('Seleção do filtro · '+eligible.length+' marcadas, incluindo '+eligible.filter(r=>r.mode==='full').length+' para atualização completa.'+
+      (skipped?' '+skipped+' sem atualização disponível ou com versão por escolher.':''));
+    draw();
+  };
+  for(const mode of ['auto','full']){
+    el('[data-op='+mode+']').onclick=()=>{
+      const marked=selected();
+      let skipped=0;
+      for(const row of marked){
+        if(row[mode])row.mode=mode;
+        else {row.mode='keep';skipped++}
+      }
+      report(labels[mode]+' · '+(marked.length-skipped)+' na prévia.'+
+        (skipped?' '+skipped+' desmarcadas por falta de atualização nesse modo.':'')+
+        ' Revise a seleção antes de aplicar.');
+      draw();
+    };
+  }
   el('[data-op=mark]').onclick=()=>{
     let n=0;
     for(const row of visible)if(row.auto&&!row.duplicate&&row.mode==='keep'&&row.raw.system.nivel>0&&row.current===null){row.mode='auto';n++}
@@ -122,7 +147,11 @@ export async function mount(root,actorId='players'){
       const skip=entries.filter(e=>e.status==='conflict').length;
       const desc=entries.map(e=>`<li><b>${esc(e.actorName)} · ${esc(e.name)}</b> (Nv. ${esc(e.level)}) · ${e.status==='conflict'?'Alterada depois do lote, será preservada':e.status==='restored'?'Já restaurada':esc(labels[e.mode]+' · '+summary(e))}</li>`).join('');
       const title=undo?'Desfazer último lote':'Aplicar atualização';
+      const complete=entries.filter(e=>e.mode==='full').length;
+      const hidden=undo?0:entries.length-visible.filter(r=>r.mode!=='keep').length;
       const ok=await Dialog().confirm({window:{title},content:`<p>${entries.length} magia(s) no lote. ${skip?skip+' com conflito.':''} Níveis, custos e favoritos serão preservados.</p>
+        <p>Só automação · ${entries.length-complete} &nbsp; Magia completa · ${complete}</p>
+        ${hidden?'<p><b>A seleção inclui '+hidden+' fora do filtro atual.</b></p>':''}
         <ol style="max-height:45vh;overflow:auto">${desc}</ol>
         <p>${undo?'Restaurar as configurações anteriores?':'Substituir os campos indicados nas fichas selecionadas? O histórico fica neste navegador.'}</p>`,
         yes:{label:undo?'Desfazer':'Aplicar'},no:{label:'Cancelar'},defaultYes:false,rejectClose:false});

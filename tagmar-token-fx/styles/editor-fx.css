@@ -63,7 +63,7 @@
 
 
 /* Atualização de magias */
-.tagmar-spell-updates .window-content{overflow:hidden}
+.tagmar-spell-updates .window-content{overflow:auto}
 .su-root{display:flex;flex-direction:column;gap:10px;min-height:0;height:100%;font-size:14px}
 .su-root header b{font:600 20px var(--font-h2,serif);color:var(--color-text-primary)}
 .su-root small{font-size:13px;opacity:.88}
@@ -72,6 +72,9 @@
 .su-root .su-filters{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:10px}
 .su-root label{display:grid;gap:4px;min-width:0}
 .su-root .su-bar,.su-root footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.su-root .su-bulk{padding:7px 10px;background:#88787016;border:1px solid #99816955;border-radius:5px}
+.su-root .su-bulk button{flex:1 0 auto}
+.su-root .su-bulk b{margin-right:6px}
 .su-root button{width:auto;padding-inline:10px;cursor:pointer}
 .su-root :is([data-stats],.su-main){margin-left:auto}
 .su-root .su-main{background:#6c4014;color:#fff3cf;border:1px solid #eab15e;font-weight:bold}

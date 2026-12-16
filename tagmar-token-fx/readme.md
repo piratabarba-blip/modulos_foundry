@@ -1,4 +1,14 @@
-# Tagmar Efeitos Mágicos 1.6.1
+# Tagmar Efeitos Mágicos 1.6.2
+
+## 1.6.2 — Seleção em massa na prévia das magias
+
+No Foundry VTT 14, entre como mestre e abra **Configurações → Tagmar Efeitos Mágicos → Atualizar magias**. A instalação não modifica as fichas. Não é preciso excluir pastas nem importar os compêndios novamente.
+
+1. Use a busca e os filtros para definir quais fichas e magias aparecem. **Selecionar todas** marca as que têm atualização disponível no filtro, inclusive cópias repetidas, magias de nível zero e FX personalizados. Quando houver versões ambíguas, abra o nome da magia e escolha a versão do compêndio.
+2. Escolha **Atualizar somente automações** para preservar texto e visual. Magias incompatíveis com esse modo são desmarcadas. Para substituir também os dados e o visual pelos do compêndio, escolha **Atualizar magias completas**. Os dois comandos afetam todas as marcadas, mesmo as que ficaram fora do filtro. Você pode ajustar cada linha antes de aplicar.
+3. Confira **Revisar seleção** e clique em **Aplicar**. Níveis, custos e favoritos são preservados. **Desfazer último lote** usa o histórico deste navegador, para o mesmo mestre e mundo.
+
+Guarde um backup do mundo antes de atualizar em massa. Se precisar mudar de modo depois de uma desmarcação, use **Selecionar todas** novamente para incluir as magias desejadas.
 
 ## 1.6.1 — Atualizar magias nas fichas
 
