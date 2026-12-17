@@ -25,6 +25,10 @@
             "name": "Esconder Barras Hostis",
             "hint": "Impede que as barras de tokens hostis apareçam para os jogadores que não são donos deles. Isso pode sobrepor algumas configurações de visibilidade."
         },
+        "adaptiveBars": {
+            "name": "Ajustar barras ao zoom",
+            "hint": "Separa as barras e ajusta a altura e os números ao tamanho do token na tela. Use o multiplicador para ajustar a espessura."
+        },
         "heightMultiplier": {
             "name": "Multiplicador de Altura",
             "hint": "Multiplica a altura da barra pelo valor configurado para melhorar sua leitura. Isso afetará a etiqueta, mas não o fundo ou primeiro plano da imagem da barra."

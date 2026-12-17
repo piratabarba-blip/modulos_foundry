@@ -66,6 +66,22 @@ const fontPresets = {
  *  used for better compatibility.
  */
 export const extendBarRenderer = function () {
+    // Redraw once after a zoom, never on ordinary panning.
+    let zoom, redraw;
+    Hooks.on("canvasReady", () => { zoom = canvas.stage.scale.x; });
+    Hooks.on("canvasTearDown", () => clearTimeout(redraw));
+    Hooks.on("canvasPan", (board, position) => {
+        if (!board.ready || !position.scale || position.scale === zoom) return;
+        zoom = position.scale;
+        clearTimeout(redraw);
+        if (!game.settings.get("barbrawl", "adaptiveBars")) return;
+        redraw = setTimeout(() => {
+            if (!board.ready) return;
+            for (const token of board.tokens.placeables) {
+                if (token.bars?.children.length) token.renderFlags.set({ refreshBars: true });
+            }
+        }, 100);
+    });
     if (game.modules.get("lib-wrapper")?.active) {
         // Override using libWrapper: https://github.com/ruipin/fvtt-lib-wrapper
         libWrapper.register("barbrawl", "CONFIG.Token.objectClass.prototype.drawBars", drawBrawlBars, "OVERRIDE");
@@ -117,15 +133,18 @@ function drawBrawlBars() {
 
     const asyncRender = async () => {
         this.displayBars = CONST.TOKEN_DISPLAY_MODES.ALWAYS;
+        // Leave room for the selection outline even when it is currently hidden.
+        const edge = adaptive() ? (CONFIG.Canvas?.objectBorderThickness ?? 4)
+            * (canvas.dimensions.uiScale ?? 1) + 3 / viewScale() : 0;
         const reservedSpace = {
             "top-inner": 0,
-            "top-outer": 0,
+            "top-outer": edge,
             "bottom-inner": 0,
-            "bottom-outer": 0,
+            "bottom-outer": edge,
             "left-inner": 0,
-            "left-outer": 0,
+            "left-outer": edge,
             "right-inner": 0,
-            "right-outer": 0
+            "right-outer": edge
         };
 
         try {
@@ -187,9 +206,14 @@ async function createResourceBar(token, data, reservedSpace) {
     }
 
     bar.contentWidth = calculateWidth(data, token, reservedSpace);
+    if (!(bar.contentWidth > 0)) return null;
     const renderedHeight = drawResourceBar(token, bar, data, await loadBarTextures(data));
+    if (!(renderedHeight > 0)) return null;
     const position = calculatePosition(data, renderedHeight, token, reservedSpace);
-    if (!data.shareHeight) reservedSpace[data.position] += renderedHeight;
+    if (!data.shareHeight) {
+        const gap = adaptive() ? 3 / viewScale() + barPresets[game.settings.get("barbrawl", "barStyle")].borderWidth : 0;
+        reservedSpace[data.position] += renderedHeight + gap;
+    }
     bar.position.set(position[0], position[1]);
 
     // Improve performance by preventing unnecessary redraws.
@@ -302,6 +326,14 @@ function drawResourceBar(token, bar, data, textures) {
     return bar.contentHeight;
 }
 
+function adaptive() {
+    return game.settings.get("barbrawl", "adaptiveBars") && !game.Levels3DPreview?._active;
+}
+
+function viewScale() {
+    return canvas.stage?.scale?.x || 1;
+}
+
 /**
  * Calculates the target height of the bar from its textures (if available) or
  *  from the canvas dimensions and its style.
@@ -317,8 +349,17 @@ function getBarHeight(token, width, textures = [null, null]) {
     let height = Math.max((canvas.dimensions.size / 12), 8);
     if (token.document.height >= 2) height *= 1.6; // Enlarge the bar for large tokens.
     height += barPresets[game.settings.get("barbrawl", "barStyle")].heightOffset ?? 0;
-    height *= game.settings.get("barbrawl", "heightMultiplier");
-    return height;
+    const multiplier = game.settings.get("barbrawl", "heightMultiplier");
+    if (!adaptive()) return height * multiplier;
+
+    // Keep large tokens readable even on a fine grid. Limit the space taken
+    // by stacked bars on small tokens and respect individual size preferences.
+    const zoom = viewScale();
+    const pixels = width * zoom;
+    const factor = Math.sqrt(Math.max(0.01, multiplier));
+    const target = Math.min(30, Math.max(17, pixels * 0.10));
+    const preferred = Math.max(height * zoom * multiplier, target * factor);
+    return Math.min(preferred, 34 * factor, pixels * 0.135 * Math.sqrt(factor)) / zoom;
 }
 
 /**
@@ -341,7 +382,8 @@ function drawBarBackground(bar, data, texture) {
         // Draw background color.
         const gfx = bar.getChildByName("gfx");
         const preset = barPresets[game.settings.get("barbrawl", "barStyle")];
-        gfx.beginFill(0x000000, 0.7);
+        if (adaptive()) gfx.beginFill(0x303440, 0.95);
+        else gfx.beginFill(0x000000, 0.7);
         if (preset.borderWidth) gfx.lineStyle(preset.borderWidth, 0x000000, 1);
         gfx.drawRoundedRect(0, 0, bar.contentWidth, bar.contentHeight, preset.borderRadius);
     }
@@ -442,10 +484,12 @@ function createBarLabel(bar, token, data, text) {
     else if (bar.contentHeight >= 24) preset = fontPresets.extraLarge;
 
     const font = CONFIG.canvasTextStyle.clone();
-    font.fontSize = data.fgImage || data.bgImage ? getBarHeight(token, bar.contentWidth) : bar.contentHeight;
+    const fit = adaptive();
+    font.fontSize = fit ? bar.contentHeight * 0.8 :
+        (data.fgImage || data.bgImage ? getBarHeight(token, bar.contentWidth) : bar.contentHeight);
 
     font.dropShadowBlur = preset.blurWidth;
-    font.strokeThickness = preset.strokeWidth;
+    font.strokeThickness = fit ? font.fontSize * 0.1 : preset.strokeWidth;
 
     const barText = new PIXI.Text(text, font);
     barText.name = bar.name + "-text";
@@ -453,6 +497,10 @@ function createBarLabel(bar, token, data, text) {
     barText.y = bar.contentHeight / 2;
     barText.anchor.set(0.5);
     barText.resolution = preset.resolution; // Supersample text to ensure readability.
+    if (fit) {
+        barText.scale.set(Math.min(1, 0.94 * bar.contentWidth / barText.width,
+            0.96 * bar.contentHeight / barText.height));
+    }
     if (data.invertDirection) barText.scale.x *= -1;
     bar.addChild(barText);
 }

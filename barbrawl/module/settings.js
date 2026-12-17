@@ -14,7 +14,7 @@ export const registerSettings = function () {
             "large": "barbrawl.barStyle.large",
             "legacy": "barbrawl.barStyle.legacy"
         },
-        default: "default",
+        default: "large",
         onChange: refreshBars
     });
 
@@ -29,7 +29,7 @@ export const registerSettings = function () {
             "fraction": "barbrawl.textStyle.fraction",
             "percent": "barbrawl.textStyle.percent"
         },
-        default: "none",
+        default: "fraction",
         onChange: refreshBars
     });
 
@@ -64,13 +64,23 @@ export const registerSettings = function () {
         default: {}
     });
 
+    game.settings.register("barbrawl", "adaptiveBars", {
+        name: game.i18n.localize("barbrawl.adaptiveBars.name"),
+        hint: game.i18n.localize("barbrawl.adaptiveBars.hint"),
+        scope: "client",
+        config: true,
+        type: Boolean,
+        default: true,
+        onChange: refreshBars
+    });
+
     game.settings.register("barbrawl", "heightMultiplier", {
         name: game.i18n.localize("barbrawl.heightMultiplier.name"),
         hint: game.i18n.localize("barbrawl.heightMultiplier.hint"),
         scope: "client",
         config: true,
         type: Number,
-        default: 1,
+        default: 2.5,
         onChange: refreshBars
     });
 

@@ -25,6 +25,10 @@
             "name": "Hide all hostile bars",
             "hint": "Prevents the display of bars for hostile tokens that players don't own. Be aware that this may override resource specific visibility settings."
         },
+        "adaptiveBars": {
+            "name": "Adjust bars to zoom",
+            "hint": "Spaces bars apart and fits their height and labels to the token on screen. Use the height multiplier to adjust thickness."
+        },
         "heightMultiplier": {
             "name": "Bar height multiplier",
             "hint": "Multiplies the bar height by the configured value to increase readability. This will affect the label, but not the background or foreground image of a bar."
