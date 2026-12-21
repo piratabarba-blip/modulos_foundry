@@ -3,6 +3,7 @@ import {advanceNecroDragonDisease} from './dragoes-efeitos.mjs';
 import {advanceHydraVenom} from './veneno-hidra.mjs';
 import {advancePoisonDust} from './po-venenoso-effects.mjs';
 import {MODULE_ID} from './core.mjs';
+import {damageAdjustment} from './elemental-protection.mjs';
 import {wildPainImmune} from './selvageria.mjs';
 import {penaltyChanges} from './resistance-penalties.mjs';
 import {temporaryEHRemaining,temporaryResourceRemaining} from './temporary-eh.mjs';
@@ -55,7 +56,7 @@ async function adhereInfernal(item,c,token,automatic,message,applyMarker,karmaCo
     effectName:item.name+' · hemorragia',effectNote:note,reviewedLevel:c.reviewedLevel,
     highestTierOnly:true,useKey:'infernal-bleed',markerKey:'infernal-bleed',
     duration:a.rounds,unit:'rounds',skillModifier:-a.actionLoss,combatModifier:-a.actionLoss,
-    affliction:{infernal:true,amount:a.bleedEF,remaining:a.rounds,interval:15,
+    affliction:{infernal:true,amount:a.bleedEF,remaining:a.rounds,interval:15,damageElement:c.damageElement??'infernal',
       delayedLoss:a.bodyTiming==='end'?a.bodyLoss:0}
   },token,message.id,message.whisper);
   if(applied&&a.bodyLoss&&a.bodyTiming==='now')await infernalBodyLoss(actor,item,a.bodyLoss,c.reviewedLevel,false,applyMarker);
@@ -84,20 +85,22 @@ export async function resolveAfterHit(source,item,c,token,previousEF,result,dama
     effectName:item.name+' · '+({acid:'corrosão',cold:'fuga',decay:'agonia'}[mode]),
     effectNote:note,reviewedLevel:c.reviewedLevel,markerKey:mode,duration:rounds,
     unit:'rounds',conditionStatus:mode==='decay'?'stun':undefined,
-    affliction:mode==='acid'?{amount:c.afterHit.amount,interval:15,remaining:rounds}:undefined
+    affliction:mode==='acid'?{amount:c.afterHit.amount,interval:15,remaining:rounds,damageElement:c.damageElement??'acid'}:undefined
   },token,message.id,message.whisper);
 }
 
 export async function advanceAffliction(actor,effect,state,now,applyMarker) {
   const affliction=state.affliction;
   if(!affliction||effect.disabled||state.expired||!Number.isFinite(now))return;
+  // Arredonde cada pulso antes de somar as rodadas que passaram no calendário.
+  const perTick=()=>damageAdjustment(actor,affliction.damageElement,affliction.amount,affliction.damageTraits)?.damage??affliction.amount;
   if(affliction.infernal){
     const due=Math.min(affliction.remaining,Math.floor((now-affliction.nextAt)/affliction.interval)+1);
     if(!Number.isSafeInteger(due)||due<1)return;
     const remaining=affliction.remaining-due;
     if(affliction.amount&&!defeated(actor)){
-      const steps=Math.min(due,Math.floor(ef(actor).value/affliction.amount)+1);
-      await directPhysicalDamage(actor,steps*affliction.amount);
+      const amount=perTick();
+      if(amount>0)await directPhysicalDamage(actor,Math.min(due,Math.floor(ef(actor).value/amount)+1)*amount);
     }
     await effect.update({[flag+'.affliction.remaining']:remaining,[flag+'.affliction.nextAt']:affliction.nextAt+due*affliction.interval});
     if(!remaining&&affliction.delayedLoss&&!defeated(actor)){
@@ -166,10 +169,11 @@ export async function advanceAffliction(actor,effect,state,now,applyMarker) {
     if(Object.keys(changes).length)await actor.update(changes);
     return;
   }
+  const amount=perTick();
   const steps=Math.min(affliction.remaining??Infinity,periods,
-    Math.floor(ef(actor).value/affliction.amount)+1);
+    amount>0?Math.floor(ef(actor).value/amount)+1:Infinity);
   if(!Number.isSafeInteger(steps)||steps<=0)return;
-  await directPhysicalDamage(actor,steps*affliction.amount);
+  if(amount>0)await directPhysicalDamage(actor,steps*amount);
   const remaining=affliction.remaining===undefined?undefined:affliction.remaining-steps;
   const expired=remaining===0||defeated(actor);
   const update={[flag+'.affliction.nextAt']:affliction.nextAt+steps*affliction.interval,

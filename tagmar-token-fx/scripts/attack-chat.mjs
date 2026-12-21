@@ -110,6 +110,7 @@ export async function attackToChat(item,token,roll,result,{whisper,negatedCritic
     :damageApplied?'Dano já aplicado automaticamente a este alvo.':result.absorbed?'Dano absorvido pela proteção.':'Nenhum dano aplicado a este alvo.';
   const target=`<p class="mediaeval"><strong>Alvo: ${targetName(token.name,token.document?.uuid)}</strong></p>`+
     (Object.hasOwn(attackElements,damageElement)?'<p class="mediaeval">Elemento do ataque · '+esc(attackElements[damageElement])+'</p>':'')+
+    (result.adjustment?'<p class="mediaeval">'+esc(result.adjustment.label)+'</p>':'')+
     (result.targetPenalties ?? []).map(entry=>'<p class="mediaeval">'+esc(entry.name)+' · '+esc(entry.value)+' coluna(s) no ataque</p>').join('')+
     (result.critical&&furorDisarmImmune(token.actor)?'<p class="mediaeval">Furor Vigoroso impede o desarme desse alvo.</p>':'');
   let criticalMessage;
@@ -387,7 +388,7 @@ export function renderCriticalDamage(message,html,{enqueue,applyMarker}={}) {
           await enqueue(()=>applyRiteCritical({item:weapon,token,source:riteSource,scene:token.parent,message,applyMarker,
             result:{color:'cinza',percent:choice.percent,damage:result.damage,critical:false},metadata:ritual,beforeEF}));
         }
-        if(result.absorbed)ui.notifications.info(result.absorbed+" pontos absorvidos pela proteção elemental.");
+        if(result.absorbed&&result.adjustment?.damage!==0)ui.notifications.info(result.absorbed+" pontos absorvidos pela proteção elemental.");
         await message.update({[flag]:'applied'});
       }catch(error){ui.notifications.error(error.message);}
       finally{applying.delete(message.id);button.disabled=Boolean(message.getFlag(MODULE_ID,'criticalDamageStatus'));}

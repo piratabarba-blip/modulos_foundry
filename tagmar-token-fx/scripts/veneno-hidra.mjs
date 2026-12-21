@@ -1,4 +1,5 @@
 import {MODULE_ID} from './core.mjs';
+import {managedHydraRule,managedAffinity} from './damage-affinities.mjs';
 import {calendarNow} from './timers.mjs';
 import {reviewedRule} from './reviewed-spells.mjs';
 
@@ -136,6 +137,8 @@ export function hydraHeadCount(actor,fallback=5){
 }
 
 function hydraReduction(actor){
+  const managed=managedHydraRule(actor);
+  if(managed!==undefined)return !managed?0:managed.mode==='weak'?-managed.percent:managed.percent;
   const item=actor?.items?.find(i=>i.type==='Magia'&&/^resistência \(pe - hidra\)$/iu.test(i.name.trim()));
   if(!item)return 0;
   const s=reviewedRule(item,1)?.hydraArmor;
@@ -143,12 +146,12 @@ function hydraReduction(actor){
   return hydraHeadCount(actor,s?.shellDefault??5)>=(s?.shellStart??9)?s?.shellPercent??25:0;
 }
 export const hasHydraArmor=actor=>hydraReduction(actor)>0;
-export const reduceHydraDamage=(actor,damage)=>damage>0?Math.ceil(damage*(100-hydraReduction(actor))/100):damage;
+export const reduceHydraDamage=(actor,damage)=>damage>0&&!managedAffinity(actor,'allAttacks')?Math.ceil(damage*(100-hydraReduction(actor))/100):damage;
 export async function setHydraHeads(item,heads,message){
   hydraVenomForce(heads);
   await item.actor.setFlag(MODULE_ID,'hydraHeads',heads);
   const pct=hydraReduction(item.actor);
   await message.update({['flags.'+MODULE_ID+'.castRequest.status']:'done',
-    content:'<p>Hidra com '+heads+' cabeças. '+(pct?'Redução de '+pct+'% no dano dos ataques.':'As escamas ainda não reduzem o dano dos ataques.')+'</p>'});
+    content:'<p>Hidra com '+heads+' cabeças. '+(pct?(pct>0?'Redução de ':'Aumento de ')+Math.abs(pct)+'% no dano dos ataques.':'As escamas não reduzem o dano dos ataques.')+'</p>'});
 }
 

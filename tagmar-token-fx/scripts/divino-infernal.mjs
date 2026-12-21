@@ -1,3 +1,4 @@
+import {managedAffinity} from './damage-affinities.mjs';
 import {fxEnabled} from './fx-enabled.mjs';
 import {MODULE_ID} from './core.mjs';
 import {spellFingerprint} from './catalogue-spell-text.mjs';
@@ -21,7 +22,7 @@ export function planindeaImmunity(actor,item,c,augments,isOrdinaryWeapon){
   if(!isPlanindea(actor))return false;
   if(item.flags?.tagmarSync?.healTarget||item.flags?.tagmarSync?.healingMode)return false;
   const s=future(powers(actor)||undefined);
-  return s?.eggMagic!==false&&item.type==='Magia'&&!c.nonmagicalPower||s?.eggItems!==false&&item.type==='Combate'&&!isOrdinaryWeapon(item,augments);
+  return s?.eggMagic!==false&&item.type==='Magia'&&!c.nonmagicalPower||!managedAffinity(actor,'magicWeapon')&&s?.eggItems!==false&&item.type==='Combate'&&!isOrdinaryWeapon(item,augments);
 }
 
 export async function resolvePlanindea({item,c,target,record,sender,message,consume,applyMarker}){

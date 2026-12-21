@@ -1,5 +1,7 @@
 import {registerUpdates} from './spell-updates-ui.mjs';
 Hooks.once('init',registerUpdates);
+import {registerAffinityUpdates} from './affinity-updates-ui.mjs';
+Hooks.once('init',registerAffinityUpdates);
 import {fxEnabled} from './fx-enabled.mjs';
 import './pjm-medidas.mjs';
 import './regua-combate.mjs';
@@ -36,7 +38,10 @@ const hasSpellRule=(item,includeDisabled=false)=>Boolean(fireballTiers(item,incl
 import {renderPreparedSummons} from './prepared-summons.mjs';
 Hooks.on('renderActorSheet',renderPreparedSummons);
 import {addSpellRowFx} from './spell-row-fx.mjs';
+import {renderAffinities} from './damage-affinities.mjs';
+import {damageTypes} from './elemental-protection.mjs';
 Hooks.on('renderActorSheet',(sheet,html)=>{
+  if(supported())renderAffinities(sheet,html,damageTypes,safely);
   if(fxEnabled())addSpellRowFx(sheet,html,item=>safely(()=>configureItem(item)));
 });
 const supported = () => SYSTEM_IDS.has(game.system.id);

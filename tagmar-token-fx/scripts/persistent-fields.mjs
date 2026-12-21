@@ -1,6 +1,6 @@
 import {spellResistance} from './spell-resistance.mjs';
 import {MODULE_ID} from './core.mjs';
-import {auraDamageAt,auraDamageOn} from './elemental-protection.mjs';
+import {auraDamageAt,auraDamageOn,absorbElement} from './elemental-protection.mjs';
 import {applyAmuletLoss} from './amulet.mjs';
 import {calendarNow} from './timers.mjs';
 
@@ -27,6 +27,19 @@ export async function fieldDamage(actor,damage,mode) {
     return old-Number(actor.system[key]?.value);
   }
   return loss;
+}
+
+// Entrada e pulsos recebem o dano bruto. O acerto inicial em casts.mjs já foi ajustado.
+export async function pulseFieldDamage(actor,token,rule) {
+  const mode=rule.darkField||rule.followDarkField?'direct-ef':rule.periodicDamageMode;
+  const element=rule.damageElement;
+  const traits=[...(rule.damageTraits??[]),...(rule.nonmagicalPower?[]:['spell'])];
+  const hit=element?await absorbElement(actor,element,rule.damage,traits):{damage:rule.damage};
+  if(hit.damage>0){
+    if(mode)hit.damage=await fieldDamage(actor,hit.damage,mode);
+    else await actor._aplicarDano({valor:hit.damage,resolvedDamageType:element,isCura:false,curaTipo:null,isCritico:false},token.object??token);
+  }
+  return hit;
 }
 
 export function fieldCombat(scene){

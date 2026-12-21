@@ -1,3 +1,4 @@
+import {updateHistory} from './update-history.mjs';
 import {MODULE_ID as FX, SYSTEM_IDS} from './core.mjs';
 import {spellFingerprint} from './catalogue-spell-text.mjs';
 import {fireballTiers} from './fireball-rule.mjs';
@@ -139,28 +140,9 @@ function patch(entry,undo){
   return change;
 }
 
-// One private, durable transaction log per GM, world and browser. No player settings are written.
 async function journal(write){
   checkGM();
-  const key=scope();
-  return new Promise((resolve,reject)=>{
-    const open=indexedDB.open('tagmar-fx-spell-updates',1);
-    open.onupgradeneeded=()=>open.result.createObjectStore('batches');
-    open.onerror=()=>reject(Error('Não foi possível abrir o histórico de segurança neste navegador.'));
-    open.onsuccess=()=>{
-      const db=open.result,tx=db.transaction('batches',write?'readwrite':'readonly'),store=tx.objectStore('batches');
-      const req=store.get(key);let value,error;
-      req.onsuccess=()=>{
-        try{
-          const list=req.result??[];
-          if(write){write(list);store.put(list,key)}
-          value=list;
-        }catch(e){error=e;tx.abort()}
-      };
-      tx.oncomplete=()=>{db.close();resolve(value)};
-      tx.onabort=()=>{db.close();reject(error??Error('Não foi possível guardar o histórico. Confira o espaço do navegador.'))};
-    };
-  });
+  return updateHistory('tagmar-fx-spell-updates',scope(),write);
 }
 export async function lastBatch(){return (await journal()).at(-1)}
 function inspect(entry,undo){

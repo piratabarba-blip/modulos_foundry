@@ -78,7 +78,7 @@ export async function applyBreath({dose,plan,recipe,original,fa,message}){
     if(result.color==='branco')Object.assign(result,{damage:0,percent:0});
     if(result.damage>0&&!result.critical){
       const dealt=await reduceDamage(target.actor,result.damage,recipe.element,target);
-      if(recipe.element!=='karma')result.absorbed=result.damage-dealt;
+      if(recipe.element!=='karma')result.absorbed=Math.max(0,result.damage-dealt);
       result.damage=dealt;
     }
     await attackToChat(dose,target,roll,result,{whisper:message.whisper,damageApplied:result.damage>0,requestId:message.id,

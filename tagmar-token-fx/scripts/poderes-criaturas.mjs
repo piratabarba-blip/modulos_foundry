@@ -1,3 +1,4 @@
+import {managedAffinity} from './damage-affinities.mjs';
 import {fxEnabled} from './fx-enabled.mjs';
 import {MODULE_ID} from './core.mjs';
 import {spellFingerprint} from './catalogue-spell-text.mjs';
@@ -23,6 +24,7 @@ function passiveFX(actor,title,fingerprint){
     spellFingerprint(i.system.efeito?.trim()||i.system.descricao)===fingerprint)?.getFlag(MODULE_ID,'dimensionSettings')?.[1];
 }
 export function isFireDragon(actor,element='fire',divine=false){
+  if(managedAffinity(actor,element))return false;
   const title='dragao do fogo efeitos especiais',sig='267:1eb3422a2a41ff5e',s=passiveFX(actor,title,sig);
   return (!divine||s?.divineImmune===true)&&(s?.[element==='heat'?'heatImmune':'fireImmune']??known(actor,title,sig));
 }

@@ -2,7 +2,7 @@ import {spellResistance} from './spell-resistance.mjs';
 import {center} from './resistance-areas.mjs';
 import {syncTemporaryEH} from './temporary-eh.mjs';
 import {MODULE_ID} from './core.mjs';
-import {fieldDamage,fieldExposureStamp,pulseElementalAura} from './persistent-fields.mjs';
+import {pulseFieldDamage,fieldExposureStamp,pulseElementalAura} from './persistent-fields.mjs';
 import {calendarNow} from './timers.mjs';
 import {transformationState,returnTransformation} from './transformation.mjs';
 import {penaltyChanges} from './resistance-penalties.mjs';
@@ -24,6 +24,7 @@ export function resistanceSchedule(c,token,requestId,whisper) {
     ...(c.repeatEveryRounds>1?{everyRounds:c.repeatEveryRounds}:{}),
     ...(c.editedMental?{editedMental:true}:{}),
     entryOnly:c.entryOnlyRM===true,periodicDamageMode:c.periodicDamageMode,
+    ...(c.damageElement?{damageElement:c.damageElement,damageTraits:[...(c.damageTraits??[])]}:{}),
     ...(c.followDarkField?{darkField:true,auraElemental:!!c.auraElemental,started:c.darkFieldStart,exposure:fieldExposureStamp(token.document.parent,c.darkFieldStart)}:{}),
     repeatDamage:c.repeatDamage===true,damage:c.damage??0,successMode:c.rmSuccess??'end',
     combatPenalty:c.combatPenalty??0,skillPenalty:c.skillPenalty??0,
@@ -109,10 +110,13 @@ export async function repeatResistance(combat,previous,current) {
         continue;
       }
       if(rule.periodicDamageMode){
-        await fieldDamage(actor,rule.damage,rule.periodicDamageMode);
+        const hit=await pulseFieldDamage(actor,token,rule);
+        if(hit.adjustment)await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor,token}),whisper,
+          content:`<p><strong>${escape(effect.name)}</strong> — ${escape(token.name??actor.name)} · ${escape(hit.adjustment.label)} · dano final ${hit.damage}.</p>`});
         continue;
       }
       const result=await spellResistance(actor,rule.fa,'Magía',{whisper});
+      let hit;
       if(typeof result?.success!=='boolean')throw Error('O sistema não retornou o resultado da RM.');
       // Um efeito removido/renovado durante o teste não pertence mais a esta execução.
       if(!docs(actor.effects).includes(effect)||timerOf(effect)?.recurringRM?.castId!==rule.castId)continue;
@@ -127,13 +131,12 @@ export async function repeatResistance(combat,previous,current) {
           [`flags.${MODULE_ID}.spellTimer.recurringRM.savedThisTurn`]:result.success});
         if(!result.success&&rule.repeatDamage&&rule.damage>0){
           if(typeof actor._aplicarDano!=='function')throw Error('Ficha sem aplicação de dano.');
-          if(rule.darkField)await fieldDamage(actor,rule.damage,'direct-ef');
-          else await actor._aplicarDano({valor:rule.damage,isCura:false,curaTipo:null,isCritico:false},token.object??token);
+          hit=await pulseFieldDamage(actor,token,rule);
         }
       }
       await syncTemporaryEH(actor);
       const outcome=result.success?(rule.successMode==='turn'?'passou na RM; sem dano nem ajustes deste efeito neste turno.':rule.areaId&&!rule.persistAfterExit?'passou na RM; imune até sair e entrar novamente.':'passou na RM; efeito encerrado neste alvo.'):
-        `falhou na RM; efeito continua.${rule.repeatDamage&&rule.damage>0?` Dano integral aplicado: ${rule.damage}.`:''}`;
+        `falhou na RM; efeito continua.${hit?' Dano '+hit.damage+(hit.adjustment?' · '+escape(hit.adjustment.label):'')+'.':''}`;
       await ChatMessage.create({speaker:ChatMessage.getSpeaker({actor,token}),whisper,
         content:`<p><strong>${escape(effect.name)}</strong> — ${escape(token.name??actor.name)}: ${outcome}</p>`});
     }catch(error){

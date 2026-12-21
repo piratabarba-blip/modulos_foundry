@@ -1,4 +1,5 @@
 import {isFireDragon} from './poderes-criaturas.mjs';
+import {adjustDamage} from './damage-affinities.mjs';
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 
@@ -193,7 +194,18 @@ function matchesDamage(filter,element,traits,actor){
     (filter==='indirect'&&['ordinaryWeapon','magicWeapon','mineral','plant','livingStrike'].includes(element))||
     (['armor','physicalArmor','bark'].includes(filter)&&hitsArmor)||filter==='prevention';
 }
+export function damageAdjustment(actor,element,damage,traits=[]){
+  return adjustDamage(actor,element,damage,traits,damageTypes);
+}
 export async function absorbElement(actor,element,damage,traits=[],percent=0){
+  const adjustment=damageAdjustment(actor,element,damage,traits);
+  if(!adjustment)return absorbAdjustedElement(actor,element,damage,traits,percent);
+  const result=await absorbAdjustedElement(actor,element,adjustment.damage,traits,percent);
+  globalThis.ui?.notifications?.info(foundry.utils.escapeHTML(actor.name)+' · '+adjustment.label);
+  // A ficha nativa usa "absorbed" também como sinal de que o golpe foi anulado.
+  return {...result,adjustment,...(!adjustment.damage?{absorbed:damage,immune:adjustment.immune}:{})};
+}
+export async function absorbAdjustedElement(actor,element,damage,traits=[],percent=0){
   if(!Number.isFinite(damage)||damage<=0)return {damage,absorbed:0};
   const previous=queued.get(actor)??Promise.resolve();
   const current=previous.catch(()=>{}).then(async()=>{
