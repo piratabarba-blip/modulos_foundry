@@ -1,3 +1,4 @@
+import {techniqueKind} from './technique-identity.mjs';
 import {isReading} from './reading-profiles.mjs';
 import {prepareReading,renderReading} from './reading-techniques.mjs';
 import {isEnergy} from './energy-profiles.mjs';
@@ -192,7 +193,7 @@ async function tier(a,label,column){
 async function riposte(e,w,attack,answer){
  const a=e.parent,t=state(e),r=t.row;
  const incoming=answer.percent??attack.percent;
- const dodge=a.items.find(i=>i.type==='Tecnica_Combate'&&fold(i.name)==='desviar'&&i.system.nivel>0);
+ const dodge=a.items.find(i=>techniqueKind(i)==='dodge'&&i.system.nivel>0);
  const deflect=t.mode==='deflect';
  const result=t.mode==='manual'?{percent:answer.defense,color:answer.gray?'cinza':''}:
   deflect?await tier(a,'Ripostar',t.fa+r.column):await tier(a,'Desviar',Number(dodge?.system.fa??t.fa)+r.dodge);
@@ -249,7 +250,7 @@ async function respond(e,source,attack,expires=Infinity){
   if(!current())return;
   let cancel=beats(r,reply,answer.damage??attack.damage);
   if(answer.spell==='concentrate'){
-   const focus=source.actor.items.find(i=>i.type==='Tecnica_Combate'&&fold(i.name)==='concentracao');
+   const focus=source.actor.items.find(i=>techniqueKind(i)==='concentrate');
    cancel=!!await ask('Expectativa · Concentração','<p>Concentração '+Number(focus?.system.nivel??0)+' · '+esc(concentrationText(source.actor))+' Resposta de '+reply+' pontos. Confira o dano recebido e a decisão da mesa.</p>','Interromper','Continuar evocação');
   }
   const stop=cancel&&t.kind==='inhibit'&&r.stopRest&&(!r.firstOnly||attack.shot<=1);

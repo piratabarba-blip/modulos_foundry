@@ -1,3 +1,5 @@
+import {registerTechniqueAudit} from './technique-audit.mjs';
+Hooks.once('init',registerTechniqueAudit);
 import {registerUpdates} from './spell-updates-ui.mjs';
 Hooks.once('init',registerUpdates);
 import {registerAffinityUpdates} from './affinity-updates-ui.mjs';

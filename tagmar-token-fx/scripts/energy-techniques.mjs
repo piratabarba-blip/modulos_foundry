@@ -1,3 +1,4 @@
+import {techniqueKind} from './technique-identity.mjs';
 import {MODULE_ID as ns} from './core.mjs';
 import {ask,note,check,esc,members} from './reaction-techniques.mjs';
 import {penalties,extremeCost,painMinimum,movementDelta} from './energy-profiles.mjs';
@@ -30,7 +31,7 @@ export function recordLoss(a,changes,opts){
  const value=get(p);
  if(!Number.isFinite(value)||!members(c).includes(a))return;
  const t=loss(a,c);
- if(!t.total&&!a.items.some(i=>i.type==='Tecnica_Combate'&&/^(hero[ií]smo|segundo f[oô]lego)$/i.test(i.name.trim()))&&!list(a,c).length)return;
+ if(!t.total&&!a.items.some(i=>['heroism','secondWind'].includes(techniqueKind(i)))&&!list(a,c).length)return;
  const current=stat(a,'eh'),maxDelta=(get(p.replace('.value','.max'))??current.max)-current.max;
  let delta=current.value-value+maxDelta;
  if(opts?.tagmarTemporaryEH){

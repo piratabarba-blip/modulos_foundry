@@ -1,3 +1,4 @@
+import {techniqueKind} from './technique-identity.mjs';
 import {spellResistance} from './spell-resistance.mjs';
 import {MODULE_ID} from './core.mjs';
 import {center} from './resistance-areas.mjs';
@@ -68,7 +69,7 @@ async function mark(token,field,item,kind,applyMarker){
 async function concentration(actor,whisper,rank){
   if(!rank)return true;
   const skill=actor.items.find(entry=>['Tecnica_Combate','Habilidade'].includes(entry.type)&&
-    fold(entry.name)==='concentracao'&&Number(entry.system.nivel)>0);
+    (entry.type==='Habilidade'?fold(entry.name)==='concentracao':techniqueKind(entry)==='concentrate')&&Number(entry.system.nivel)>0);
   const passed=Boolean(skill&&rank<7&&await rollSkillRank(skill)>=rank);
   await ChatMessage.create({whisper,content:'<p>'+esc(actor.name)+' · Concentração '+ranks[rank]+' · '+(passed?'Passou.':'Falhou.')+'</p>'});
   return passed;

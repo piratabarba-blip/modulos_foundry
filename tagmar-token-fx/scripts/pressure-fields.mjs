@@ -1,3 +1,4 @@
+import {techniqueKind} from './technique-identity.mjs';
 import {spellResistance} from './spell-resistance.mjs';
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
@@ -101,7 +102,7 @@ export function pressureAttack(item,target,scene){
   const profilesFrom=profiles(actor,scene).map(effect=>timer(effect).pressureField);
   const blind=profilesFrom.some(p=>p.blindFight);
   const trained=blind&&actor.items.some(tech=>tech.type==='Tecnica_Combate'&&Number(tech.system.nivel)>0&&
-    ['luta as cegas','combate as cegas'].includes(normalized(tech.name)));
+    techniqueKind(tech)==='blindFight');
   return {blocked:blind&&!trained,acrobatics:profilesFrom.some(p=>p.acrobatics>0),
     bonus:Math.max(0,...profiles(target,scene).map(effect=>timer(effect).pressureField.exposed??0))};
 }

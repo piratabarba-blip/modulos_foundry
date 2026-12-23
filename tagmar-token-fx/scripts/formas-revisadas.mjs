@@ -1,3 +1,4 @@
+import {techniqueKind} from './technique-identity.mjs';
 import {spellResistance} from './spell-resistance.mjs';
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
@@ -234,7 +235,7 @@ export async function checkShapeConcentration(token,before,information){
     return;
   }
   if(state.body.concentration===false||ef>=before.ef&&information?.percent<100)return;
-  const skill=actor.items.find(entry=>['Tecnica_Combate','Habilidade'].includes(entry.type)&&fold(entry.name)==='concentracao'&&
+  const skill=actor.items.find(entry=>['Tecnica_Combate','Habilidade'].includes(entry.type)&&(entry.type==='Habilidade'?fold(entry.name)==='concentracao':techniqueKind(entry)==='concentrate')&&
     Number(entry.system.nivel)>0);
   if(!skill||await rollSkillRank(skill)<3)await returnTransformation(doc,'falha na Concentração Média',state.id);
 }

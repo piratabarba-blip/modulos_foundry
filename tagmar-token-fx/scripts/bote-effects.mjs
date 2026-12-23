@@ -1,3 +1,4 @@
+import {techniqueKind} from './technique-identity.mjs';
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 import {attackResult} from './cast-rules.mjs';
@@ -35,7 +36,7 @@ export function boteForAttack(item,target,scene){
   if(!p||!p.ambush.edited&&!isMelee(item)||p.ambush.sceneId!==scene?.id||p.ambush.target!==target.uuid)return null;
   const profile=p.ambush,turn=elapsed(profile,effect);
   if(profile.last===turn||profile.first===null&&turn>=(profile.window??3)||profile.first!==null&&turn>profile.first+profile.followups)return null;
-  const technique=item.actor.items.find(row=>row.type==='Tecnica_Combate'&&fold(row.name)==='ataque oportuno');
+  const technique=item.actor.items.find(row=>techniqueKind(row)==='opportunity');
   const level=Number(technique?.system.nivel)||0,perception=Number(item.actor.system.atributos?.PER)||0;
   return {effect,profile,turn,bonus:(profile.tech===false?0:level+perception)+(profile.column??0),directEF:profile.direct!==false&&profile.first===null&&profile.situation==='total'};
 }

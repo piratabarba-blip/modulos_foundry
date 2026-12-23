@@ -1,3 +1,4 @@
+import {techniqueKind} from './technique-identity.mjs';
 import {fxEnabled} from './fx-enabled.mjs';
 import {MODULE_ID} from './core.mjs';
 import {spellFingerprint} from './catalogue-spell-text.mjs';
@@ -170,7 +171,7 @@ export async function reserveBattleBeastAttack(source,item,target){
   }
   await source.actor.setFlag(MODULE_ID,houndKey,next);
 }
-const techTotal=(actor,name)=>Number(actor.items.find(doc=>doc.type==='Tecnica_Combate'&&fold(doc.name)===name)?.system?.fa)||0;
+const techTotal=(actor,name)=>Number(actor.items.find(doc=>techniqueKind(doc)===name)?.system?.fa)||0;
 export function houndAttackColumn(source,item,target){
   const kind=battleBeastWeapon(item);
   if(!kind||!kind.startsWith('hound')||!target?.actor)return 0;
@@ -179,8 +180,8 @@ export function houndAttackColumn(source,item,target){
   const fury=item.actor.effects.find(e=>!e.disabled&&!timer(e)?.expired&&timer(e)?.creatureState?.kind==='cerberus-fury');
   const bonus=fury?timer(fury).creatureState.fx?.bonus??0:0;
   if(state.mode==='charge'&&state.target===target.id){
-    if(kind==='hound-paw'&&(!charge||state.paws<=1))return bonus+(charge?.factor??2)*techTotal(item.actor,'carga')+(charge?.paw??0);
-    if(kind==='hound-bite'&&(!charge||state.bites<=1))return bonus+(charge?.opportunity===false?0:techTotal(item.actor,'ataque oportuno'))+(charge?.bite??0);
+    if(kind==='hound-paw'&&(!charge||state.paws<=1))return bonus+(charge?.factor??2)*techTotal(item.actor,'charge')+(charge?.paw??0);
+    if(kind==='hound-bite'&&(!charge||state.bites<=1))return bonus+(charge?.opportunity===false?0:techTotal(item.actor,'opportunity'))+(charge?.bite??0);
   }
   const grip=kind==='hound-bite'&&grips(target.actor,source)[0];
   return bonus+(grip?(gripSettings(grip)?.advantage??5):0);
@@ -263,7 +264,7 @@ async function houndAction({item,c,source,scene,targetIds,message,applyMarker}){
     return report(message,'Cabeças em atividade: '+fx.heads+'.');
   }
   if(action==='charge'){
-    if(!target?.actor||!fx&&(ledger.mode||ledger.tail||!techTotal(actor,'carga')))throw Error('Marque o alvo e declare a carga antes de atacar.');
+    if(!target?.actor||!fx&&(ledger.mode||ledger.tail||!techTotal(actor,'charge')))throw Error('Marque o alvo e declare a carga antes de atacar.');
     await actor.setFlag(MODULE_ID,houndKey,{...ledger,mode:'charge',target:target.id,...(fx?{chargeFx:fx,paws:0,bites:0}:{})});
     return report(message,'Carga devastadora pronta: patada de abertura e, em seguida, uma mordida com Ataque Oportuno.');
   }
@@ -297,7 +298,7 @@ async function houndAction({item,c,source,scene,targetIds,message,applyMarker}){
       return report(message,'Cérberus em Fúria, +'+fx.bonus+' coluna(s).');
     }
     if(value(actor,'ef')>maximum(actor,'ef')/2)throw Error('A Fúria só fica disponível ao atingir metade da EF.');
-    const available=actor.items.find(doc=>doc.type==='Tecnica_Combate'&&fold(doc.name)==='furia');
+    const available=actor.items.find(doc=>techniqueKind(doc)==='rage');
     if(!available)throw Error('A técnica Fúria precisa estar na ficha.');
     await applyMarker(actor,item,{reviewedLevel:1,effectName:'Cérberus · Fúria',effectCondition:'Até o término do combate',
       creatureState:{kind:'cerberus-fury',combat:inBattle(actor)?.id},markerKey:message.id,

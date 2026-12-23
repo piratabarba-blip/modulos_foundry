@@ -1,3 +1,4 @@
+import {techniqueKind} from './technique-identity.mjs';
 import {MODULE_ID as ns} from './core.mjs';
 import {cbt,ask,note,select,check,esc,members,token,tier} from './reaction-techniques.mjs';
 import {pointBonus,trickResult} from './reading-profiles.mjs';
@@ -342,7 +343,7 @@ async function reselect(e){
 }
 async function opportunity(e){
  const a=e.parent,c=cbt(),t=flag(e),b=participant(c,t.targets[0]);
- const skill=a.items.find(i=>i.type==='Tecnica_Combate'&&/^ataque oportuno$/i.test(i.name)&&i.system.nivel>0);
+ const skill=a.items.find(i=>techniqueKind(i)==='opportunity'&&i.system.nivel>0);
  if(!skill||!b||!token(b))return warning('Confira o adversário e a técnica Ataque Oportuno na ficha.');
  if(t.opportunity!==c.round)return;
  token(b).setTarget(true,{user:game.user,releaseOthers:true});

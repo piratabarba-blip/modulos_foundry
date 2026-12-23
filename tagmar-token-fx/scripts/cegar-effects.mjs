@@ -1,3 +1,4 @@
+import {techniqueKind} from './technique-identity.mjs';
 import {training,environmentDefaults} from './environment-profiles.mjs';
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
@@ -42,7 +43,7 @@ export function blindnessAttackColumn(item,target){
   const actor=item.actor;
   const victim=target?.actor??target;
   const blindFighting=actor?.items.find(technique=>technique.type==='Tecnica_Combate'&&
-    ['luta as cegas','combate as cegas'].includes(normalize(technique.name))&&Number(technique.system.nivel)>0);
+    techniqueKind(technique)==='blindFight'&&Number(technique.system.nivel)>0);
   const fx=blindFighting?.flags?.[MODULE_ID]?.rangedTechnique;
   const row=fx?.levels?.filter(r=>r.level<=blindFighting.system.nivel).sort((a,b)=>b.level-a.level)[0]??environmentDefaults('blindFight')[0];
   const reduction=blindFighting&&fx?.enabled!==false?training(row,blindFighting.system.fa??blindFighting.system.total):0;

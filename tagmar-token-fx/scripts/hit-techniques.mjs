@@ -1,3 +1,4 @@
+import {techniqueKind} from './technique-identity.mjs';
 import {reactionNames,reactionRows,reactionFields,reactionSummary,isReaction,validReaction} from './reaction-profiles.mjs';
 import {strikeNames,strikeRows,strikeFields,validStrike,strikeSummary,strikeRule,strikeExtras,moves} from './strike-profiles.mjs';
 import {MODULE_ID as ns} from './core.mjs';
@@ -10,7 +11,7 @@ export const hitNames=new Map([
 const esc=s=>foundry.utils.escapeHTML(String(s??''));
 const flag=item=>item?.flags?.[ns]?.rangedTechnique;
 const fold=s=>String(s??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
-const nameKind=item=>flag(item)?.kind??hitNames.get(fold(item.name).replace(/^tecnicas de combate\s*[-–]\s*/,''))
+const nameKind=item=>techniqueKind(item)??hitNames.get(fold(item.name).replace(/^tecnicas de combate\s*[-–]\s*/,''))
   ??hitNames.get(fold(item.flags?.tagmarSync?.sourceName));
 const thresholds=[1,3,5,7,9];
 export function hitRows(kind){

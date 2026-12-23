@@ -1,3 +1,5 @@
+import {techniqueKind,registerNames} from './technique-identity.mjs';
+export {techniqueKind};
 import {readAttack,readMiss,readColumns,absorbWeakness} from './reading-techniques.mjs';
 import {mountDamage,rideSkill,environmentBlocked} from './environment-techniques.mjs';
 import {stanceFor,stanceHit,reverseFailure,painImmune} from './stance-techniques.mjs';
@@ -18,13 +20,8 @@ const integer=(n,fallback=0)=>Number.isSafeInteger(n)?n:fallback;
 const signed=n=>n>0?'+'+n:String(n);
 const escape=s=>foundry.utils.escapeHTML(String(s));
 const saved=item=>item?.flags?.[MODULE_ID]?.rangedTechnique;
-const kinds=new Map([['mira','aim'],['disparo rapido','rapid'],['ajustar disparo','adjust'],['ricochetear','bounce'],['flechadas multiplas','multiple']]);
-kinds.set('direcionamento','direction');
-kinds.set('atirar em movimento','movement');
-kinds.set('combate com arco','closeBow');
-kinds.set('disparo certeiro','precise');
-for(const [name,kind] of sequenceNames)kinds.set(name,kind);
-for(const [name,kind] of chargeNames)kinds.set(name,kind);
+registerNames(sequenceNames);
+registerNames(chargeNames);
 const flags={aim:'preparedAim',adjust:'preparedAdjustment',bounce:'preparedRicochet',
   direction:'preparedDirection',movement:'preparedMovingShot',closeBow:'preparedCloseBow'};
 const profiles={
@@ -60,15 +57,6 @@ function shotEntry(item,state){
     note:'Penalidade '+(state.applied?'já descontada ':'')+penalty+' · redução '+reduction+' · restante '+(penalty-reduction)};
 }
 const defaults={bonus:0,firstColumn:0,firstDegree:0,secondColumn:0,secondDegree:-2,thirdColumn:0,thirdDegree:-2,damageSteps:-2};
-export function techniqueKind(item){
-  if(item?.type!=='Tecnica_Combate')return;
-  if([...kinds.values()].includes(saved(item)?.kind))return saved(item).kind;
-  for(const text of [item.name,item.flags?.tagmarSync?.sourceName]){
-    const key=fold(text).replace(/^tecnicas de combate\s*[-–]\s*/,'');
-    const kind=kinds.get(key.replace(/^prender\s*\[[^\]]+\]$/,'prender').replace(/^ataques multiplos\s*\(\d+\)$/,'ataques multiplos'));
-    if(kind)return kind;
-  }
-}
 function settings(item){
   const s=saved(item)??{};
   return {kind:techniqueKind(item),enabled:s.enabled!==false,fixed:s.fixed===true,requireHit:s.requireHit!==false,
@@ -241,6 +229,15 @@ export function addTechniqueButtons(sheet,html,open){
     if(!techniqueKind(item)||!item.isOwner)continue;
     const controls=row.querySelector('.item-controls');
     if(!controls||controls.querySelector('[data-technique-fx]'))continue;
+    const edit=controls.querySelector('.item-edit');
+    if(edit&&!controls.querySelector('.item-upp')){
+      const plus=document.createElement('span');
+      plus.className='item-control';
+      plus.setAttribute('aria-hidden','true');
+      plus.style.cssText='opacity:.28;pointer-events:none';
+      plus.innerHTML='<i class="fas fa-plus-circle"></i>';
+      edit.before(plus,' ');
+    }
     const btn=document.createElement('button');
     btn.type='button';btn.textContent='FX';btn.dataset.techniqueFx=techniqueKind(item);
     btn.title='Editar FX de '+item.name;btn.setAttribute('aria-label',btn.title);
