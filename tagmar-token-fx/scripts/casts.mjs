@@ -1,3 +1,8 @@
+import {painFloor,tryExtreme} from './energy-techniques.mjs';
+import {confirmExtreme} from './spell-resistance.mjs';
+import {mountWard,environmentBlocked} from './environment-techniques.mjs';
+import {stanceFor,stanceResult,rageWard,furyFloor} from './stance-techniques.mjs';
+import {reactToSpell} from './reaction-techniques.mjs';
 import {managedAffinity} from './damage-affinities.mjs';
 import {fxEnabled} from './fx-enabled.mjs';
 import {spellStartLevel} from './spell-start-level.mjs';
@@ -15,6 +20,8 @@ import {calendarNow} from './timers.mjs';
 import {fieldTiers,isInnateField} from './field-spell-rules.mjs';
 import {queueFieldCast,resolveFieldCast,registerFields} from './field-spells.mjs';
 import {animationConfiguration,playAnimation} from './jb2a.mjs';
+import {rangedTechniques} from './ranged-techniques.mjs';
+import {applyPhysical,attackElement,optionsFor} from './attack-options.mjs';
 import {playAttackVisual} from './combat-visuals.mjs';
 import {itemAttackColumn,itemAttackResult} from './item-attack.mjs';
 import {chooseGrants,grantAbilities,techniqueGrant} from './ability-grants.mjs';
@@ -357,6 +364,9 @@ async function requestPrepaidChat(item,effectLevel){
 import {chooseVolley,divideVolley,isEditorSpell,editorDamageDefinition} from './editor-damage-rule.mjs';
 import {drainedEnergy} from './damage-catalogue-editor.mjs';
 export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVariant,paymentMode,preparedCreature}={}) {
+  if(item.type==='Combate'&&item.system.tipo!=='MAG'&&environmentBlocked(item.actor)){
+    ui.notifications.info('Sem ataque nesta rodada. Confira a técnica na aba Combate.');return true;
+  }
   if(isEditorSpell(item)&&!Object.keys(editorDamageDefinition(item).levels).length)
     throw Error('Configure Dano no FX, escolha uma área ou alvos, um momento imediato e cadastre o dano de pelo menos um nível.');
   assertLycanthropicUse(item);
@@ -750,6 +760,7 @@ export async function handleItemUse(item,{effectLevel,karmaSpent,preferredVarian
       leadGesture=await chooseLeadGesture();
       if(leadGesture==null)return true;
     }
+    if(await reactToSpell(item,c))return true;
     await ChatMessage.create({user:game.user.id,speaker:ChatMessage.getSpeaker({actor:item.actor,token:source.document}),
       whisper:[...new Set([...game.users.filter(u=>u.isGM).map(u=>u.id),game.user.id])],
       content:`<p><strong>${esc(item.name)}</strong>: aguardando resolução automática.</p>`,
@@ -1045,12 +1056,12 @@ function weaponTraits(item){
   const name=item.name.trim().normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
   if(/^(espada|machado|adaga|punhal|martelo de guerra)\b/.test(name))traits.push('mineral');
   if(/^(bordao|cajado|porrete|flecha)\b/.test(name))traits.push('plant');
-  return traits;
+  return applyPhysical(item,traits);
 }
 function weaponDamageType(item,augments=weaponAugments(item)){
     const imbued=augments.findLast(({rule})=>rule.element)?.rule.element;
     if(imbued)return imbued;
-    const configured=item.getFlag(MODULE_ID,'cast')?.damageElement;
+    const configured=attackElement(item)||item.getFlag(MODULE_ID,'cast')?.damageElement;
     if(configured)return configured;
     return item.type==='Combate'?(isOrdinaryWeapon(item,augments)?'ordinaryWeapon':'magicWeapon'):null;
   }
@@ -2238,6 +2249,7 @@ export async function resolveRequest(message,resuming=false) {
     c.effectNote+=' Raio escolhido: '+radius.toLocaleString('pt-BR')+' m.';
   }
   const baseAnimation=animationConfiguration(item);
+  if(['custom','off'].includes(optionsFor(item)?.mode))Object.assign(baseAnimation,{enabled:false,automatic:false});
   const animation=c.fireballLevel||c.magmaExplosion?fireballAnimation(item,baseAnimation,c.shape):reviewed?{...baseAnimation,mode:c.gust?.selectInRay||c.targetMode==='placed-area'||c.targetMode==='source-area'&&c.powerKey?.endsWith('-dust')?'area':c.shape,
     ...(c.effectCondition||calendarNow(game)===null?{timeMode:'animation'}:{})}:baseAnimation;
   const targetedProjectile = baseAnimation.mode === 'projectile' && (c.editorVolley || c.projectiles || (c.spellAttack && c.resolution === 'attack' && c.targetMode === 'targets'));
@@ -4322,7 +4334,8 @@ export async function resolveRequest(message,resuming=false) {
         await consumeAmmoOnce(item);
       }
       const actor=token.actor,returnedForce=reflection.get(token.id);
-      let c=originalConfig,karmaCost=originalCost;
+      const element=attackElement(item);
+      let c=element?{...originalConfig,damageElement:element}:originalConfig,karmaCost=originalCost;
       const shelter=shelterFor(shields,token.center,source.object.center,request.origin);
       if(shelter){
         // Uma explosão é um impacto no mesmo domo, mesmo com vários ocupantes.
@@ -4374,7 +4387,9 @@ export async function resolveRequest(message,resuming=false) {
       }
       const soulPlan=c.soulCapture?plannedCapture?.capture.uuid===actor.uuid?plannedCapture:await storeSoulCapture({item,actor,c,record,message}):null;
       const originPower=c.powerAlias?{type:item.type,name:c.powerAlias}:item;
-      const braveryProtected=!c.nonmagicalPower&&protectedByBravery(actor,originPower,c.powerLevel??c.reviewedLevel);
+      const rageProtected=rageWard(actor,originPower,c);
+      const mountProtected=mountWard(actor,originPower,c);
+      const braveryProtected=mountProtected||rageProtected||!c.nonmagicalPower&&protectedByBravery(actor,originPower,c.powerLevel??c.reviewedLevel);
       if(await infernalGuard(item,level,token.document,scene,message.id,message.whisper)){
         rows.push({name:token.name,tokenUuid:token.document.uuid,description:'Protegido por Manipulação Infernal',damage:0,applied:false,critical:false,stage:'done'});
         continue;
@@ -4391,7 +4406,7 @@ export async function resolveRequest(message,resuming=false) {
         !c.damageTraits?.includes('divineFire')&&legacyElement&&vitalElementImmune(actor,c.damageElement)?'imunidade elemental da criatura':
         legacyElement&&phoenixElementImmune(actor,c.damageElement)?'imunidade da Fênix Negra':spectralSensoryImmunity(actor,item,c)?'imunidade do Esqueleto Possuído':spellWard(actor,originPower,c));
       if(ward||braveryProtected||protectedSoul(actor,item,c.reviewedLevel)){
-        rows.push({name:token.name,tokenUuid:token.document.uuid,actorUuid:actor.uuid,description:ward?'Imune por '+ward:braveryProtected?'Imune pela Bravura':'Imune pela Purificação da Alma',
+        rows.push({name:token.name,tokenUuid:token.document.uuid,actorUuid:actor.uuid,description:ward?'Imune por '+ward:mountProtected?'Imune por Centaurizar':rageProtected?'Imune pela Fúria':braveryProtected?'Imune pela Bravura':'Imune pela Purificação da Alma',
           damage:0,applied:false,critical:false,stage:'done',damageApplied:false,...(ward?{spellWard:ward}:braveryProtected?{braveryProtected:true}:{purityProtected:true})});
         await message.update({[`flags.${MODULE_ID}.castResults`]:rows});
         continue;
@@ -4478,7 +4493,7 @@ export async function resolveRequest(message,resuming=false) {
       const curseForHit=weaponEnchantmentsForHit(item)[0];
       const killFrenzyDamage=matancaDamageBonus(item,scene),killFrenzyWeapon=matancaWeapon(item);
       let riteDecision;
-      let attack=null, healing=c.healing, healingRoll=null, conjurationResisted=false;
+      let chargeImpact, preciseShot, attack=null, healing=c.healing, healingRoll=null, conjurationResisted=false;
       if(c.healByRoll){
         const result=await spellResistance(actor,karmaCost?.force??c.fa,'Magía',{whisper:message.whisper,card:message,token});
         if(typeof result?.success!=='boolean')throw Error('O sistema não retornou o resultado da RM.');
@@ -4512,6 +4527,16 @@ export async function resolveRequest(message,resuming=false) {
             outcome={...outcome,success:outcome.success&&duplicate.success};
           }
         }
+        if(!outcome.success&&!outcome.waived&&!outcome.skipped&&!repeated&&resistanceMode==='rm'&&item.type==='Magia'&&!c.nonmagicalPower){
+          const paid=await tryExtreme(actor,item,data=>confirmExtreme(actor,data));
+          if(paid){
+            rows.push({name:token.name,tokenUuid:token.document.uuid,actorUuid:actor.uuid,description:'Resistência Extrema · '+paid+' EF · efeito anulado',
+              extremeCost:paid,damage:0,applied:false,critical:false,stage:'done',damageApplied:false});
+            await message.update({['flags.'+MODULE_ID+'.castResults']:rows});
+            continue;
+          }
+        }
+
         if(!outcome.success&&resistanceMode==='rm'&&item.type==='Magia'&&!c.nonmagicalPower&&await cancelGoldenSpell(actor)){
           rows.push({name:token.name,tokenUuid:token.document.uuid,actorUuid:actor.uuid,description:'Defesa Mágica · 20 de Karma · efeito anulado',
             damage:0,applied:false,critical:false,stage:'done',damageApplied:false});
@@ -4546,16 +4571,23 @@ export async function resolveRequest(message,resuming=false) {
         const directionalGaze=gazeAttack(item,actor);
         if(directionalGaze.blocked)throw Error("O Olhar assustador impede atacar este evocador.");
         const fromItem=item.type==='Combate';
+        if(fromItem&&!returnedForce&&!drainWeapon)preciseShot=rangedTechniques.arrowShot(item);
         const wildColumn=fromItem||drainWeapon||annihilationWeapon?0:wildWardPenalty(item.actor,actor,{technique:item.type==='Tecnica_Combate'})+wildExhaustion(item.actor,item.type==='Tecnica_Combate'?'technique':'attack');
         const targetPenalties=item.incomingAttackPenalties?.(actor,{originToken:source,targetToken:token.document,ranged:c.useType!=='melee'&&c.range!==1}) ?? [];
         const wind=windAttack(scene,source,token.document,{ranged:fromItem?c.useType==='ranged'||['CLD','PmA','PpA','PpB'].includes(item.system.tipo):c.range!==1,
           magical:!fromItem||!!conjuration||!!augments.length||item.system.tipo==='MAG'||!!item.system.bonus_magico});
         if(wind.penalty)targetPenalties.push({name:'Aeromanipulação',value:-wind.penalty,degree:false});
-        const targetColumn=targetPenalties.reduce((sum,entry)=>sum+entry.value,0);
-        const challenge=challengeBonus(item.actor,actor)+targetColumn+boost.column;
         const defense=!fromItem&&c.defense?Number(actor.system.d_ativa?.valor):0;
         if(!Number.isFinite(defense))throw Error(`Defesa não configurada: ${token.name}`);
         const roll=(!returnedForce&&!secondStrike&&sharedRoll)||await new Roll(returnedForce?'1d20':healingOrAttackDie).evaluate();
+        const preparations=fromItem&&!returnedForce&&!secondStrike&&!drainWeapon?await rangedTechniques.takePrepared(item,0,undefined,token.document.uuid):[];
+        const damageSteps=preparations.filter(e=>e.degree==='damage').reduce((sum,e)=>sum+e.value,0);
+        chargeImpact=preparations.find(e=>e.impact)?.impact;
+        targetPenalties.push(...preparations.filter(e=>e.degree===false));
+        const stance=stanceFor(item.actor,actor,!fromItem||item.system.tipo==="MAG");
+        if(stance.column&&!returnedForce)targetPenalties.push({name:stance.columnName,degree:false,value:stance.column});
+        const targetColumn=targetPenalties.reduce((sum,entry)=>sum+entry.value,0);
+        const challenge=challengeBonus(item.actor,actor)+targetColumn+boost.column;
         let result;
         if(returnedForce){
           result={...attackResult(game.tagmar.tabela_resol,returnedForce+targetColumn,roll.total,baseDamage),total:returnedForce+targetColumn};
@@ -4579,7 +4611,8 @@ export async function resolveRequest(message,resuming=false) {
             karmaCritical=true;
             Object.assign(result,{color:'roxo',critical:false,percent:125,damage:Math.ceil(baseDamage*1.25)});
           }
-        }else result=await firstAttack(primeColor=>fromItem?itemAttackResult(item,actor,game.tagmar.tabela_resol,roll.total,(secondStrike?.column??0)+attackColumnAddition(augments)+manaColumn+furyBonus+nilromColumn+frenzyBonus+challenge+directionalGaze.column+terrainBonus+situational.column+(bote?.bonus??0)+medusaGripColumn(item,actor)+houndAttackColumn(source,item,token.document)+sacredColumn(item)+hunterAttackBonus(item,actor,scene)-(physicalPhase?.penalty??0),{primeColor,secondStrike,mastery:augments.findLast(a=>a.rule.masteryLevel!=null)?.rule,additionalPenalty:physicalPhase?.penalty??0,baseDamageOverride:augments.findLast(a=>a.rule.baseDamage!==undefined)?.rule.baseDamage}):attackResult(game.tagmar.tabela_resol,c.column-defense+(receptacle?.column??0)+wildColumn+frenzyBonus+missionBonus+(darkAugment?.column??0)+challenge+directionalGaze.column+terrainBonus,roll.total,c.damage,primeColor));
+        }else result=await firstAttack(primeColor=>fromItem?itemAttackResult(item,actor,game.tagmar.tabela_resol,roll.total,(secondStrike?.column??0)+attackColumnAddition(augments)+manaColumn+furyBonus+nilromColumn+frenzyBonus+challenge+directionalGaze.column+terrainBonus+situational.column+(bote?.bonus??0)+medusaGripColumn(item,actor)+houndAttackColumn(source,item,token.document)+sacredColumn(item)+hunterAttackBonus(item,actor,scene)-(physicalPhase?.penalty??0),{primeColor,secondStrike,damagePenalty:-25*damageSteps,mastery:augments.findLast(a=>a.rule.masteryLevel!=null)?.rule,additionalPenalty:physicalPhase?.penalty??0,baseDamageOverride:augments.findLast(a=>a.rule.baseDamage!==undefined)?.rule.baseDamage}):attackResult(game.tagmar.tabela_resol,c.column-defense+(receptacle?.column??0)+wildColumn+frenzyBonus+missionBonus+(darkAugment?.column??0)+challenge+directionalGaze.column+terrainBonus,roll.total,c.damage,primeColor));
+        if(!returnedForce&&roll.total>=stance.criticalAt)Object.assign(result,{color:"cinza",critical:true,percent:0,damage:0});
         if(fromItem&&hasCombatRiteAttack(item)){
           riteDecision=await chooseCombatRiteAttack(item,scene,token,result,message);
           adjustCombatRiteResult(item,result,riteDecision);
@@ -4589,6 +4622,7 @@ export async function resolveRequest(message,resuming=false) {
         if(fromItem)await finishSerenityAttack(item,result);
         bruteOrdinaryCritical(actor,result,Number((fromItem?item.system.dano?.d100:c.fixedBreath?.[100]??baseDamage))||0);
         if(c.fixedBreath&&!result.critical&&result.percent>0)result.damage=c.fixedBreath[result.percent]??result.damage;
+        if(!c.healing&&!c.objectDamage&&!c.karmaDamage)await stanceResult(stance,item,result,baseDamage);
         const bondDegree=!c.healing&&!c.objectDamage&&!c.karmaDamage?vitalDegrees(actor):0;
         if(bondDegree&&!result.critical&&result.percent>0){
           const old=result.percent;
@@ -4617,6 +4651,8 @@ export async function resolveRequest(message,resuming=false) {
         if(suppressedCritical)Object.assign(result,{critical:false,percent:0,damage:0});
         damage=result.damage;critical=result.critical;apply=!critical&&result.percent>0;
         description=critical?(result.color==='verde'?'Falha crítica: resolver pela regra específica':'Crítico: resolver pela regra específica'):`${result.color} — ${result.percent}%`;
+        if(damageSteps&&!critical)description+=' · '+damageSteps+' nível(is) de dano';
+        for(const entry of preparations)if(entry.note)description+=' · '+foundry.utils.escapeHTML(entry.note);
         if(wildFrenzyMagic(item)&&result.percent>0)description+=' · dano mágico';
         if(suppressedCritical)description="A forma imaterial ignora os efeitos da tabela de crítico.";
         if(wind.blocked){
@@ -4636,6 +4672,8 @@ export async function resolveRequest(message,resuming=false) {
           if(saved.success){conjurationResisted=true;damage=result.damage=0;apply=false;description+=' · passou na RM';}
         }
           if(targetPenalties.length) result.targetPenalties=targetPenalties;
+          if(damageSteps)result.techniqueDamageSteps=damageSteps;
+          if(chargeImpact)result.chargeImpact=chargeImpact;
           attack={roll,result};
       }
       if(item.type==='Magia'&&!critical&&!c.healing&&damage>0){
@@ -4807,7 +4845,10 @@ export async function resolveRequest(message,resuming=false) {
           const suffix=actor.type==="NPC"?"_npc":"";
           const eh=Number(actor.system["eh"+suffix]?.value);
           const overflow=eh>0&&attack&&(augments.some(({rule})=>rule.overflow)||furyHit&&furorOverflow(item.actor))?Math.max(0,damage-eh):0;
-          await actor._aplicarDano({valor:damage,resolvedDamageType:hitType,isCura:false,curaTipo:null,isCritico:false},token);
+          const apply=()=>actor._aplicarDano({valor:damage,stancePercent:attack?.result.percent,attackKind:item.type==='Magia'&&attack?(areaDamage?'area':'spell'):undefined,resolvedDamageType:hitType,isCura:false,curaTipo:null,isCritico:false},token);
+          const run=()=>preciseShot?rangedTechniques.applyArrow(actor,preciseShot,message.id,apply):apply();
+          if(chargeImpact)await rangedTechniques.withImpact(actor,{...chargeImpact,color:attack.result.color,percent:attack.result.percent},run);
+          else await run();
           if(overflow)await actor.update(applyAmuletLoss(actor,{["system.ef"+suffix+".value"]:actor.system["ef"+suffix].value-overflow}));
           if(magma&&wound){
             await queueMagmaWound({actor,power:magma,amount:wound,token,message,applyMarker});
@@ -5135,7 +5176,7 @@ export async function resolveRequest(message,resuming=false) {
           source:source.uuid,item:item.uuid,afterHit:c.afterHit,reviewedLevel:c.reviewedLevel,fa:karmaCost?.force??c.fa,damage:c.damage,damageElement:hitType
         }:null;
         const chat=await attackToChat(item,token,attack.roll,attack.result,{criticalField,criticalAfter,negatedCritical:!!(broken&&neg.critical),markShield:critical?markReduction(actor,item,c,hitType):0,whisper:message.whisper,damageApplied:row.damageApplied,requestId:message.id,riteCritical,hunterCritical:huntEffect&&attack.result.color==='cinza'?{effect:huntEffect.id,weapon:item.uuid,source:source.uuid,target:token.document.uuid}:null,useNativeCard:!attack.result.adjustment&&!attack.result.targetPenalties?.some(p=>p.divineAura||p.blessedField)&&!(ritualPaint(actor)?.grades&&!attack.result.critical)&&!riteDecision&&!riteCritical&&!attack.result.absorbed&&!silver&&!sphereCritical&&!nilromTarget&&!nilromColumn&&!returnedForce&&!insanity&&!bote&&!creatureMode&&!coverFor(actor)&&!bodyWard(actor)&&!boneArmor(actor)&&!hasHydraArmor(actor)&&!isHound(actor)&&!ancestralHawkDamage(item.actor)&&!conjuration?.attack.claw&&!conjuration?.attack.spit&&!manaColumn&&!manaDamage&&!darkAugment&&!pronouncement&&!curseForHit&&!killFrenzyDamage&&!killFrenzyWeapon&&!missionBonus&&!frenzyBonus&&!furyHit&&!hunterAttackBonus(item,actor,scene)&&!sensoryDamage&&!harmonyDamagePenalty(item.actor)&&!mudRecovery&&!c.fireballLevel&&!c.spellAttack&&!augments.length&&!attackAgainst(item,actor,scene).column&&!gazeAttack(item,actor).column&&!immaterialAttack(item,actor,augments)&&!conjurationResisted,objectDamage:c.objectDamage,criticalKind:c.criticalKind,bloodFuryCritical:(coverFor(actor)||bodyWard(actor)||boneArmor(actor)||ancestralHawkDamage(item.actor)||isHound(actor)||silver||sphereCritical||nilromTarget||frenzyBonus||furyHit||missionBonus||killFrenzyDamage||killFrenzyWeapon||insanity||bote||creatureMode||pronouncement||curseForHit||manaDamage||conjuration?.attack.claw||conjuration?.attack.spit)&&(item.type==='Combate'||c.fireballLevel||c.spellAttack)&&attack.result.critical?{weaponUuid:item.uuid,combatId:battleInScene(scene)?.id??null,bonus:furyDamage+frenzyBonus+missionBonus+killFrenzyDamage+manaDamage+(silver?10:0)+ancestralHawkDamage(item.actor),...(isHound(actor)?{cerberus:true,weaponType:item.type==='Magia'?'MAG':item.system.tipo}:{}),...(silver?{lycanSilver:true}:{}),...(killFrenzyWeapon?{matancaSource:source.uuid}:{}),...(nilromTarget?{nilromSource:source.uuid}:{}),...(insanity?{insanity:true}:{}),...(bote?{bote:bote.effect.uuid}:{}),...(creatureMode?{creatureAfters:true}:{}),...(sphereCritical?{infernalSource:source.uuid,infernalSphereId:infernalEffect(item.actor)?.id}:{}),...(pronouncement?{pronouncement:true}:{}),...(curseForHit?{curseForHit}:{}),...(conjuration?.attack.claw?{claw:true}:{}),...(conjuration?.attack.spit?{spit:{...conjuration.attack.spit,source:source.uuid,force:conjuration.attack.spit.force}}:{}),damage:Object.fromEntries([25,50,75,100].map(percent=>[percent,item.type==='Combate'?item.system.dano?.['d'+percent]:Math.ceil(baseDamage*percent/100)]))}:null,criticalWeaponType:(drainWeapon??annihilationWeapon)?.system.tipo,damageElement:hitType,damageTraits:hitTraits,criticalOnlyEH:c.periodicDamageMode==='eh-only',criticalDamageBase:!c.objectDamage&&!c.karmaDamage?(augments.findLast(a=>a.rule.baseDamage!==undefined)?.rule.baseDamage??(c.fireballLevel||c.spellAttack?baseDamage:0)):0});
-        if(!c.fireballLevel&&item.type==='Combate'&&!item.getFlag(MODULE_ID,'jb2aFx')){
+        if(!c.fireballLevel&&item.type==='Combate'&&(optionsFor(item)?.mode==='custom'||!item.getFlag(MODULE_ID,'jb2aFx'))){
           const sourceToken=source.object??canvas.tokens.placeables.find(t=>t.id===source.id);
           void playAttackVisual(item,{color:attack.result.color,target:token,source:sourceToken},
             {game,canvas,sequencer:globalThis.Sequencer,SequenceClass:globalThis.Sequence})
@@ -5193,7 +5234,7 @@ export async function resolveRequest(message,resuming=false) {
       await rememberBardCast(message,{resolved:true});
       try{await observeReproducibleCast(message,{resolved:true});}
       catch(error){console.warn('Tagmar FX | resíduo de magia',error);}
-      const warded=rows.filter(row=>row.purityProtected||row.braveryProtected||row.spellWard||row.shielded||row.shieldImpact||row.description.startsWith('Bis ·'));
+      const warded=rows.filter(row=>row.extremeCost||row.purityProtected||row.braveryProtected||row.spellWard||row.shielded||row.shieldImpact||row.description.startsWith('Bis ·'));
       if(warded.length)await ChatMessage.create({user:sender.id,
         speaker:ChatMessage.getSpeaker({actor:item.actor,token:source}),whisper:message.whisper,
         content:warded.map(row=>'<p>'+targetName(row.name,row.tokenUuid)+': '+esc(row.description)+'.</p>').join(''),
@@ -5590,9 +5631,9 @@ export function registerCasts() {
   registerProvidential(enqueue,primaryGM);
   registerBattleVisions(enqueue,primaryGM);
   registerPotionIncense(enqueue,primaryGM,applyMarker);
-  game.modules.get(MODULE_ID).api={...game.modules.get(MODULE_ID).api,redirectCoverage,protectBodyDamage,venomRF,choosePrimor,resolvePrimor,handleItemUse,horrorRest,
+  game.modules.get(MODULE_ID).api={...game.modules.get(MODULE_ID).api,rangedTechniques,redirectCoverage,protectBodyDamage,venomRF,choosePrimor,resolvePrimor,handleItemUse,horrorRest,
     guardsCriticalConsequences:actor=>guardsCriticalConsequences(actor)||Boolean(ritualPaint(actor,'vital')?.fury&&bloodFuryEffect(actor)),
-    influenceSkillForRoll,bloodFuryEFMinimum:actor=>Math.min(lastBattleFloor(actor),-(ritualPaint(actor)?.floor??0),bloodFuryEFMinimum(actor),wildFrenzyEFMinimum(actor),-nilromOption(actor,'negative')),providentialTraining,providentialColor,providentialNotes,blocksProvidentialKarma,blocksSleepRecovery,perceptionCheckModifier,wakeFromDamage,absorbElement,absorbBark,weaponDamageType,weaponTraits,
+    influenceSkillForRoll,bloodFuryEFMinimum:actor=>Math.min(painFloor(actor),lastBattleFloor(actor),-(ritualPaint(actor)?.floor??0),bloodFuryEFMinimum(actor),furyFloor(actor),wildFrenzyEFMinimum(actor),-nilromOption(actor,'negative')),providentialTraining,providentialColor,providentialNotes,blocksProvidentialKarma,blocksSleepRecovery,perceptionCheckModifier,wakeFromDamage,absorbElement,absorbBark,weaponDamageType,weaponTraits,
     getSpellEffectLevels:item=>(ancestralLevels(item)??copiedLevels(item))?.filter(level=>level>=spellStartLevel(item))??(isInnatePower(item)||isInnateField(item)||(isFreeActivation(item)&&!canChooseFreeSpellTier(item))?null:fireballTiers(item)??reviewedTiers(item)??fieldTiers(item)),
     getKarmaSphereBalance:(item,level)=>{
       if(fireballTiers(item)?.includes(level))return sphereBalance(activeKarmaSphere(item.actor)?.getFlag(MODULE_ID,"spellTimer"));

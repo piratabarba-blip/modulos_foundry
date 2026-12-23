@@ -82,7 +82,7 @@ export function wildFrenzyMagic(item){
   return item.type==='Combate'&&!healing(item)&&effects(item.actor).some(f=>f.magic??f.level>=7);
 }
 export const wildFrenzyEFMinimum=actor=>-Math.max(0,...effects(actor).map(f=>f.negative??(f.level>=5?15:0)));
-export const wildPainImmune=actor=>effects(actor).some(f=>f.pain!==false)||nilromOption(actor,'pain')||!!actor?.effects?.some(e=>{
+export const wildPainImmune=actor=>globalThis.game?.modules?.get(MODULE_ID)?.api?.rangedTechniques?.painImmune?.(actor)||effects(actor).some(f=>f.pain!==false)||nilromOption(actor,'pain')||!!actor?.effects?.some(e=>{
   const t=timer(e);
   return t?.paint?.pain&&readyEffect(e)&&clock(t)<t.endsAt;
 });

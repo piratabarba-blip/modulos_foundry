@@ -55,7 +55,7 @@ export function itemAttackResult(item,target,table,die,columnAddition=0,{columnL
     result.percent=rank===0||result.critical?0:25*rank+50*Math.max(0,Math.trunc((total-result.column)/20));
   }
   const penalty=[25,50,75,100].find(n=>item.system.penalidade?.[`p${n}`])??0;
-  const percent=result.critical?0:Math.max(0,result.percent-penalty-damagePenalty);
+  const percent=result.critical||result.percent<=0?0:Math.max(0,result.percent-penalty-damagePenalty);
   let damage=0;
   if(percent>0){
     const values=item.system.dano;

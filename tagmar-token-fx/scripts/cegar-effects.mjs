@@ -1,3 +1,4 @@
+import {training,environmentDefaults} from './environment-profiles.mjs';
 import {MODULE_ID} from './core.mjs';
 import {calendarNow} from './timers.mjs';
 
@@ -42,11 +43,13 @@ export function blindnessAttackColumn(item,target){
   const victim=target?.actor??target;
   const blindFighting=actor?.items.find(technique=>technique.type==='Tecnica_Combate'&&
     ['luta as cegas','combate as cegas'].includes(normalize(technique.name))&&Number(technique.system.nivel)>0);
-  const training=blindFighting?Math.max(0,Number(blindFighting.system.total)||0):0;
+  const fx=blindFighting?.flags?.[MODULE_ID]?.rangedTechnique;
+  const row=fx?.levels?.filter(r=>r.level<=blindFighting.system.nivel).sort((a,b)=>b.level-a.level)[0]??environmentDefaults('blindFight')[0];
+  const reduction=blindFighting&&fx?.enabled!==false?training(row,blindFighting.system.fa??blindFighting.system.total):0;
   const penalties=profiles(actor).map(rule=>{
     if(rule.kind==='person'&&rule.subjectUuid!==victim?.uuid)return 0;
     const penalty=rule.penalty??(rule.kind==='person'?10:0);
-    return penalty-(rule.training===false?0:training);
+    return penalty-(rule.training===false?0:reduction);
   });
   const bonus=Math.max(0,...profiles(victim).map(rule=>rule.kind==='object'&&rule.subjectUuid===item.uuid?(rule.bonus??10):0));
   return bonus-Math.max(0,...penalties);

@@ -190,12 +190,13 @@ export async function attackToChat(item,token,roll,result,{whisper,negatedCritic
     const wrappedRoll=new Proxy(roll,{get(object,key){
       if(key==='toMessage')return data=>roll.toMessage({...data,whisper,
         flavor:`${target}${data.flavor??''}`,
-        flags:{...data.flags,[MODULE_ID]:{attackTarget:token.actor.uuid,requestId,damageApplied}}});
+        flags:{...data.flags,[MODULE_ID]:{...(!damageApplied?data.flags?.[MODULE_ID]:{}),attackTarget:token.actor.uuid,requestId,damageApplied}}});
       const value=Reflect.get(object,key,object);return typeof value==='function'?value.bind(object):value;
     }});
     const p=item.system.penalidade??{};
     const args=[result.column,result.color,p.p25,p.p50,p.p75,p.p100,wrappedRoll,'',result.total];
     if(result.total>20)args.push(Math.trunc((result.total-result.column)/20)*50);
+    args.push(result.techniqueDamageSteps??0,result.chargeImpact);
     await item[method].apply(context,args);
     return {criticalMessageId:criticalMessage?.id};
   }

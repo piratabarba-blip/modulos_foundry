@@ -1,3 +1,4 @@
+import {recordLoss} from './energy-techniques.mjs';
 import {MODULE_ID} from './core.mjs';
 import {applyPendingAmuletLoss,wrapAmuletDamage} from './amulet.mjs';
 import {preventRecovery} from './restoration-locks.mjs';
@@ -58,7 +59,7 @@ async function reconcile(actor){
   await syncNativeBonuses(actor);
   const before=pools(actor),now=calendarNow(game),next=[];
   for(const effect of docs(actor.effects))for(const resource of ['EH','EF']){
-    const timer=effect.getFlag(MODULE_ID,'spellTimer'),grant=timer?.['temporary'+resource];
+    const timer=effect.getFlag(MODULE_ID,'spellTimer')??effect.getFlag(MODULE_ID,'combatEnergy'),grant=timer?.['temporary'+resource];
     if(!grant||!Number.isFinite(Number(grant.amount))||Number(grant.amount)<=0)continue;
     const old=before.find(e=>e.effectId===effect.id&&e.grantId===grant.grantId&&(e.resource??'EH')===resource);
     const active=!effect.disabled&&!timer.expired&&!timer.endedByRM&&
@@ -139,6 +140,7 @@ export function registerTemporaryEH(){
     applyPendingAmuletLoss(actor,changes);
     consumeTemporaryEH(actor,changes,options);
     preventRecovery(actor,changes,options);
+    recordLoss(actor,changes,options);
   });
   wrapEHHealing(CONFIG.Actor.documentClass?.prototype);
   wrapAmuletDamage(CONFIG.Actor.documentClass?.prototype);
@@ -150,7 +152,7 @@ export function registerTemporaryEH(){
     if(!primary())return;
     const actors=new Set(docs(game.actors));
     for(const scene of docs(game.scenes))for(const token of docs(scene.tokens))if(!token.actorLink&&token.actor)actors.add(token.actor);
-    for(const actor of actors)if(pools(actor).length||docs(actor.effects).some(e=>e.getFlag(MODULE_ID,'spellTimer')?.temporaryEH||e.getFlag(MODULE_ID,'spellTimer')?.temporaryEF||e.getFlag(MODULE_ID,'spellTimer')?.bonuses?.length))run(actor);
+    for(const actor of actors)if(pools(actor).length||docs(actor.effects).some(e=>e.getFlag(MODULE_ID,'combatEnergy')?.temporaryEH||e.getFlag(MODULE_ID,'spellTimer')?.temporaryEH||e.getFlag(MODULE_ID,'spellTimer')?.temporaryEF||e.getFlag(MODULE_ID,'spellTimer')?.bonuses?.length))run(actor);
   };
   Hooks.on('canvasReady',all);Hooks.on('updateUser',all);
   all();

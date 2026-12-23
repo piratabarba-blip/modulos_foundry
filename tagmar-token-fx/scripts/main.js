@@ -37,11 +37,16 @@ const hasSpellRule=(item,includeDisabled=false)=>Boolean(fireballTiers(item,incl
 
 import {renderPreparedSummons} from './prepared-summons.mjs';
 Hooks.on('renderActorSheet',renderPreparedSummons);
+import {addTechniqueButtons,editTechnique,techniqueKind} from './ranged-techniques.mjs';
+import {addAttackButtons,editAttack} from './attack-editor.mjs';
+import {isAttack,optionsFor} from './attack-options.mjs';
 import {addSpellRowFx} from './spell-row-fx.mjs';
 import {renderAffinities} from './damage-affinities.mjs';
 import {damageTypes} from './elemental-protection.mjs';
 Hooks.on('renderActorSheet',(sheet,html)=>{
   if(supported())renderAffinities(sheet,html,damageTypes,safely);
+  if(fxEnabled())addTechniqueButtons(sheet,html,item=>safely(()=>configureItem(item)));
+  if(fxEnabled())addAttackButtons(sheet,html,item=>safely(()=>configureItem(item)));
   if(fxEnabled())addSpellRowFx(sheet,html,item=>safely(()=>configureItem(item)));
 });
 const supported = () => SYSTEM_IDS.has(game.system.id);
@@ -282,6 +287,14 @@ export function dialogContent(item, config, choices, animation = animationConfig
 
 export async function configureItem(item,advanced=false) {
   if (!editable(item)) return;
+  if(!advanced&&techniqueKind(item))return editTechnique(item,()=>configureItem(item,true));
+  if(!advanced&&isAttack(item))return editAttack(item,()=>configureItem(item,true),async (previewFx,color)=>{
+    const ctx=animationContext(),targets=[...game.user.targets].filter(t=>ctx.canvas?.tokens?.placeables?.includes(t));
+    if(targets.length!==1)throw Error('Marque um alvo na cena para testar.');
+    const source=sheetAnimationSource(item,ctx,targets,true);
+    if(!source)return false;
+    return playAttackVisual(item,{color,source,target:targets[0],previewFx},ctx);
+  });
   if(fxEnabled() && !advanced && item.type==='Magia'){
     const {editFireball}=await import('./laboratorio-editor.mjs');
     return editFireball(item,()=>configureItem(item,true),fireballTiers(item,true)!==null);
@@ -553,14 +566,16 @@ Hooks.on('tagmar_ritualVisual',(item,visual)=>{if(canvas.scene?.id===visual.scen
 Hooks.on('tagmar_attackResolved', (item, outcome, user) => {
   if(!editable(item)||user?.id!==game.user.id)return;
   const animation=animationConfiguration(item);
-  const saved=item.getFlag(MODULE_ID,'jb2aFx');
+  const mode=optionsFor(item)?.mode;
+  if(mode==='off')return;
+  const saved=mode!=='custom'&&item.getFlag(MODULE_ID,'jb2aFx');
   const profile=saved ? null : defaultAttackVisual(item);
   if(!profile&&!(animation.enabled&&animation.automatic))return;
   const context=animationContext();
   if(outcome.sceneId&&context.canvas?.scene?.id!==outcome.sceneId)return;
   const target=context.canvas?.tokens?.placeables?.find(token=>token.id===outcome.targetId);
   return safely(()=>{
-    const needsTarget=profile?.projectile||['projectile','targets'].includes(saved?animation.mode:'self');
+    const needsTarget=profile?.projectile||['target','claw','bite'].includes(profile?.motion)||['projectile','targets'].includes(saved?animation.mode:'self');
     const source=sheetAnimationSource(item,context,target?[target]:[],needsTarget);
     if(source)return playAttackVisual(item,{color:outcome.color,target,source},context);
   });

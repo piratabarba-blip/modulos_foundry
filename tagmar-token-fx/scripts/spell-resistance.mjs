@@ -33,6 +33,25 @@ async function promptChoice({name, spell, force, friendly, retry}, {user, timeou
   } finally { clearTimeout(timer); }
 }
 
+const extremeQuery='tagmar-token-fx.chooseExtreme';
+async function askExtreme({name,spell,cost,before},{user}={}){
+  if(user&&!user.isGM)throw Error('A consulta deve partir do mestre.');
+  const esc=foundry.utils.escapeHTML;
+  return foundry.applications.api.DialogV2.wait({
+    window:{title:'Resistência Extrema'},rejectClose:false,
+    content:'<p>'+esc(name)+' falhou na RM de '+esc(spell)+'.</p><p>EF de '+Number(before)+' para '+(before-cost)+'.</p>',
+    buttons:[{action:'sacrifice',label:'Anular por '+Number(cost)+' EF'},{action:'keep',label:'Manter a falha',default:true}]
+  });
+}
+export async function confirmExtreme(actor,data){
+  const owner=controller(actor);
+  if(!owner||(!owner.isSelf&&!game.user.isGM))return false;
+  try{
+    const choice=owner.isSelf?await askExtreme(data):await owner.query(extremeQuery,data,{timeout});
+    return choice==='sacrifice'&&controller(actor)?.id===owner.id;
+  }catch(error){console.warn('Tagmar FX | Resistência Extrema · RM mantida',error);return false}
+}
+
 const poolQuery='tagmar-token-fx.chooseNegation';
 async function choosePool({name,damage},{user}={}){
   if(user&&!user.isGM)throw Error('A consulta deve partir do mestre.');
@@ -42,7 +61,7 @@ async function choosePool({name,damage},{user}={}){
     buttons:[{action:'eh',label:'EH',default:true},{action:'karma',label:'Karma'}]
   });
 }
-Hooks.once('init', () => { CONFIG.queries[queryName] = promptChoice; CONFIG.queries[poolQuery]=choosePool; });
+Hooks.once('init', () => { CONFIG.queries[queryName] = promptChoice; CONFIG.queries[extremeQuery]=askExtreme; CONFIG.queries[poolQuery]=choosePool; });
 export async function negationPool(actor,damage,pool){
   if(pool!=='ask')return pool;
   const data={name:actor.name,damage},owner=controller(actor);

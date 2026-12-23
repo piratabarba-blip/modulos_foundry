@@ -1,6 +1,9 @@
 import {destinationTokens, MODULE_ID, prefixFor} from './core.mjs';
 import {animationChoices, animationConfiguration, animationStatus, playAnimation} from './jb2a.mjs';
 
+import {physicalProfile,optionsFor} from './attack-options.mjs';
+import {playOutcome} from './attack-sequence.mjs';
+
 const HIT_COLORS = new Set(['amarelo','laranja','vermelho','azul','roxo','cinza']);
 const SWORD = 'jb2a.greatsword.melee.standard.white';
 const ARROW = 'jb2a.arrow.physical.white.01';
@@ -36,10 +39,7 @@ export function attackProfile(item) {
     const linkedImpact=match?.enabled&&match.mode==='targets'&&match.timeMode!=='calendar' ? match.file:null;
     return {projectile:true,action:theme?.[1]??ARCANE,impact:theme?.[2]??linkedImpact??FLASH};
   }
-  if(/\b(arco|besta|balesta|balestra)\b/.test(name))return {projectile:true,action:ARROW,impact:FLASH};
-  if(/\b(espad\w*|montante|cimitarra|gladio|sabre|florete|rapieira|sax|alfanje|katana)\b/.test(name))
-    return {projectile:false,action:SWORD,impact:FLASH};
-  return null;
+  return physicalProfile(item);
 }
 
 function missPoint(source,target,scene){
@@ -50,10 +50,13 @@ function missPoint(source,target,scene){
 }
 
 export function defaultAttackVisual(item) {
+  const fx=optionsFor(item);
+  if(fx?.mode==='off')return null;
+  if(fx?.mode==='custom')return {...fx,projectile:fx.motion==='projectile'};
   return item.getFlag(MODULE_ID,'attackVisualEnabled')===false ? null : attackProfile(item);
 }
 
-export async function playAttackVisual(item,{color,target,source,previewDefault=false},{game,canvas,sequencer,SequenceClass,user=game.user}) {
+export async function playAttackVisual(item,{color,target,source,previewDefault=false,previewFx},{game,canvas,sequencer,SequenceClass,user=game.user}) {
   if(item.type!=='Combate'||item.flags?.tagmarSync?.healTarget||item.flags?.tagmarSync?.healingMode)return;
   if(!canvas?.ready||!canvas.scene||animationStatus(game,sequencer,SequenceClass)
     ||game.settings.get(MODULE_ID,'jb2aEnabled')===false||game.settings.get('core','photosensitiveMode'))return;
@@ -61,7 +64,11 @@ export async function playAttackVisual(item,{color,target,source,previewDefault=
     try{[source]=destinationTokens(item,'self',canvas,user);}catch{return;}
   }
   const hit=HIT_COLORS.has(color)&&target&&target.id!==source.id;
-  const saved=item.getFlag(MODULE_ID,'jb2aFx');
+  const fx=optionsFor(item);
+  if(!previewFx&&!previewDefault&&fx?.mode==='off')return;
+  const saved=!previewFx&&!previewDefault&&fx?.mode!=='custom'&&item.getFlag(MODULE_ID,'jb2aFx');
+  const selected=previewFx??(saved?null:previewDefault?attackProfile(item):defaultAttackVisual(item));
+  if(selected?.motion)return playOutcome(item,selected,{source,target,color,hit,SequenceClass,sequencer,missPoint,scene:canvas.scene});
   if(saved){
     const animation=animationConfiguration(item);
     if(!animation.enabled||!animation.automatic)return;
@@ -73,7 +80,7 @@ export async function playAttackVisual(item,{color,target,source,previewDefault=
     if(animation.mode!=='projectile')return;
   }
   const custom=saved&&animationConfiguration(item);
-  const profile=custom?{projectile:true,action:custom.file,impact:null}:previewDefault?attackProfile(item):defaultAttackVisual(item);
+  const profile=custom?{projectile:true,action:custom.file,impact:null}:selected;
   if(!profile)return;
   const paths=new Set(animationChoices(sequencer));
   const sequence=new SequenceClass();

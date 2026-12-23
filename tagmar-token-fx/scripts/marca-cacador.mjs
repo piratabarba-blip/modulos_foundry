@@ -101,6 +101,7 @@ export async function activateHunter({item,target,mark,profile,force,level,messa
   await mark.update({[flag+'.hunterScar.lastSuccess']:day()});
   if(profile.immediate)await loseEF(actor,profile.immediate);
   let note='Cicatriz reativada.';
+  if(game.modules.get(MODULE_ID)?.api?.rangedTechniques?.painImmune?.(actor))return note+' Fúria · imune à dor.';
   if(profile.initialRF??level===11){
     const pain=await actor._rollResistencia(force,'Física',{whisper:message.whisper});
     if(typeof pain?.success!=='boolean')throw Error('A RF inicial da cicatriz não retornou resultado.');
