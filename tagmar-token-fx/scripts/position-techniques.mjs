@@ -1,3 +1,4 @@
+import {announce} from './technique-summary.mjs';
 import {MODULE_ID as ns,edgeDistance} from './core.mjs';
 import {active,state,armed,cbt,ask,select,check,esc,note,tier,weapons,members,token,remote} from './reaction-techniques.mjs';
 import {points} from './reaction-profiles.mjs';
@@ -32,7 +33,7 @@ async function save(a,t,name){
  if(old)await old.delete();
  const item=a.items.get(t.item);
  await a.createEmbeddedDocuments('ActiveEffect',[{name,img:item.img,flags:{[ns]:{combatReaction:t}}}]);
- await note(a,name);
+ await announce(item,name,t.persistent?'Até encerrar ou terminar o combate.':'Rodada '+t.round,t);
 }
 export async function preparePosition(item,kind,row,fa){
  const a=item.actor,c=cbt();
@@ -159,18 +160,13 @@ export function blockRule(src,dst,close){
  const d=state(find(dst,'duel'));
  if(d?.allow&&!d.allow.includes(src.uuid))return {name:'Duelar',override:d.row.exception};
 }
-export async function beforePosition(w,initial,combo){
+export function positionPreview(w,initial,combo){
  const c=cbt(),src=w.actor,round=c?.round;
  if(!c||!initial?.actor||combo?.probe||!members(c).includes(src))return;
- let target=initial,adjust=0,reduce=0;
+ let target=initial,adjust=0;
  const info=[],front=escorts(target).find(e=>state(e).front===target.actor.uuid&&e.parent!==src&&token(e.parent));
  if(front){target=token(front.parent);info.push('Escolta · '+front.parent.name+' recebe o golpe em vez de '+initial.actor.name)}
  const dst=target.actor,rule=blockRule(src,dst,weaponKind(w)==='melee');
- if(rule){
-  const reason=rule.name+' · '+src.name+' não pode atacar '+dst.name+' nesta rodada.';
-  if(!rule.override){ui.notifications.info(reason);return {cancel:true}}
-  if(!await ask(rule.name,esc(reason),'Exceção da mesa · atacar','Cancelar ataque'))return {cancel:true};
- }
  const cover=Math.max(0,...escorts(target).filter(e=>e.parent!==src).map(e=>state(e).row.def));
  if(cover){adjust-=cover;info.push('Escolta · Defesa +'+cover)}
  const loss=duelPressure(dst).penalty;
@@ -181,6 +177,19 @@ export async function beforePosition(w,initial,combo){
  if(tight){adjust-=tight;info.push('Ocupar Espaço · ataque −'+tight)}
  const s=state(find(dst,'suppress'));
  const minimum=s?.enemy===src.uuid?s.minimum:0;
+ return {c,src,round,target,dst,rule,adjust,info,s,minimum};
+}
+
+export async function beforePosition(w,initial,combo){
+ const plan=positionPreview(w,initial,combo);
+ if(!plan)return;
+ const {c,src,round,target,dst,rule,adjust,info,s,minimum}=plan;
+ if(rule){
+  const reason=rule.name+' · '+src.name+' não pode atacar '+dst.name+' nesta rodada.';
+  if(!rule.override){ui.notifications.info(reason);return {cancel:true}}
+  if(!await ask(rule.name,esc(reason),'Exceção da mesa · atacar','Cancelar ataque'))return {cancel:true};
+ }
+ let reduce=0;
  for(const e of sources('protect')){
   if(!canProtect(e,w,target))continue;
   const owner=game.users.find(u=>u.active&&!u.isGM&&e.parent.testUserPermission(u,'OWNER'))??(e.parent.isOwner?game.user:game.users.activeGM);

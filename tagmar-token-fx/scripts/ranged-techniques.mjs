@@ -1,3 +1,4 @@
+import {announce} from './technique-summary.mjs';
 import {techniqueKind,registerNames} from './technique-identity.mjs';
 export {techniqueKind};
 import {readAttack,readMiss,readColumns,absorbWeakness} from './reading-techniques.mjs';
@@ -115,7 +116,11 @@ async function prepare(item,fa){
   if(choice!==true||!actor.items.has(item.id)||!isPreparation(item))return;
   if(direction&&(!Number.isSafeInteger(adjustment.penalty)||adjustment.penalty<0))return ui.notifications.warn('Confira a penalidade.');
   await actor.setFlag(MODULE_ID,flags[kind],{id:item.id,key:foundry.utils.randomID(),fa:integer(Number(fa)),...adjustment});
-  ui.notifications.info(escape(item.name)+' · '+(direction?shotEntry(item,adjustment).note:bonus)+' no próximo disparo.');
+  const next=upcoming(actor,kind);
+  const description=next?.note||({aim:'A mira vale só para o primeiro tiro, mesmo se errar.',
+    adjust:'Corrige a pontaria no próximo disparo.',bounce:'O ricochete altera o dano sem mudar a cor do acerto.'})[kind]||'';
+  const unit=next?.degree==='damage'?' em níveis de dano':' na coluna de ataque';
+  await announce(item,description,'Próximo disparo · '+(next?.value?signed(next.value)+unit:'sem alteração de coluna')+'.');
 }
 function upcoming(actor,kind){
   const state=pending(actor,kind);
@@ -129,6 +134,9 @@ function ranged(item){
   if(item?.type!=='Combate'||item.flags?.tagmarSync?.healTarget||item.flags?.tagmarSync?.healingMode||
     !item.system.tipo||item.system.tipo==='MAG')return false;
   return ['PmA','PpA','PpB','CLD'].includes(item.system.tipo)||/^(arco|besta|balesta|balestra|zarabatana)\b/.test(fold(item.name));
+}
+export function previewShots(weapon){
+  return ranged(weapon)?Object.keys(flags).map(k=>upcoming(weapon.actor,k)).filter(Boolean):[];
 }
 const taking=new WeakSet();
 async function takePrepared(weapon,shot=0,keys=Object.keys(flags),targetUuid){
@@ -327,7 +335,7 @@ export async function editTechnique(item,advanced){
   const input=(key,label)=>'<label>'+label+'<input type="number" name="'+key+'" value="'+s[key]+'" step="1" required></label>';
   const fields=profiles[s.kind]?
     '<fieldset>'+(s.kind==='precise'?
-      '<legend>Flechas cravadas</legend><small>Automático ao aplicar dano em EH ou EF. Use penalidades negativas. Retire as flechas na aba Combate do alvo.</small>'+
+      '<legend>Flechas cravadas</legend><small>Automático ao aplicar dano em EH ou EF. Use penalidades negativas. Retire as flechas na aba Efeitos do alvo.</small>'+
       '<label>Limite de acúmulo por adversário (sem sinal)<input type="number" name="cap" required min="0" max="100" step="1"></label>'+
       '<details><summary>Armas e testes de movimento</summary><label>Armas que disparam flechas<input name="weapons" type="text"></label>'+
       '<small>Separe os nomes por vírgula. Arco inclui todos os nomes iniciados por Arco.</small>'+

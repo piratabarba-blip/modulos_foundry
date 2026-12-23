@@ -1,3 +1,4 @@
+import {announce} from './technique-summary.mjs';
 import {MODULE_ID as ns} from './core.mjs';
 import {cbt,ask,select,check,esc,note,tier,members} from './reaction-techniques.mjs';
 import {colors} from './strike-profiles.mjs';
@@ -20,17 +21,20 @@ const centaur=a=>flag(linked(a).find(e=>flag(e).kind==='centaur'))?.row;
 export function environmentBlocked(a){
  return current(a).some(e=>flag(e).failed);
 }
-export function environmentFor(a,b){
+export function environmentFor(a,b,sources,manual){
  const r=centaur(a);
  let column=r?.mountCol??0;
+ if(column)sources?.push({name:'Centaurizar',value:column});
  for(const e of current(a)){
   const t=flag(e);
+  const before=column;
   if(conditions[t.kind]&&!t.failed)column+=t.row.envCol;
   if(t.kind==='blindFight'&&(!t.enemy||t.enemy===b?.uuid)){
    const reduction=training(t.row,t.fa);
-   const existing=Math.max(0,-Number(a.system.inf_ataque?.bonus||0));
+   const existing=Math.max(0,-Number(manual??a.system.inf_ataque?.bonus??0));
    column+=t.applied?Math.min(t.penalty,reduction,existing):-Math.max(0,t.penalty-reduction);
   }
+  if(column!==before)sources?.push({name:e.name,value:column-before});
  }
  return {column,flat:r?.mountDamage??0};
 }
@@ -59,7 +63,7 @@ function conflict(a,k,mount,c){
 export async function prepareEnvironment(item,kind,row,fa){
  const a=item.actor,c=cbt();
  if(!c||!members(c).includes(a))return ui.notifications.warn('Entre no combate para usar a técnica.');
- if(find(a,kind))return ui.notifications.info('Técnica já ativa. Encerre na aba Combate para trocar.');
+ if(find(a,kind))return ui.notifications.info('Técnica já ativa. Encerre na aba Efeitos para trocar.');
  const start=c.round,list=options(a,c),t={combat:c.id,start,kind,row,fa};
  let html='<b>Nível '+(Number(item.system.nivel)||0)+' · FA '+fa+'</b>'+(row.note?'<p>'+esc(row.note)+'</p>':'');
  let turns=row.envTurns,name=item.name;
@@ -85,7 +89,7 @@ export async function prepareEnvironment(item,kind,row,fa){
  if(!o||cbt()!==c||start!==c.round||!members(c).includes(a))return;
  const mount=members(c).find(m=>m.uuid===o.mount);
  if(mounted(kind)&&(!mount||mount===a))return ui.notifications.warn('Escolha uma montaria em combate.');
- if(conflict(a,kind,mount,c))return ui.notifications.warn('Confira o vínculo em Combate. Desmonte antes de trocar a montaria.');
+ if(conflict(a,kind,mount,c))return ui.notifications.warn('Confira o vínculo em Efeitos. Desmonte antes de trocar a montaria.');
  if(mounted(kind)){
   t.mount=mount.uuid;t.eh=row.poolEH??row.mountEH;
   name+=' · '+mount.name;
@@ -105,7 +109,7 @@ export async function prepareEnvironment(item,kind,row,fa){
  if(c!==cbt()||c.round!==start||conflict(a,kind,mount,c))return;
  t.end=turns?start+turns:null;
  await a.createEmbeddedDocuments('ActiveEffect',[{name,img:item.img,flags:{[ns]:{environment:t}}}]);
- await note(a,name+(t.mount?' · '+t.eh+' EH extra':'')+(t.end?' · Até o início da rodada '+t.end:' · Até encerrar ou terminar o combate'));
+ await announce(item,name+(t.mount?' · '+t.eh+' EH extra':''),t.end?'Até o início da rodada '+t.end:'Até encerrar ou terminar o combate.',t);
 }
 
 function reserves(a){

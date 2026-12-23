@@ -1,3 +1,4 @@
+import {announce} from './technique-summary.mjs';
 import {techniqueKind} from './technique-identity.mjs';
 import {MODULE_ID as ns} from './core.mjs';
 import {cbt,ask,note,select,check,esc,members,token,tier} from './reaction-techniques.mjs';
@@ -48,7 +49,7 @@ async function save(a,t,img,replace=false){
  const name=names[t.kind]+' · '+title(t,c);
  if(previous)await previous.delete();
  const [e]=await a.createEmbeddedDocuments('ActiveEffect',[{name,img,flags:{[ns]:{combatReading:t}}}]);
- if(e)await note(a,name+(t.info?' · '+t.info:'')+(t.end?' · até o início da rodada '+t.end:' · até o fim do combate'));
+ if(e)await announce({actor:a,name:names[t.kind]},title(t,c)+(t.info?' · '+t.info:''),t.end?'Até o início da rodada '+t.end:'Até o fim do combate.',t);
  return e;
 }
 function applies(t,id,c){
@@ -181,7 +182,7 @@ export async function prepareReading(item,kind,row,fa){
   if(t.end)t.end+=row.observe;
   t.info='Colunas '+t.bonus+' a partir da rodada '+t.begin;t.targets=[chosen.targets[0].uuid];
  }else if(kind==='battleRead'){
-  if(find(a,kind))return warning('Use Escolher adversários na aba Combate.');
+  if(find(a,kind))return warning('Use Escolher adversários na aba Efeitos.');
   const chosen=await pick(item.name,all,row.readTargets,intro+'<p>Confirme com a mesa quais técnicas já foram usadas.</p>');
   if(!chosen)return;
   t.selected=start;t.targets=chosen.targets.map(b=>b.uuid);t.spent={};
@@ -290,11 +291,15 @@ export async function readAttack(w,target,combo,entries){
  const defense=await request(a,b,w,true);
  return {attack,defense};
 }
-export function readColumns(a,b){
+export function readColumns(a,b,sources){
  if(!a||!b||!globalThis.game?.combat?.started)return 0;
  const focus=rowFor(a,'weakPoint',b);
- return (rowFor(a,'weakness',b)?.row.weakCol??0)-(rowFor(b,'weakness',a)?.row.weakDef??0)+
-  (focus?.begin<=game.combat.round?focus.bonus:0);
+ const attack=rowFor(a,'weakness',b)?.row.weakCol??0,defense=rowFor(b,'weakness',a)?.row.weakDef??0;
+ const opening=focus?.begin<=game.combat.round?focus.bonus:0;
+ if(attack)sources?.push({name:'Explorar Fraqueza',value:attack});
+ if(defense)sources?.push({name:'Explorar Fraqueza · defesa do adversário',value:-defense});
+ if(opening)sources?.push({name:'Explorar Ponto Fraco',value:opening});
+ return attack-defense+opening;
 }
 async function recordMiss(data,{user}={}){
  const pair=legalPair(data,user);

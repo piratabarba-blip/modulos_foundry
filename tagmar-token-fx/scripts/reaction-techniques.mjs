@@ -1,3 +1,4 @@
+import {announce} from './technique-summary.mjs';
 import {techniqueKind} from './technique-identity.mjs';
 import {isReading} from './reading-profiles.mjs';
 import {prepareReading,renderReading} from './reading-techniques.mjs';
@@ -125,7 +126,7 @@ export async function prepareReaction(item,kind,row,fa){
  if(prev)await prev.delete();
  const who=enemies.find(([id])=>id===t.enemy)?.[1];
  await actor.createEmbeddedDocuments('ActiveEffect',[{name:item.name+' · '+(who??'Preparado'),img:item.img,flags:{[ns]:{combatReaction:t}}}]);
- ui.notifications.info(item.name+' · Preparado para a rodada '+round+'.');
+ await announce(item,who?'Adversário · '+who:'','Rodada '+round,t);
 }
 export function renderReactions(sheet,tab){
  if(!tab||tab.querySelector('[data-reactions]'))return;

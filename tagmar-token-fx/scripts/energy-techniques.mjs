@@ -1,3 +1,4 @@
+import {announce} from './technique-summary.mjs';
 import {techniqueKind} from './technique-identity.mjs';
 import {MODULE_ID as ns} from './core.mjs';
 import {ask,note,check,esc,members} from './reaction-techniques.mjs';
@@ -66,7 +67,7 @@ async function finishHero(e,c,ending=false){
 export async function prepareEnergy(item,kind,row,fa){
  const a=item.actor,c=combat();
  if(!c||!members(c).includes(a)||(!c.started&&kind!=='animosity'))return ui.notifications.warn('Inclua a ficha no combate e confira a rodada.');
- if(active(a,kind))return ui.notifications.info('A técnica já está ativa. Confira a aba Combate.');
+ if(active(a,kind))return ui.notifications.info('A técnica já está ativa. Confira a aba Efeitos.');
  const start=c.round,b=c.combatants.find(x=>x.actor===a);
  const t={combat:c.id,start,kind,row,end:row.energyTurns?Math.max(1,start)+row.energyTurns:null};
  let html='<b>Nível '+item.system.nivel+' · FA '+fa+'</b>'+(row.note?'<p>'+esc(row.note)+'</p>':'');
@@ -76,7 +77,7 @@ export async function prepareEnergy(item,kind,row,fa){
  }
  if(kind==='heroism'){
   t.due=start+row.heroDelay;
-  html+='<p>Até '+row.heroEH+' EH ao terminar a rodada '+(t.due-1)+'.</p>'+check('auto','Condições confirmadas · recuperar automaticamente',row.autoHero)+'<small>Se desmarcado, confirme na aba Combate ao passar a rodada.</small>';
+  html+='<p>Até '+row.heroEH+' EH ao terminar a rodada '+(t.due-1)+'.</p>'+check('auto','Condições confirmadas · recuperar automaticamente',row.autoHero)+'<small>Se desmarcado, confirme na aba Efeitos ao passar a rodada.</small>';
  }
  if(kind==='secondWind'){
   const n=amount(a,c,row);
@@ -119,7 +120,7 @@ export async function prepareEnergy(item,kind,row,fa){
  if(kind==='secondWind'){
   if(t.turn)await c.setInitiative(t.turn,t.last);
   await recover(a,c,row,name);
- }else await note(a,name+(t.due?' · Após a rodada '+(t.due-1):t.end?' · Até o início da rodada '+t.end:' · Até encerrar ou terminar o combate'));
+ }else await announce(item,kind==='painTolerance'?'':name,t.due?'Após a rodada '+(t.due-1):t.end?'Até o início da rodada '+t.end:'Até encerrar ou terminar o combate.',t);
 }
 
 export async function tryExtreme(a,spell,confirm){

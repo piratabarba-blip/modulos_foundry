@@ -1,3 +1,4 @@
+import {announce} from './technique-summary.mjs';
 import {environmentFor} from './environment-techniques.mjs';
 import {MODULE_ID as ns} from './core.mjs';
 import {cbt,ask,select,check,esc,note,tier,members,token,remote} from './reaction-techniques.mjs';
@@ -28,7 +29,7 @@ export function rageWard(a,item,c){
  return !!(r.fearWard&&(c.terror||['medo','covardia','terror','canção do medo','rugido aterrorizante','intimidar','intimidação'].includes(name))||
   r.painWard&&(c.hunterPain||c.potionPhysicalPain||['dor','dor física','dor mental','dor intensa','agonia'].includes(name)));
 }
-export function stanceFor(a,b,magical=false,skip){
+export function stanceFor(a,b,magical=false,skip,sources,manual){
  const allowed=(x,k,id)=>{const e=find(x,k);return e&&(!id||e.id!==id)?e:null};
  const def=flag(allowed(b,'stanceDef',skip?.defense))?.row,risk=flag(allowed(b,'stanceOff',skip?.defense))?.row;
  const received=(magical&&!def?.indirect?0:def?.shieldSteps??0)+(magical&&!risk?.indirect?0:risk?.inSteps??0);
@@ -39,8 +40,12 @@ export function stanceFor(a,b,magical=false,skip){
  const per=Number(a?.system?.atributos?.PER)||0;
  const opponent=exposed&&a&&a!==b&&a.uuid!==exposed.enemy?exposed.row:null;
  const opening=opponent?opponent.exposure+(opponent.expose?Math.ceil((Number(b.system.atributos.PER)||0)/opponent.divisor):0):0;
- const env=magical?null:environmentFor(a,b);
- const column=(env?.column??0)+(fury?.rageCol??0)+(focus?focus.row.focusCol+(focus.row.perCol?per:0):0)+opening;
+ const env=magical?null:environmentFor(a,b,sources,manual);
+ const focused=focus?focus.row.focusCol+(focus.row.perCol?per:0):0;
+ const column=(env?.column??0)+(fury?.rageCol??0)+focused+opening;
+ if(fury?.rageCol)sources?.push({name:find(a,'rage').name,value:fury.rageCol});
+ if(focused)sources?.push({name:aim.name,value:focused});
+ if(opening)sources?.push({name:'Acurar · abertura do adversário',value:opening});
  const flat=(env?.flat??0)+(focus?focus.row.flatDamage+(focus.row.perDamage?per:0):0);
  return {column,columnName:env?.column?(env.column===column?"Ambiente e montaria":"Técnicas de combate"):"Posturas e foco",steps:received+(off?.outSteps??0),flat,criticalAt:off?.criticalAt??21,aim:focus?aim:null};
 }
@@ -136,7 +141,7 @@ export async function prepareStance(item,kind,r,fa){
  if(!c||!members(c).includes(a))return ui.notifications.info('Inclua o personagem no combate para ativar a técnica.');
  if(!validReaction(kind,r))return;
  const existing=find(a,kind);
- if(existing)return ui.notifications.info('Técnica já ativa. Para mudar, encerre o efeito na aba Combate.');
+ if(existing)return ui.notifications.info('Técnica já ativa. Para mudar, encerre o efeito na aba Efeitos.');
  const opposite=kind==='stanceDef'?'stanceOff':kind==='stanceOff'?'stanceDef':null;
  const prior=opposite&&find(a,opposite),start=c.round;
  const t={kind,row:r,fa,item:item.id,combat:c.id,start,end:r.stanceTurns?start+r.stanceTurns:null};
@@ -180,7 +185,7 @@ export async function prepareStance(item,kind,r,fa){
  const [effect]=await a.createEmbeddedDocuments('ActiveEffect',[{name,img:item.img,changes,flags:{[ns]:{combatStance:t}}}]);
  if(!effect)return;
  if(t.last!=null)await c.setInitiative(b.id,t.last);
- await note(a,name+' · '+(t.end?'até o início da rodada '+t.end:kind==='concentrate'?'até concluir a evocação':'até encerrar ou finalizar o combate')+'.');
+ await announce(item,name,t.end?'Até o início da rodada '+t.end:kind==='concentrate'?'Até concluir a evocação.':'Até encerrar ou finalizar o combate.',t);
 }
 
 export function renderStances(a,box){

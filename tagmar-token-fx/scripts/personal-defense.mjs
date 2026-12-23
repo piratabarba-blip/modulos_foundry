@@ -1,3 +1,4 @@
+import {announce} from './technique-summary.mjs';
 import {MODULE_ID as ns} from './core.mjs';
 import {defenses} from './defense-profiles.mjs';
 import {points} from './reaction-profiles.mjs';
@@ -73,7 +74,7 @@ export async function prepareDefense(item,kind,row,fa){
  if(prev)await prev.delete();
  if(t.left===0||t.pool===0)return note(a,title);
  await a.createEmbeddedDocuments('ActiveEffect',[{name:title,img:item.img,changes:extra,flags:{[ns]:{combatReaction:t}}}]);
- return note(a,title);
+ return announce(item,title,t.persistent?'Até encerrar ou terminar o combate.':'Rodada '+r,t);
 }
 export const isDefense=k=>Object.hasOwn(defenses,k);
 const usedUp=t=>t.row.uses>0&&t.used>=t.row.uses;

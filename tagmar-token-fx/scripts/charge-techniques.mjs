@@ -1,3 +1,4 @@
+import {announce} from './technique-summary.mjs';
 import {MODULE_ID as ns} from './core.mjs';
 
 export const chargeNames=[
@@ -204,31 +205,43 @@ export async function prepareCharge(item,kind,force){
   await actor.setFlag(ns,'preparedCharge',{id:item.id,key:foundry.utils.randomID(),fa,
     weapon:hold?'':params.weapon,target:hold?target:'',round:!hold&&row.round?round():null,used:false,
     value:hold?row.hold:params.value,meters:params.meters,summary:hold?'Domínio · '+signed(row.hold):params.summary});
-  ui.notifications.info(esc(item.name)+' · '+(hold?'Domínio '+signed(row.hold):params.summary));
+  await announce(item,hold?'Domínio '+signed(row.hold):params.summary,hold?'Enquanto mantiver o domínio.':row.round?'Nesta rodada.':'No próximo ataque compatível.');
 }
 
 const taking=new WeakSet();
-export async function takeCharge(weapon,kindOf,targetUuid=mark(),shot=0){
+function chargePlan(weapon,kindOf,targetUuid,shot){
   const actor=weapon?.actor,s=state(actor);
-  if(!s||!eligible(weapon)||taking.has(actor)||s.weapon&&s.weapon!==weapon.id||s.target&&s.target!==targetUuid)return [];
+  if(!s||!eligible(weapon)||taking.has(actor)||s.weapon&&s.weapon!==weapon.id||s.target&&s.target!==targetUuid)return;
   const item=actor.items.get(s.id),kind=kindOf(item);
-  if(!isCharge(kind)||!chargeFor(item)||shot>1&&!s.round&&!s.target)return [];
+  if(!isCharge(kind)||!chargeFor(item)||shot>1&&!s.round&&!s.target)return;
   const r=activeRow(item,rowsFor(item,kind));
-  if(!r)return [];
+  if(!r)return;
   const entry={name:item.name,value:s.value,degree:false,note:s.summary};
-  if(s.target)return [entry];
+  if(s.target)return {entries:[entry],consume:false};
   if(r.range&&!s.meters&&weaponMeters(weapon))entry.note+=' · '+reach(weaponMeters(weapon),r.range);
   const first=!s.used;
-  if(!s.round||first&&r.hold){
+  entry.impact=r.test==='none'||!first&&r.hold?null:{name:item.name,fa:s.fa,test:r.test,trigger:r.trigger,note:r.note};
+  if(r.test==='none'&&r.note)entry.note+=' · '+r.note;
+  const entries=r.damage?[entry,{name:item.name,value:r.damage,degree:'damage'}]:[entry];
+  return {entries,consume:!s.round||first&&r.hold};
+}
+export function previewCharge(weapon,kindOf){
+  return chargePlan(weapon,kindOf,mark(),0)?.entries??[];
+}
+
+export async function takeCharge(weapon,kindOf,targetUuid=mark(),shot=0){
+  const plan=chargePlan(weapon,kindOf,targetUuid,shot);
+  if(!plan)return [];
+  const {entries,consume}=plan;
+  if(consume){
+    const actor=weapon.actor,s=state(actor);
     taking.add(actor);
     try{
       if(s.round)await actor.update({['flags.'+ns+'.preparedCharge.used']:true});
       else await actor.unsetFlag(ns,'preparedCharge');
     }finally{taking.delete(actor)}
   }
-  entry.impact=r.test==='none'||!first&&r.hold?null:{name:item.name,fa:s.fa,test:r.test,trigger:r.trigger,note:r.note};
-  if(r.test==='none'&&r.note)entry.note+=' · '+r.note;
-  return r.damage?[entry,{name:item.name,value:r.damage,degree:'damage'}]:[entry];
+  return entries;
 }
 
 // A mesa decide peso, queda, trajetória e liberação. Só perguntar após perda real.

@@ -602,6 +602,10 @@ export function registerSpellTimes() {
   const refresh=()=>{for(const [app,root] of openSheets){if(root.isConnected)renderSpellTimes(app,root);else openSheets.delete(app);}};
   Hooks.on('renderActorSheet',renderSpellTimes);
   Hooks.on('closeActorSheet',app=>openSheets.delete(app));
+  Hooks.on('targetToken',user=>{
+    if(user.id!==game.user.id)return;
+    for(const [app,root] of openSheets)if(root.isConnected)renderSheetAdjustments(app.actor??app.document,root);
+  });
   Hooks.on('updateCombat',(_combat,changes)=>{if('round' in changes||'active' in changes)refresh();});
   Hooks.on('deleteCombat',refresh);
   Hooks.on('updateWorldTime',()=>{
