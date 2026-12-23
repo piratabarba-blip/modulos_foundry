@@ -7,13 +7,13 @@ import {movementEntries,pinAfterEF,blockedMovement} from './movement-techniques.
 import {pinColor} from './movement-profiles.mjs';
 import {beforePosition} from './position-techniques.mjs';
 import {weaponKind,defendDamage,guardCritical,evadeAttack,evadePenalty} from './personal-defense.mjs';
-import {renderReactions,inhibited,guardFor,guardEntry,finishGuard,reactToWeapon} from './reaction-techniques.mjs';
-import {resolveStrike,renderStrikes,strikeEntries,strikePenalty,unavailable,endStrike} from './strike-effects.mjs';
+import {inhibited,guardFor,guardEntry,finishGuard,reactToWeapon} from './reaction-techniques.mjs';
+import {resolveStrike,strikeEntries,strikePenalty,unavailable,endStrike} from './strike-effects.mjs';
 import {nonLethal,afterDamage,fatigueValue} from './hit-techniques.mjs';
 import {sequenceNames,isSequence,editSequence,runSequence} from './attack-sequences.mjs';
 import {chargeNames,isCharge,prepareCharge,chargeFor,takeCharge,editCharge,withImpact} from './charge-techniques.mjs';
 import {MODULE_ID} from './core.mjs';
-import {applyArrow,arrowDefaults,isBow,movementPenalty,renderArrows} from './embedded-arrows.mjs';
+import {applyArrow,arrowDefaults,isBow,movementPenalty} from './embedded-arrows.mjs';
 
 const fold=s=>String(s??'').normalize('NFD').replace(/\p{M}/gu,'').trim().toLowerCase();
 const integer=(n,fallback=0)=>Number.isSafeInteger(n)?n:fallback;
@@ -221,9 +221,6 @@ export const rangedTechniques={readAttack,readMiss,readColumns,absorbWeakness,mo
 export function addTechniqueButtons(sheet,html,open){
   const actor=sheet.actor;
   if(!actor?.isOwner||sheet.isEditable===false)return;
-  renderArrows(sheet,html[0]??html);
-  renderStrikes(sheet,html[0]??html);
-  renderReactions(sheet,html[0]??html);
   for(const row of (html[0]??html).querySelectorAll('tr.item[data-item-id]')){
     const item=actor.items.get(row.dataset.itemId);
     if(!techniqueKind(item)||!item.isOwner)continue;

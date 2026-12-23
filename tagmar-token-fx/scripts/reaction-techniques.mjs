@@ -127,8 +127,7 @@ export async function prepareReaction(item,kind,row,fa){
  await actor.createEmbeddedDocuments('ActiveEffect',[{name:item.name+' · '+(who??'Preparado'),img:item.img,flags:{[ns]:{combatReaction:t}}}]);
  ui.notifications.info(item.name+' · Preparado para a rodada '+round+'.');
 }
-export function renderReactions(sheet,root){
- const tab=root.querySelector('.tab[data-tab="combate"]');
+export function renderReactions(sheet,tab){
  if(!tab||tab.querySelector('[data-reactions]'))return;
  const box=document.createElement('div');box.dataset.reactions='';
  for(const e of active(sheet.actor)){

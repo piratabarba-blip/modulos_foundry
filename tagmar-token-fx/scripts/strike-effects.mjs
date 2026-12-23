@@ -288,8 +288,8 @@ if(globalThis.Hooks?.on){
  });
  Hooks.on('updateWorldTime',expire);
 }
-export function renderStrikes(sheet,root){
- const a=sheet.actor,tab=root.querySelector('.tab[data-tab="combate"]');
+export function renderStrikes(sheet,tab){
+ const a=sheet.actor;
  if(!tab||tab.querySelector('[data-strikes-active]'))return;
  const box=document.createElement('div');box.dataset.strikesActive='';
  box.style.cssText='display:grid;gap:5px;padding:8px;border:1px solid #ae8161;border-radius:5px;grid-column:1/-1';

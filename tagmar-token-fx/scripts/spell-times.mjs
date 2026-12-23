@@ -1,4 +1,8 @@
 import {boneArmor,renderArmorBalance,damageTypes} from './elemental-protection.mjs';
+import {fxEnabled} from './fx-enabled.mjs';
+import {renderArrows} from './embedded-arrows.mjs';
+import {renderStrikes} from './strike-effects.mjs';
+import {renderReactions} from './reaction-techniques.mjs';
 import {spellResistance} from './spell-resistance.mjs';
 import {postPerception,fogReport,finishVigil} from './percepcao.mjs';
 import {toggleSubmersion} from './combate-submerso.mjs';
@@ -193,6 +197,22 @@ async function resolveStory(actor,e,el,action){
   if(!game.user.isGM)whisper.push(game.user.id);
   await ChatMessage.create({whisper,content:'<p>'+escape('Esfera Dourada · '+c.destination+' · '+c.kind+' · '+c.text)+'</p>'});
 }
+function renderTechniqueEffects(app,panel,hasTimers) {
+  if(!fxEnabled()||!app.actor?.isOwner||app.isEditable===false)return;
+  const list=document.createElement('div');
+  list.dataset.techniqueEffects='';
+  renderArrows(app,list);
+  renderStrikes(app,list);
+  renderReactions(app,list);
+  if(!list.childElementCount)return;
+  for(const button of list.querySelectorAll('[data-reactions] > div > button:first-of-type')){
+    button.style.marginLeft='auto';
+  }
+  const table=panel.querySelector(':scope > table');
+  table.before(list);
+  if(!hasTimers)table.hidden=true;
+}
+
 export function renderSpellTimes(app,html) {
   const root=html?.[0]??html,actor=app.actor??app.document;
   if(!root?.querySelector||!actor?.effects)return;
@@ -274,6 +294,7 @@ export function renderSpellTimes(app,html) {
     const status=timer.endedByRM?'Encerrado: resistiu à magia':expired?'Expirado':timer.endedByDistance?'Encerrado: fora do alcance do evocador':e.disabled?'Inativo':timer.condition||remainingLabel(Number.isFinite(effectNow)?timer.endsAt-effectNow:null);
     return `<tr class="${expired||e.disabled?'inactive':''}"><td><img src="${escape(e.img||'icons/svg/clockwork.svg')}" width="28" height="28" alt=""></td><td>${escape(e.name)}<small style="display:block">${escape(detail)}</small>${actor.isOwner&&timer.sightFx&&timer.note&&!expired&&!e.disabled?'<details><summary>Detalhes do efeito</summary><small style="display:block;overflow-wrap:anywhere">'+escape(timer.note)+'</small></details>':''}${illusionControls(e,timer)}${nightControls}${readerControls}${!e.disabled&&!expired?messageControls(actor,e,timer):""}${counterControls}${fallButton}</td><td>${escape(status)}${!expired&&!e.disabled?reserves:""}${activePool?`<small style="display:block">${escape(poolLabel)}</small>`:''}${!expired&&!e.disabled&&useLabel?`<small style="display:block">${escape(useLabel)}</small>`:''}</td><td>${timer.scenePoint?.sceneId===canvas.scene?.id&&!expired&&!e.disabled?`<button type="button" data-locate-spell-point="${escape(e.id)}">Ver ponto</button>`:''}${actor.isOwner?`${!expired&&!e.disabled&&uses>0?`<button type="button" data-consume-spell-use="${escape(e.id)}" title="Registrar um uso de ${escape(e.name)}">${timer.useActionLabel?escape(timer.useActionLabel):timer.honorBond?"Invocar a honra do lugar":timer.recordingSeconds?"Iniciar captação":timer.karmaFromUse?"Restaurar Karma":"Registrar uso"}</button>`:''}${activePool?`<div data-protection-pool="${escape(e.id)}"><input type="number" min="1" step="1" aria-label="Pontos de ${escape(e.name)}" placeholder="Pontos"><button type="button" data-change-pool="damage" title="${pool.element==='fire'?'Aplicar dano de fogo':pool.element?'Aplicar dano do elemento':'Aplicar dano ao escudo'}">Aplicar</button>${pool.restore?'<button type="button" data-change-pool="restore">Recuperar</button>':''}</div>`:''}${canRemoveTracking(timer)?`<button type="button" data-remove-spell-time="${escape(e.id)}" title="${manualShield?'Encerrar Escudo Místico':'Remover este aviso de duração'}" aria-label="Remover ${escape(e.name)}"><i class="fas fa-trash"></i></button>`:''}`:''}${game.user.isGM&&!expired&&!e.disabled&&timer.perception?`<button type="button" data-perception-scan="${escape(e.id)}">Conferir alcance</button>`:""}${movementButton}${domeControls}${amuletControls}${potionActions}${illusionActions(e,timer)}${traditionActions(e,timer)}${actor.isOwner&&!expired&&!e.disabled&&timer.hydrotolerance?`<button type="button" data-submersion="${escape(e.id)}">${timer.hydrotolerance.submerged?"Submerso · indicar superfície":"Na superfície · indicar submersão"}</button>`:""}${actor.isOwner&&!expired&&!e.disabled&&timer.wildMovement?`<button type="button" data-wild-movement="${escape(e.id)}">${timer.wildMovement.mode==="run"?"Correndo · passar a andar":"Andando · passar a correr"}</button>`:""}${game.user.isGM&&!expired&&!e.disabled&&timer.telekinesis?.role==="target"?`<button type="button" data-telekinesis-move="${escape(e.id)}">Deslocar alvo</button>`:""}${game.user.isGM&&!expired&&!e.disabled&&timer.climateProtection?`<button type="button" data-climate-effect="${escape(e.id)}">Informar temperatura</button>`:''}${game.user.isGM&&!expired&&!e.disabled&&timer.emotionalAura?.test&&timer.scenePoint?.sceneId===canvas.scene?.id?`<button type="button" data-emotional-rm="${escape(e.id)}" title="Marque quem tenta contrariar o sentimento da aura">Contrariar a aura · RM</button>`:''}${game.user.isGM&&!expired&&!e.disabled&&timer.honorOath?`<button type="button" data-trigger-dishonor="${escape(e.id)}">Resolver tentativa de desonra</button>`:''}</td></tr>`;
   }).join('')+visualRows||'<tr><td colspan="4">Nenhuma magia ou técnica com duração registrada.</td></tr>'}</tbody></table>`;
+  renderTechniqueEffects(app,panel,effects.length||visuals.length);
   for(const b of panel.querySelectorAll('[data-fog],[data-wake]'))b.addEventListener('click',async event=>{
     event.preventDefault();
     if(!game.user.isGM||b.disabled)return;
@@ -581,6 +602,8 @@ export function registerSpellTimes() {
   const refresh=()=>{for(const [app,root] of openSheets){if(root.isConnected)renderSpellTimes(app,root);else openSheets.delete(app);}};
   Hooks.on('renderActorSheet',renderSpellTimes);
   Hooks.on('closeActorSheet',app=>openSheets.delete(app));
+  Hooks.on('updateCombat',(_combat,changes)=>{if('round' in changes||'active' in changes)refresh();});
+  Hooks.on('deleteCombat',refresh);
   Hooks.on('updateWorldTime',()=>{
     for(const [app,root] of openSheets){
       if(!root.isConnected)openSheets.delete(app);

@@ -84,12 +84,10 @@ export function applyArrow(actor,shot,id,applyDamage){
   });
 }
 
-export function renderArrows(sheet,root){
+export function renderArrows(sheet,tab){
   const actor=sheet.actor,effect=find(actor),rows=data(effect);
   if(!rows?.length){expanded.delete(sheet);return}
-  if(root.querySelector('[data-embedded-arrows]'))return;
-  const tab=root.querySelector('.tab[data-tab="combate"]')??root.querySelector('.prim-tabs')?.parentElement;
-  if(!tab)return;
+  if(!tab||tab.querySelector('[data-embedded-arrows]'))return;
   const box=document.createElement('details');
   box.dataset.embeddedArrows='';
   box.open=expanded.has(sheet);
